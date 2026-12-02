@@ -1,0 +1,1299 @@
+"""V10.25 八大核心量化與風控強化模組（線上 Streamlit Cloud 完整整合版）.
+
+整合以下 8 項專業量化與財務技能：
+1. dcf-valuation: 5 年 FCF 折現估值 + Gordon Growth + 3x3 敏感度矩陣 + 59 檔觀察清單總表
+2. finrl-stock-trading: 市場亂流指數 (Turbulence Index) 與波動率分級
+3. backtest-expert: 無前視偏誤樣本內/樣本外 (IS 60% / OOS 40%) + 1.5x 滑價壓測 + Sharpe/Sortino/Calmar/Wilson CI
+4. position-sizer: 14 日 ATR 與 2.0x ATR 防插針警示價緩衝 + 選用式固定風險部位試算器
+5. drawdown-circuit-breaker: 單日/單週/單月回撤與連虧冷卻熔斷風控閘門
+6. vcp-screener: Minervini Stage 2 波動收縮型態 (Volatility Contraction Pattern) 掃描
+7. canslim-screener: CANSLIM 動能與營收成長綜合評分排名 (0~100 分)
+8. macro-regime-detector: 6 大跨資產比值與股債相關性之 5 種宏觀體制判讀
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import streamlit as st
+import yfinance as yf
+
+from backtest import wilson_confidence_interval
+
+logging.getLogger("yfinance").setLevel(logging.CRITICAL)
+
+BASE_DIR = Path(__file__).resolve().parent
+TAIPEI_TZ = timezone(timedelta(hours=8))
+
+# 嚴格排除禁區標的 (3443, 3037, 3374, 5274) 與高下市風險隔離股 (2314)
+RESTRICTED_CODES = {"3443", "3037", "3374", "5274", "2314"}
+
+DEFAULT_CORE_UNIVERSE: list[tuple[str, str]] = [
+    ("2330.TW", "2330 台積電"),
+    ("2317.TW", "2317 鴻海"),
+    ("2454.TW", "2454 聯發科"),
+    ("2308.TW", "2308 台達電"),
+    ("3017.TW", "3017 奇鋐"),
+    ("3653.TWO", "3653 健策"),
+    ("2345.TW", "2345 智邦"),
+    ("6669.TW", "6669 緯穎"),
+    ("2382.TW", "2382 廣達"),
+    ("3711.TW", "3711 日月光投控"),
+    ("2383.TW", "2383 台光電"),
+    ("3044.TW", "3044 健鼎"),
+    ("2408.TW", "2408 南亞科"),
+    ("2344.TW", "2344 華邦電"),
+    ("2603.TW", "2603 長榮"),
+    ("3163.TWO", "3163 波若威"),
+]
+
+
+def _safe_float(val: Any, default: float | None = None) -> float | None:
+    if val is None:
+        return default
+    try:
+        f = float(val)
+        if math.isnan(f) or math.isinf(f):
+            return default
+        return f
+    except (TypeError, ValueError):
+        return default
+
+
+def _normalize_yf_df(df: pd.DataFrame | None) -> pd.DataFrame | None:
+    if df is None or df.empty:
+        return None
+    out = df.copy()
+    if isinstance(out.columns, pd.MultiIndex):
+        out.columns = out.columns.get_level_values(0)
+    if "Close" not in out.columns:
+        return None
+    out["Close"] = pd.to_numeric(out["Close"], errors="coerce")
+    out = out.dropna(subset=["Close"])
+    out = out[out["Close"] > 0]
+    return out if not out.empty else None
+
+
+def _get_dcf_cache_path() -> Path:
+    p1 = BASE_DIR / "data" / "dcf_58_cache.json"
+    if p1.exists():
+        return p1
+    return BASE_DIR / "prompts" / "dcf_58_cache.json"
+
+
+def _get_circuit_breaker_path() -> Path:
+    return BASE_DIR / "state" / "circuit_breaker.json"
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_dcf_58_raw() -> dict[str, Any]:
+    cache_path = _get_dcf_cache_path()
+    if not cache_path.exists():
+        return {"updated_at": None, "count": 0, "items": []}
+    try:
+        return json.loads(cache_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {"updated_at": None, "count": 0, "items": []}
+
+
+def resolve_quant_symbol(raw_ticker: str) -> str:
+    """將純數字台股代碼或一般代碼轉為標準 yfinance 代碼."""
+    t = str(raw_ticker or "").strip().upper()
+    if not t:
+        return "2330.TW"
+    if "." in t or t.startswith("^") or "=" in t:
+        return t
+    raw_cache = load_dcf_58_raw()
+    for it in raw_cache.get("items", []):
+        if str(it.get("code", "")).upper() == t and it.get("yf_symbol"):
+            return str(it["yf_symbol"])
+    if t.isdigit() or (len(t) >= 4 and t[:4].isdigit()):
+        return f"{t}.TW"
+    return t
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _fetch_yf_history_cached(ticker: str, period: str = "6mo", auto_adjust: bool = False) -> pd.DataFrame | None:
+    try:
+        df = yf.Ticker(ticker).history(period=period, interval="1d", auto_adjust=auto_adjust)
+        return _normalize_yf_df(df)
+    except Exception:
+        return None
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def _fetch_yf_info_cached(ticker: str) -> dict[str, Any]:
+    try:
+        info = yf.Ticker(ticker).info
+        return dict(info) if isinstance(info, dict) else {}
+    except Exception:
+        return {}
+
+
+# ==============================================================================
+# 1. FinRL 市場亂流指數 (Turbulence Index)
+# ==============================================================================
+def compute_turbulence_index(
+    ticker: str = "^TWII",
+    lookback: int = 60,
+    df_override: pd.DataFrame | None = None,
+) -> dict[str, Any]:
+    """計算近 5 日 vs 60 日年化波動率與單日異常報酬平方亂流分數."""
+    try:
+        used_ticker = ticker
+        df = _normalize_yf_df(df_override) if df_override is not None else _fetch_yf_history_cached(ticker, "6mo", False)
+        if (df is None or len(df) < lookback + 5) and ticker == "^TWII":
+            df = _fetch_yf_history_cached("0050.TW", "6mo", False)
+            used_ticker = "0050.TW (台股代理)"
+        if df is None or len(df) < 30:
+            return {"ticker": used_ticker, "has_data": False, "status": "★待核對（歷史日線不足 30 筆）"}
+
+        rets = df["Close"].pct_change().dropna()
+        if len(rets) < 20:
+            return {"ticker": used_ticker, "has_data": False, "status": "★待核對"}
+
+        eff_lb = min(lookback, len(rets))
+        recent_vol = float(rets.tail(5).std() * np.sqrt(252) * 100.0)
+        hist_vol = float(rets.tail(eff_lb).std() * np.sqrt(252) * 100.0)
+        last_ret = float(rets.iloc[-1])
+        mean_ret = float(rets.tail(eff_lb).mean())
+        std_ret = float(rets.tail(eff_lb).std())
+        z_score = ((last_ret - mean_ret) / std_ret) if std_ret > 1e-9 else 0.0
+        turbulence = round(z_score ** 2, 2)
+
+        regime = "NORMAL"
+        regime_label = "🟢 NORMAL（常態波動）"
+        if turbulence >= 4.0 or (hist_vol > 0 and recent_vol > hist_vol * 1.6):
+            regime = "HIGH_TURBULENCE"
+            regime_label = "🔴 HIGH_TURBULENCE（劇烈亂流警戒）"
+        elif turbulence >= 2.0 or (hist_vol > 0 and recent_vol > hist_vol * 1.25):
+            regime = "ELEVATED"
+            regime_label = "🟡 ELEVATED（波動升溫注意）"
+
+        return {
+            "has_data": True,
+            "ticker": used_ticker,
+            "annualized_vol_5d_pct": round(recent_vol, 2),
+            "annualized_vol_60d_pct": round(hist_vol, 2),
+            "z_score": round(z_score, 2),
+            "turbulence_score": turbulence,
+            "regime": regime,
+            "regime_label": regime_label,
+        }
+    except Exception:
+        return {"ticker": ticker, "has_data": False, "status": "★待核對"}
+
+
+# ==============================================================================
+# 2. Backtest Expert 無前視偏誤樣本內外切分 + 1.5x 滑價壓測回測
+# ==============================================================================
+def compute_ma_crossover_backtest(
+    ticker: str = "0050.TW",
+    is_etf: bool | None = None,
+    fast_ma: int = 5,
+    slow_ma: int = 20,
+    slippage_mult: float = 1.5,
+    df_override: pd.DataFrame | None = None,
+) -> dict[str, Any]:
+    """2 年期無前視偏誤均線策略回測（前 60% 樣本內 / 後 40% 樣本外 + 滑價壓力測試）."""
+    try:
+        sym = resolve_quant_symbol(ticker)
+        df = _normalize_yf_df(df_override) if df_override is not None else _fetch_yf_history_cached(sym, "2y", True)
+        if df is None or len(df) < max(80, slow_ma + 30):
+            return {"ticker": sym, "has_data": False, "status": "★待核對（歷史日線不足 80 筆）"}
+
+        clean_code = sym.split(".")[0]
+        is_tw = sym.endswith(".TW") or sym.endswith(".TWO")
+        if is_etf is None:
+            is_etf = clean_code.startswith(("00", "01")) or sym in {"SPY", "QQQ", "IWM", "TLT"}
+
+        close = df["Close"].astype(float)
+        ma_f = close.rolling(fast_ma, min_periods=fast_ma).mean()
+        ma_s = close.rolling(slow_ma, min_periods=slow_ma).mean()
+
+        # T 日收盤確認，T+1 日持有（嚴格杜絕前視偏誤，相容 Pandas 2.x / 3.x）
+        raw_cond = (ma_f > ma_s) & ma_f.notna() & ma_s.notna()
+        signal = raw_cond.astype(float).shift(1).fillna(0.0)
+        daily_ret = close.pct_change().fillna(0.0)
+
+        base_slip = 0.0005 * max(1.0, float(slippage_mult))
+        if is_tw:
+            fee = 0.001425 * 0.6
+            tax = 0.001 if is_etf else 0.003
+            buy_cost = fee + base_slip
+            sell_cost = fee + tax + base_slip
+            cost_note = f"台股手續費(6折)+證交稅({'0.1% ETF' if is_etf else '0.3% 現股'})+{slippage_mult:.1f}x滑價"
+        else:
+            buy_cost = 0.0005 + base_slip
+            sell_cost = 0.0005 + base_slip
+            cost_note = f"海外市場雙邊摩擦與 {slippage_mult:.1f}x 滑價壓測"
+
+        trades_diff = signal.diff().fillna(0.0)
+        costs = pd.Series(0.0, index=df.index)
+        costs[trades_diff > 0] = buy_cost
+        costs[trades_diff < 0] = sell_cost
+
+        strat_ret = signal * daily_ret - costs
+
+        # 統計完整筆數之交易勝率與 Wilson 95% 信賴區間
+        entry_indices = np.where(trades_diff.values > 0)[0]
+        exit_indices = np.where(trades_diff.values < 0)[0]
+        trade_pnls: list[float] = []
+        for ent_i in entry_indices:
+            later_exits = exit_indices[exit_indices > ent_i]
+            end_i = int(later_exits[0]) if len(later_exits) > 0 else len(strat_ret) - 1
+            seg = strat_ret.iloc[ent_i : end_i + 1]
+            if not seg.empty:
+                comp = float((1.0 + seg).prod() - 1.0)
+                trade_pnls.append(comp)
+
+        t_cnt = len(trade_pnls)
+        wins = sum(1 for x in trade_pnls if x > 0)
+        ci_low, ci_high = wilson_confidence_interval(wins, t_cnt) if t_cnt > 0 else (0.0, 0.0)
+
+        split_idx = int(len(strat_ret) * 0.6)
+        is_ret = strat_ret.iloc[:split_idx]
+        oos_ret = strat_ret.iloc[split_idx:]
+
+        def _calc_slice_metrics(r: pd.Series) -> dict[str, float]:
+            if r.empty:
+                return {"cum_ret_pct": 0.0, "max_drawdown_pct": 0.0, "sharpe": 0.0, "sortino": 0.0, "calmar": 0.0}
+            cum = (1.0 + r).cumprod()
+            total_ret = (float(cum.iloc[-1]) - 1.0) * 100.0
+            n_days = max(1, len(r))
+            cagr = ((float(cum.iloc[-1]) ** (252.0 / n_days)) - 1.0) * 100.0 if float(cum.iloc[-1]) > 0 else -100.0
+            peak = cum.cummax()
+            mdd = float(((cum - peak) / peak).min() * 100.0)
+            std_all = float(r.std())
+            sharpe = float((r.mean() / std_all) * np.sqrt(252)) if std_all > 1e-9 else 0.0
+            downside = r[r < 0]
+            down_std = float(downside.std()) if len(downside) > 1 else 0.0
+            sortino = float((r.mean() / down_std) * np.sqrt(252)) if down_std > 1e-9 else 0.0
+            calmar = float(cagr / abs(mdd)) if abs(mdd) > 1e-6 else 0.0
+            return {
+                "cum_ret_pct": round(total_ret, 2),
+                "max_drawdown_pct": round(mdd, 2),
+                "sharpe": round(sharpe, 2),
+                "sortino": round(sortino, 2),
+                "calmar": round(calmar, 2),
+            }
+
+        is_m = _calc_slice_metrics(is_ret)
+        oos_m = _calc_slice_metrics(oos_ret)
+        full_m = _calc_slice_metrics(strat_ret)
+        overfit_warning = bool(is_m["sharpe"] > 0.3 and oos_m["sharpe"] < is_m["sharpe"] * 0.5)
+
+        return {
+            "has_data": True,
+            "ticker": sym,
+            "strategy": f"MA{fast_ma} > MA{slow_ma} 純做多（無前視偏誤｜{cost_note}）",
+            "period": f"{str(df.index[0])[:10]} ~ {str(df.index[-1])[:10]}",
+            "trade_count": t_cnt,
+            "win_rate_pct": round((wins / t_cnt * 100.0), 1) if t_cnt > 0 else 0.0,
+            "wilson_ci95_pct": (round(ci_low * 100.0, 1), round(ci_high * 100.0, 1)),
+            "in_sample": is_m,
+            "out_of_sample": oos_m,
+            "full_period": full_m,
+            "overfit_warning": overfit_warning,
+        }
+    except Exception:
+        return {"ticker": ticker, "has_data": False, "status": "★待核對"}
+
+
+# ==============================================================================
+# 3. Position Sizer: 14 日 ATR 防插針警示下緣 ＆ 選用式固定風險部位試算
+# ==============================================================================
+def compute_atr_risk_buffer(
+    ticker: str,
+    atr_period: int = 14,
+    multiplier: float = 2.0,
+    df_override: pd.DataFrame | None = None,
+) -> dict[str, Any]:
+    """計算 14 日 ATR 與 2.0x ATR 防插針警示下緣（預設不涉及個人本金算術）."""
+    try:
+        sym = resolve_quant_symbol(ticker)
+        df = _normalize_yf_df(df_override) if df_override is not None else _fetch_yf_history_cached(sym, "3mo", False)
+        if df is not None and {"High", "Low", "Close"}.issubset(set(df.columns)):
+            df = df.dropna(subset=["Close", "High", "Low"]).copy()
+        else:
+            return {"ticker": sym, "has_data": False, "status": "★待核對"}
+
+        if len(df) < atr_period + 2:
+            return {"ticker": sym, "has_data": False, "status": "★待核對（日線未滿 16 筆）"}
+
+        high = pd.to_numeric(df["High"], errors="coerce")
+        low = pd.to_numeric(df["Low"], errors="coerce")
+        close = pd.to_numeric(df["Close"], errors="coerce")
+        prev_close = close.shift(1)
+
+        tr = pd.concat([(high - low), (high - prev_close).abs(), (low - prev_close).abs()], axis=1).max(axis=1)
+        atr = float(tr.rolling(atr_period, min_periods=atr_period).mean().iloc[-1])
+        last_close = float(close.iloc[-1])
+        atr_pct = (atr / last_close * 100.0) if last_close > 0 else 0.0
+        buffer_dist = round(atr * multiplier, 2)
+        suggested_alert_floor = round(max(0.0, last_close - buffer_dist), 2)
+
+        return {
+            "has_data": True,
+            "ticker": sym,
+            "close": round(last_close, 2),
+            "atr_14": round(atr, 2),
+            "atr_pct": round(atr_pct, 2),
+            "multiplier": multiplier,
+            "alert_buffer_2x_atr": buffer_dist,
+            "suggested_alert_floor": suggested_alert_floor,
+        }
+    except Exception:
+        return {"ticker": ticker, "has_data": False, "status": "★待核對"}
+
+
+def compute_fixed_fractional_position(
+    account_equity: float,
+    risk_pct: float,
+    entry_price: float,
+    stop_price: float,
+    max_position_pct: float = 20.0,
+) -> dict[str, Any]:
+    """選用式單筆固定風險百分比 (Fixed Fractional) 股數試算工具."""
+    if account_equity <= 0 or entry_price <= 0 or stop_price <= 0:
+        return {"valid": False, "reason": "請輸入大於 0 之資金、進場價與停損價。"}
+    if stop_price >= entry_price:
+        return {"valid": False, "reason": "純做多策略下，停損價必須低於進場價。"}
+
+    risk_budget = account_equity * (risk_pct / 100.0)
+    per_share_risk = entry_price - stop_price
+    raw_shares = int(math.floor(risk_budget / per_share_risk))
+    max_cap_shares = int(math.floor((account_equity * (max_position_pct / 100.0)) / entry_price))
+    final_shares = max(0, min(raw_shares, max_cap_shares))
+    capped_by_weight = raw_shares > max_cap_shares
+
+    pos_value = final_shares * entry_price
+    actual_risk = final_shares * per_share_risk
+    pos_weight_pct = (pos_value / account_equity * 100.0) if account_equity > 0 else 0.0
+
+    return {
+        "valid": True,
+        "risk_budget": round(risk_budget, 0),
+        "per_share_risk": round(per_share_risk, 2),
+        "suggested_shares": final_shares,
+        "tw_board_lots": round(final_shares / 1000.0, 3),
+        "position_value": round(pos_value, 0),
+        "position_weight_pct": round(pos_weight_pct, 2),
+        "actual_max_loss": round(actual_risk, 0),
+        "capped_by_weight": capped_by_weight,
+    }
+
+
+# ==============================================================================
+# 4. DCF Valuation: 5 年顯式 FCF 折現 + Gordon Growth + 3x3 敏感度矩陣
+# ==============================================================================
+def compute_dcf_valuation(
+    ticker: str,
+    wacc: float = 0.09,
+    terminal_growth: float = 0.025,
+    shared_info: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """對單一公司執行 5 年 FCF 折現估值，嚴禁捏造缺失財報數據."""
+    try:
+        sym = resolve_quant_symbol(ticker)
+        clean_code = sym.split(".")[0]
+        info = shared_info if (isinstance(shared_info, dict) and shared_info) else _fetch_yf_info_cached(sym)
+
+        is_etf = info.get("quoteType") == "ETF" or clean_code.startswith(("00", "01"))
+        if is_etf:
+            return {
+                "has_dcf": False,
+                "is_etf": True,
+                "ticker": sym,
+                "status": "ETF 屬一籃子基金憑證，不適用企業單一自由現金流 (DCF) 折現模型；請參考淨值 (NAV) 折溢價與配息殖利率。",
+            }
+
+        fcf = _safe_float(info.get("freeCashflow"))
+        total_cash = _safe_float(info.get("totalCash"), 0.0) or 0.0
+        total_debt = _safe_float(info.get("totalDebt"), 0.0) or 0.0
+        shares = _safe_float(info.get("sharesOutstanding"))
+        price = _safe_float(info.get("currentPrice")) or _safe_float(info.get("regularMarketPrice"))
+        rev_growth = _safe_float(info.get("revenueGrowth"))
+        trailing_pe = _safe_float(info.get("trailingPE"))
+        forward_pe = _safe_float(info.get("forwardPE"))
+        pb_ratio = _safe_float(info.get("priceToBook"))
+
+        missing: list[str] = []
+        if fcf is None:
+            missing.append("freeCashflow(無公開自由現金流)")
+        elif fcf <= 0:
+            missing.append(f"freeCashflow<=0({fcf:,.0f}，高資本支出或自由現金流為負)")
+        if shares is None or shares <= 0:
+            missing.append("sharesOutstanding")
+        if price is None or price <= 0:
+            missing.append("currentPrice")
+
+        if missing:
+            return {
+                "has_dcf": False,
+                "is_etf": False,
+                "ticker": sym,
+                "current_price": price,
+                "trailing_pe": trailing_pe,
+                "forward_pe": forward_pe,
+                "pb_ratio": pb_ratio,
+                "rev_growth_pct": round(rev_growth * 100.0, 2) if rev_growth is not None else None,
+                "status": f"★待核對（DCF 條件未滿足：{', '.join(missing)}）",
+            }
+
+        fcf_val = float(fcf)
+        shares_val = float(shares)
+        price_val = float(price)
+
+        # 遵守 dcf-valuation 規範：顯式預測期年複合成長上限 15%，下限 2%
+        base_growth = float(rev_growth) if rev_growth is not None else 0.08
+        base_growth = max(0.02, min(0.15, base_growth))
+
+        def _fair_value(r_wacc: float, g_term: float) -> float:
+            if r_wacc <= g_term + 0.005:
+                return 0.0
+            pv_fcf = 0.0
+            proj_fcf = fcf_val
+            for yr in range(1, 6):
+                yr_g = base_growth - (base_growth - g_term) * (yr - 1) / 5.0
+                proj_fcf *= 1.0 + yr_g
+                pv_fcf += proj_fcf / ((1.0 + r_wacc) ** yr)
+            tv = (proj_fcf * (1.0 + g_term)) / (r_wacc - g_term)
+            pv_tv = tv / ((1.0 + r_wacc) ** 5)
+            eq_val = (pv_fcf + pv_tv) + total_cash - total_debt
+            return round(max(0.0, eq_val / shares_val), 2)
+
+        base_fv = _fair_value(wacc, terminal_growth)
+        upside_pct = round((base_fv - price_val) / price_val * 100.0, 2) if price_val > 0 else None
+
+        wacc_grid = [max(0.05, round(wacc - 0.01, 4)), round(wacc, 4), round(wacc + 0.01, 4)]
+        tg_grid = [max(0.01, round(terminal_growth - 0.005, 4)), round(terminal_growth, 4), round(terminal_growth + 0.005, 4)]
+
+        sens_rows: list[dict[str, Any]] = []
+        sensitivity_3x3: dict[str, dict[str, float]] = {}
+        for w in wacc_grid:
+            w_key = f"WACC {w*100:.1f}%"
+            row_dict: dict[str, Any] = {"WACC \\ 終端成長率": w_key}
+            sensitivity_3x3[w_key] = {}
+            for g in tg_grid:
+                g_key = f"g={g*100:.1f}%"
+                fv_cell = _fair_value(w, g)
+                row_dict[g_key] = fv_cell
+                sensitivity_3x3[w_key][g_key] = fv_cell
+            sens_rows.append(row_dict)
+
+        return {
+            "has_dcf": True,
+            "is_etf": False,
+            "ticker": sym,
+            "current_price": round(price_val, 2),
+            "base_fcf_growth_pct": round(base_growth * 100.0, 2),
+            "wacc_pct": round(wacc * 100.0, 2),
+            "terminal_growth_pct": round(terminal_growth * 100.0, 2),
+            "fair_value_per_share": base_fv,
+            "upside_downside_pct": upside_pct,
+            "trailing_pe": trailing_pe,
+            "forward_pe": forward_pe,
+            "pb_ratio": pb_ratio,
+            "sensitivity_3x3": sensitivity_3x3,
+            "sensitivity_rows": sens_rows,
+            "note": "歷史單年 FCF 易受擴廠資本支出 (CapEx) 週期影響，請搭配 Forward P/E 與營收成長交叉判讀。",
+        }
+    except Exception:
+        return {"has_dcf": False, "ticker": ticker, "status": "★待核對"}
+
+
+def load_dcf_58_summary() -> dict[str, Any]:
+    """載入預先掃描之 58/59 檔觀察股 DCF 估值快取總表."""
+    data = load_dcf_58_raw()
+    items = data.get("items", [])
+    if not items:
+        return {"has_data": False, "status": "★待核對（尚未載入 dcf_58_cache.json）"}
+    valued = [it for it in items if it.get("dcf_status") == "OK"]
+    etfs = [it for it in items if it.get("type") == "ETF"]
+    pending = [it for it in items if it.get("dcf_status") != "OK" and it.get("type") != "ETF"]
+    return {
+        "has_data": True,
+        "updated_at": data.get("updated_at"),
+        "total_screened": len(items),
+        "dcf_computed_count": len(valued),
+        "etf_count": len(etfs),
+        "pending_verify_count": len(pending),
+        "items": items,
+    }
+
+
+# ==============================================================================
+# 5. Macro Regime Detector: 6 大跨資產比值與 5 種宏觀體制判讀
+# ==============================================================================
+@st.cache_data(ttl=1800, show_spinner=False)
+def compute_macro_regime() -> dict[str, Any]:
+    """平行抓取 9 檔美股跨資產基準 ETF，計算 6 項結構指標並分類為 5 大宏觀體制."""
+    etfs = ["RSP", "SPY", "SHY", "TLT", "HYG", "LQD", "IWM", "XLY", "XLP"]
+    closes: dict[str, pd.Series] = {}
+
+    def _pull_one(sym: str) -> tuple[str, pd.Series | None]:
+        try:
+            df = yf.Ticker(sym).history(period="6mo", interval="1d", auto_adjust=True)
+            norm = _normalize_yf_df(df)
+            if norm is not None:
+                return sym, norm["Close"].dropna()
+        except Exception:
+            pass
+        return sym, None
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        for sym, ser in ex.map(_pull_one, etfs):
+            if ser is not None and not ser.empty:
+                closes[sym] = ser
+
+    def _ratio_chg_20d(num: str, den: str) -> float | None:
+        if num not in closes or den not in closes:
+            return None
+        aligned = pd.concat([closes[num], closes[den]], axis=1).dropna()
+        if len(aligned) < 22:
+            return None
+        ratio = aligned.iloc[:, 0] / aligned.iloc[:, 1]
+        base_val = float(ratio.iloc[-21])
+        if base_val <= 0:
+            return None
+        return round((float(ratio.iloc[-1]) / base_val - 1.0) * 100.0, 2)
+
+    rsp_spy = _ratio_chg_20d("RSP", "SPY")
+    shy_tlt = _ratio_chg_20d("SHY", "TLT")
+    hyg_lqd = _ratio_chg_20d("HYG", "LQD")
+    iwm_spy = _ratio_chg_20d("IWM", "SPY")
+    xly_xlp = _ratio_chg_20d("XLY", "XLP")
+
+    spy_tlt_corr = None
+    if "SPY" in closes and "TLT" in closes:
+        ret_df = pd.concat([closes["SPY"].pct_change(), closes["TLT"].pct_change()], axis=1).dropna().tail(60)
+        if len(ret_df) >= 20:
+            c_val = _safe_float(ret_df.iloc[:, 0].corr(ret_df.iloc[:, 1]))
+            if c_val is not None:
+                spy_tlt_corr = round(c_val, 2)
+
+    if hyg_lqd is not None and hyg_lqd < -1.0 and xly_xlp is not None and xly_xlp < -1.5:
+        regime = "Contraction（信用緊縮防禦期）"
+        playbook = "高收益債相對投資級債轉弱且防禦消費領先，建議提高防禦現金水位、嚴控高 Beta 追價。"
+    elif spy_tlt_corr is not None and spy_tlt_corr > 0.35:
+        regime = "Inflationary（股債正相關／通膨殖利率壓力期）"
+        playbook = "股債呈同漲同跌正相關，長天期債券避險效果下降，留意美債殖利率創高對高估值科技股之壓抑。"
+    elif rsp_spy is not None and rsp_spy > 0.8 and iwm_spy is not None and iwm_spy > 0.8:
+        regime = "Broadening（健康擴散輪動期）"
+        playbook = "等權重標普與中小型股同步跑贏巨頭，市場廣度健康擴張，有利 VCP 突破與順勢波段操作。"
+    elif rsp_spy is not None and rsp_spy < -0.8:
+        regime = "Concentration（權值巨頭集中領漲期）"
+        playbook = "資金高度集中於少數 AI / 權值龍頭，中小型股表現分歧，選股宜聚焦具備實質營收支撐之領頭羊。"
+    else:
+        regime = "Transitional（跨資產風格轉換震盪期）"
+        playbook = "跨資產訊號處於多空拉鋸轉換階段，建議採分批布局、買黑不買紅，嚴守 2.0x ATR 防守底線。"
+
+    return {
+        "has_data": len(closes) >= 4,
+        "regime": regime,
+        "playbook": playbook,
+        "ratios_20d_chg_pct": {
+            "RSP_vs_SPY_市場廣度": rsp_spy,
+            "SHY_vs_TLT_殖利率壓力": shy_tlt,
+            "HYG_vs_LQD_信用風險偏好": hyg_lqd,
+            "IWM_vs_SPY_小型股活絡度": iwm_spy,
+            "XLY_vs_XLP_景氣循環偏好": xly_xlp,
+        },
+        "spy_tlt_60d_corr": spy_tlt_corr,
+    }
+
+
+# ==============================================================================
+# 6. Drawdown Circuit Breaker: 帳戶回撤與連虧冷卻熔斷風控閘門
+# ==============================================================================
+def load_circuit_breaker_state() -> dict[str, Any]:
+    if "circuit_breaker_state" in st.session_state and isinstance(st.session_state["circuit_breaker_state"], dict):
+        return dict(st.session_state["circuit_breaker_state"])
+    p = _get_circuit_breaker_path()
+    if p.exists():
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {
+        "daily_pnl_pct": 0.0,
+        "weekly_pnl_pct": 0.0,
+        "monthly_pnl_pct": 0.0,
+        "consecutive_losses": 0,
+        "last_loss_exit_at": None,
+    }
+
+
+def save_circuit_breaker_state(state: dict[str, Any]) -> None:
+    st.session_state["circuit_breaker_state"] = dict(state)
+    p = _get_circuit_breaker_path()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        # Streamlit Cloud 唯讀環境下僅保存於 Session State，不拋出錯誤
+        pass
+
+
+def evaluate_drawdown_circuit_breaker(override_state: dict[str, Any] | None = None) -> dict[str, Any]:
+    """檢核單日 (-2%) / 單週 (-5%) / 單月 (-8%) 回撤與連虧 2 筆冷卻規則."""
+    st_data = override_state if isinstance(override_state, dict) else load_circuit_breaker_state()
+    daily = _safe_float(st_data.get("daily_pnl_pct"), 0.0) or 0.0
+    weekly = _safe_float(st_data.get("weekly_pnl_pct"), 0.0) or 0.0
+    monthly = _safe_float(st_data.get("monthly_pnl_pct"), 0.0) or 0.0
+    losses = int(_safe_float(st_data.get("consecutive_losses"), 0.0) or 0)
+
+    triggered: list[str] = []
+    rec = "TRADING_ALLOWED"
+    badge = "🟢 TRADING_ALLOWED（允許正常執行交易計畫｜部位上限 100%）"
+    size_mult = 1.0
+
+    if daily <= -2.0:
+        triggered.append(f"單日已實現/未實現回撤 {daily:.2f}% 觸及 -2.0% 熔斷線")
+        rec = "HALTED"
+    if weekly <= -5.0:
+        triggered.append(f"單週累計回撤 {weekly:.2f}% 觸及 -5.0% 熔斷線")
+        rec = "HALTED"
+    if monthly <= -8.0:
+        triggered.append(f"單月累計回撤 {monthly:.2f}% 觸及 -8.0% 熔斷線")
+        rec = "HALTED"
+
+    if rec == "HALTED":
+        badge = "🔴 HALTED（強制熔斷停機｜暫停一切新開倉，僅允許減倉與風控檢討）"
+        size_mult = 0.0
+    elif losses >= 2:
+        triggered.append(f"連續虧損達 {losses} 筆（啟動 24 小時冷卻保護，單筆風險上限減半）")
+        rec = "COOLDOWN"
+        badge = "🟡 COOLDOWN（連虧冷卻降載模式｜建議休息 24h 或將部位縮減至 50%）"
+        size_mult = 0.5
+    elif daily <= -1.2 or weekly <= -3.0:
+        triggered.append("回撤接近警戒區間（建議縮小試單規模）")
+        rec = "WARNING"
+        badge = "🟡 WARNING（接近風控警戒｜建議部位縮減至 75%）"
+        size_mult = 0.75
+
+    return {
+        "recommendation": rec,
+        "badge": badge,
+        "size_multiplier": size_mult,
+        "daily_pnl_pct": round(daily, 2),
+        "weekly_pnl_pct": round(weekly, 2),
+        "monthly_pnl_pct": round(monthly, 2),
+        "consecutive_losses": losses,
+        "triggered_rules": triggered,
+    }
+
+
+# ==============================================================================
+# 7 & 8. VCP Screener + CANSLIM Screener (單股診斷與批次平行掃描)
+# ==============================================================================
+def analyze_single_vcp_canslim(
+    ticker: str,
+    label: str | None = None,
+    df_override: pd.DataFrame | None = None,
+    dcf_map: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """計算單一標的之 Minervini Stage 2 VCP 收縮指標與 CANSLIM 評分 (0~100)."""
+    sym = resolve_quant_symbol(ticker)
+    code = sym.split(".")[0]
+    if code in RESTRICTED_CODES:
+        return None
+
+    df = _normalize_yf_df(df_override) if df_override is not None else _fetch_yf_history_cached(sym, "6mo", False)
+    if df is None or not {"Close", "High", "Low"}.issubset(set(df.columns)):
+        return None
+    df = df.dropna(subset=["Close", "High", "Low"]).copy()
+    if len(df) < 62:
+        return None
+
+    c = float(df["Close"].iloc[-1])
+    ma20 = float(df["Close"].tail(20).mean())
+    ma60 = float(df["Close"].tail(60).mean())
+    high_6m = float(df["High"].max())
+    dist_from_high_pct = round((c - high_6m) / high_6m * 100.0, 2) if high_6m > 0 else -99.0
+
+    amp = (df["High"] - df["Low"]) / df["Close"].replace(0, np.nan)
+    amp = amp.dropna()
+    if len(amp) < 40:
+        return None
+    amp_recent = float(amp.tail(10).mean())
+    amp_prior = float(amp.iloc[-40:-10].mean())
+    contraction = round(amp_recent / amp_prior, 2) if amp_prior > 1e-9 else 1.0
+
+    vol_dry_ratio = None
+    if "Volume" in df.columns:
+        v5 = float(df["Volume"].tail(5).mean())
+        v20 = float(df["Volume"].tail(20).mean())
+        if v20 > 0:
+            vol_dry_ratio = round(v5 / v20, 2)
+
+    is_stage2 = bool(c > ma20 > ma60)
+    is_vcp_pass = bool(is_stage2 and contraction <= 0.85 and dist_from_high_pct >= -10.0)
+
+    base_60 = float(df["Close"].iloc[-60])
+    ret_60d = round((c / base_60 - 1.0) * 100.0, 2) if base_60 > 0 else 0.0
+
+    if dcf_map is None:
+        raw_items = load_dcf_58_raw().get("items", [])
+        dcf_map = {str(it.get("code")): it for it in raw_items if it.get("code")}
+
+    rev_g = _safe_float(dcf_map.get(code, {}).get("revenue_growth_pct"))
+    disp_label = label or dcf_map.get(code, {}).get("name") or sym
+    if code.isdigit() and code not in str(disp_label):
+        disp_label = f"{code} {disp_label}"
+
+    score = 0
+    if c > ma20:
+        score += 25
+    if ma20 > ma60:
+        score += 20
+    if dist_from_high_pct >= -5.0:
+        score += 25
+    elif dist_from_high_pct >= -10.0:
+        score += 15
+    if ret_60d >= 15.0:
+        score += 15
+    elif ret_60d > 5.0:
+        score += 10
+    if rev_g is not None:
+        if rev_g >= 20.0:
+            score += 15
+        elif rev_g >= 10.0:
+            score += 10
+
+    return {
+        "symbol": sym,
+        "ticker": disp_label,
+        "close": round(c, 2),
+        "is_stage2": is_stage2,
+        "contraction_ratio": contraction,
+        "vol_ratio_5_20": vol_dry_ratio,
+        "dist_from_6m_high_pct": dist_from_high_pct,
+        "is_vcp_candidate": is_vcp_pass,
+        "canslim_score": score,
+        "ret_60d_pct": ret_60d,
+        "rev_growth_pct": rev_g,
+    }
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def screen_vcp_and_canslim(extra_symbols: tuple[str, ...] = ()) -> dict[str, Any]:
+    """平行掃描合規核心股池（支援附加自訂代碼），輸出 VCP 候選股與 CANSLIM 領先榜."""
+    raw_items = load_dcf_58_raw().get("items", [])
+    dcf_map = {str(it.get("code")): it for it in raw_items if it.get("code")}
+
+    universe_dict: dict[str, str] = {sym: lbl for sym, lbl in DEFAULT_CORE_UNIVERSE}
+    for raw_s in extra_symbols:
+        s_clean = resolve_quant_symbol(raw_s)
+        c_code = s_clean.split(".")[0]
+        if c_code in RESTRICTED_CODES:
+            continue
+        if s_clean not in universe_dict:
+            nm = dcf_map.get(c_code, {}).get("name", s_clean)
+            universe_dict[s_clean] = f"{c_code} {nm}" if (c_code.isdigit() and c_code not in nm) else nm
+
+    tasks = list(universe_dict.items())
+    all_rows: list[dict[str, Any]] = []
+
+    def _worker(pair: tuple[str, str]) -> dict[str, Any] | None:
+        return analyze_single_vcp_canslim(pair[0], label=pair[1], dcf_map=dcf_map)
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        for res in ex.map(_worker, tasks):
+            if res is not None:
+                all_rows.append(res)
+
+    vcp_pass = [r for r in all_rows if r["is_vcp_candidate"]]
+    vcp_pass.sort(key=lambda x: (x["contraction_ratio"], -x["canslim_score"]))
+
+    near_vcp = sorted(all_rows, key=lambda x: (not x["is_stage2"], x["contraction_ratio"]))
+    canslim_sorted = sorted(all_rows, key=lambda x: (x["canslim_score"], x["ret_60d_pct"]), reverse=True)
+
+    return {
+        "scanned_count": len(all_rows),
+        "vcp_candidates": vcp_pass,
+        "vcp_watchlist_sorted": near_vcp,
+        "canslim_top_leaders": canslim_sorted,
+    }
+
+
+# ==============================================================================
+# UI 掛載元件 1：嵌入於單一標的診斷結果頁面的「V10.25 量化強化套件」
+# ==============================================================================
+def render_single_stock_quant_expander(
+    ticker_raw: str,
+    mode_type: str,
+    df_asset: pd.DataFrame | None,
+    shared_info: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """在台股/美股/ETF/期貨單一標的診斷頁面提供 DCF、ATR 防插針、VCP/CANSLIM 與樣本外回測."""
+    sym = resolve_quant_symbol(ticker_raw)
+    atr_res = compute_atr_risk_buffer(sym, df_override=df_asset)
+    bt_res = compute_ma_crossover_backtest(
+        sym,
+        is_etf=(mode_type == "etf"),
+        df_override=df_asset if (df_asset is not None and len(df_asset) >= 120) else None,
+    )
+    vcp_res = analyze_single_vcp_canslim(sym, df_override=df_asset) if mode_type != "futures" else None
+
+    summary_payload: dict[str, Any] = {
+        "atr_risk_buffer": atr_res,
+        "walkforward_ma_backtest": bt_res,
+        "vcp_canslim_snapshot": vcp_res,
+    }
+
+    with st.expander(f"⚡ 【V10.25 八大核心量化強化套件：{sym} DCF估值 ／ ATR防插針 ／ VCP ／ 樣本外回測】", expanded=False):
+        st.caption("整合 `dcf-valuation`、`position-sizer`、`vcp-screener`、`canslim-screener` 與 `backtest-expert` 確定性計算結果。")
+
+        # 區塊 A: 14日 ATR 防插針緩衝 + VCP/CANSLIM
+        st.markdown("##### 🛡️ 1. 波動率防插針緩衝（Position Sizer）＆ VCP / CANSLIM 動能體質")
+        c1, c2, c3 = st.columns(3)
+        if atr_res.get("has_data"):
+            c1.metric("14 日真實波幅 (ATR14)", f"{atr_res['atr_14']:.2f}", f"佔股價 {atr_res['atr_pct']:.2f}%")
+            c2.metric("2.0x ATR 防插針警示下緣", f"{atr_res['suggested_alert_floor']:.2f}", f"-{atr_res['alert_buffer_2x_atr']:.2f}")
+        else:
+            c1.metric("14 日 ATR", "★待核對")
+            c2.metric("2.0x ATR 下緣", "★待核對")
+
+        if vcp_res:
+            vcp_tag = "🟢 符合 VCP 收斂" if vcp_res["is_vcp_candidate"] else (
+                f"🟡 收縮比 {vcp_res['contraction_ratio']:.2f}" if vcp_res["is_stage2"] else "⚪ 非 Stage2 多頭"
+            )
+            c3.metric("CANSLIM 動能評分", f"{vcp_res['canslim_score']} / 100", vcp_tag)
+            st.caption(
+                f"• Stage 2 均線排列 (`Close > MA20 > MA60`)：**{'是' if vcp_res['is_stage2'] else '否'}** ｜ "
+                f"近 10 日/前 30 日振幅收縮比：**{vcp_res['contraction_ratio']:.2f}**（`<=0.85` 為收斂達標） ｜ "
+                f"距半年高點：**{vcp_res['dist_from_6m_high_pct']:+.2f}%**"
+            )
+        else:
+            c3.metric("型態評分", "期貨/指數不適用" if mode_type == "futures" else "資料不足")
+
+        st.write("---")
+
+        # 區塊 B: DCF 折現現金流估值 (期貨除外)
+        if mode_type != "futures":
+            st.markdown("##### 💰 2. DCF 折現現金流估值與 3×3 敏感度矩陣（DCF Valuation）")
+            dc1, dc2 = st.columns(2)
+            wacc_in = dc1.slider("基準折現率 WACC (%)", 6.0, 14.0, 9.0, 0.5, key=f"single_dcf_wacc_{sym}") / 100.0
+            tg_in = dc2.slider("終端成長率 g (%)", 1.0, 4.0, 2.5, 0.5, key=f"single_dcf_tg_{sym}") / 100.0
+
+            dcf_res = compute_dcf_valuation(sym, wacc=wacc_in, terminal_growth=tg_in, shared_info=shared_info)
+            summary_payload["dcf_valuation"] = dcf_res
+
+            if dcf_res.get("has_dcf"):
+                d_m1, d_m2, d_m3 = st.columns(3)
+                d_m1.metric("目前市價", f"{dcf_res['current_price']:,.2f}")
+                d_m2.metric("DCF 基準合理價", f"{dcf_res['fair_value_per_share']:,.2f}", f"成長上限假設 {dcf_res['base_fcf_growth_pct']:.1f}%")
+                up_v = dcf_res.get("upside_downside_pct") or 0.0
+                d_m3.metric("潛在折溢價空間", f"{up_v:+.2f}%", "折價低估區" if up_v > 10 else ("合理區間" if up_v >= -10 else "溢價偏高"))
+                st.dataframe(pd.DataFrame(dcf_res["sensitivity_rows"]), use_container_width=True, hide_index=True)
+                st.caption(f"📌 {dcf_res['note']}")
+            else:
+                st.info(dcf_res.get("status", "★待核對"))
+                if not dcf_res.get("is_etf"):
+                    pe_t = dcf_res.get("trailing_pe")
+                    pe_f = dcf_res.get("forward_pe")
+                    pb_v = dcf_res.get("pb_ratio")
+                    st.caption(
+                        f"交叉估值參考：歷史 P/E = **{f'{pe_t:.2f}x' if pe_t else '--'}** ｜ "
+                        f"預估 Forward P/E = **{f'{pe_f:.2f}x' if pe_f else '--'}** ｜ "
+                        f"股價淨值比 P/B = **{f'{pb_v:.2f}x' if pb_v else '--'}**"
+                    )
+            st.write("---")
+
+        # 區塊 C: 樣本內 / 樣本外 (IS/OOS) 1.5x 滑價壓測回測
+        st.markdown("##### 🧪 3. 樣本內外切分（IS 60% / OOS 40%）＋ 1.5x 滑價壓測回測（Backtest Expert）")
+        if bt_res.get("has_data"):
+            is_m = bt_res["in_sample"]
+            oos_m = bt_res["out_of_sample"]
+            ci_lo, ci_hi = bt_res["wilson_ci95_pct"]
+            b1, b2, b3 = st.columns(3)
+            b1.metric("樣本內 Sharpe / 報酬", f"{is_m['sharpe']:.2f}", f"{is_m['cum_ret_pct']:+.2f}% (MDD {is_m['max_drawdown_pct']:.1f}%)")
+            b2.metric("樣本外 Sharpe / 報酬", f"{oos_m['sharpe']:.2f}", f"{oos_m['cum_ret_pct']:+.2f}% (MDD {oos_m['max_drawdown_pct']:.1f}%)")
+            b3.metric("勝率 (Wilson 95% CI)", f"{bt_res['win_rate_pct']:.1f}%", f"[{ci_lo:.1f}%, {ci_hi:.1f}%] ({bt_res['trade_count']}筆)")
+            if bt_res.get("overfit_warning"):
+                st.warning("⚠️ 過擬合警示 (Overfit Warning)：樣本外 Sharpe 顯著低於樣本內一半以下，切勿單憑均線訊號重倉追價。")
+            else:
+                st.success("✅ 樣本內外表現一致性尚可（已扣除真實稅費與 1.5 倍滑價壓力測試）。")
+        else:
+            st.info(bt_res.get("status", "歷史資料不足，略過樣本外回測。"))
+
+    return summary_payload
+
+
+# ==============================================================================
+# UI 掛載元件 2：獨立頂部模式「⚡ 八大核心量化引擎與風控中心」
+# ==============================================================================
+def render_quant_enhancer_hub_mode() -> None:
+    """渲染整合八大核心 SKILL 的獨立戰情與選股風控中心."""
+    st.subheader("⚡ 八大核心量化選股、DCF 估值與熔斷風控中心 (V10.25)")
+    st.caption(
+        "完整同步本地量化引擎之 8 大核心模組：DCF 58/59 檔估值模型、VCP 波動收縮選股、CANSLIM 動能排行、"
+        "跨資產宏觀體制、FinRL 亂流指數、回撤熔斷閘門、14 日 ATR 防插針緩衝與 IS/OOS 樣本外壓測回測。"
+    )
+
+    # 頂部即時風控快覽橫幅 (回撤熔斷狀態)
+    cb_now = evaluate_drawdown_circuit_breaker()
+    if cb_now["recommendation"] == "HALTED":
+        st.error(f"{cb_now['badge']} ｜ 觸發原因：{'；'.join(cb_now['triggered_rules'])}")
+    elif cb_now["recommendation"] in {"COOLDOWN", "WARNING"}:
+        st.warning(f"{cb_now['badge']} ｜ 提醒：{'；'.join(cb_now['triggered_rules'])}")
+    else:
+        st.success(f"{cb_now['badge']}（可於第 4 頁籤設定個人帳戶回撤紀錄即時測試熔斷保護）")
+
+    q_tabs = st.tabs([
+        "💰 DCF 估值 & 58檔總表",
+        "🎯 VCP & CANSLIM 選股",
+        "🌍 宏觀體制 & 亂流指數",
+        "🛡️ 熔斷閘門 & ATR 部位",
+        "🧪 IS/OOS 滑價壓測回測",
+    ])
+
+    # --------------------------------------------------------------------------
+    # Tab 1: DCF 估值計算機 + 58/59 檔觀察清單總表
+    # --------------------------------------------------------------------------
+    with q_tabs[0]:
+        st.markdown("#### 💰 1. 單一公司 5 年 FCF 折現估值 ＆ 3×3 敏感度矩陣")
+        c_in1, c_in2, c_in3 = st.columns([1.4, 1.0, 1.0])
+        dcf_tk = c_in1.text_input("輸入台股或美股代碼（如 2330, 2308, NVDA, AAPL）", value="2330.TW", key="hub_dcf_ticker")
+        dcf_wacc = c_in2.slider("基準 WACC (%)", 6.0, 14.0, 9.0, 0.5, key="hub_dcf_wacc") / 100.0
+        dcf_tg = c_in3.slider("終端成長率 g (%)", 1.0, 4.0, 2.5, 0.5, key="hub_dcf_tg") / 100.0
+
+        with st.spinner("正在檢索財報自由現金流並執行折現運算..."):
+            dcf_out = compute_dcf_valuation(dcf_tk, wacc=dcf_wacc, terminal_growth=dcf_tg)
+
+        if dcf_out.get("has_dcf"):
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("標的代碼", dcf_out["ticker"])
+            m2.metric("目前市價", f"{dcf_out['current_price']:,.2f}")
+            m3.metric("DCF 基準合理價", f"{dcf_out['fair_value_per_share']:,.2f}", f"FCF成長假設 {dcf_out['base_fcf_growth_pct']:.1f}%")
+            up_pct = dcf_out.get("upside_downside_pct") or 0.0
+            m4.metric("折溢價空間", f"{up_pct:+.2f}%", "潛在低估" if up_pct > 10 else ("合理評價" if up_pct >= -10 else "溢價偏高"))
+            st.markdown("##### 📐 WACC × 終端成長率 3×3 合理價敏感度矩陣")
+            st.dataframe(pd.DataFrame(dcf_out["sensitivity_rows"]), use_container_width=True, hide_index=True)
+            st.caption(f"📌 {dcf_out['note']}")
+        else:
+            st.info(f"**{dcf_out.get('ticker', dcf_tk)}**：{dcf_out.get('status', '★待核對')}")
+
+        st.write("---")
+        st.markdown("#### 📋 2. 核心觀察清單（58＋1 檔）DCF 財務估值模型全表")
+        dcf_58 = load_dcf_58_summary()
+        if dcf_58.get("has_data"):
+            st.caption(
+                f"快取基準時間：`{dcf_58['updated_at']}` ｜ 共掃描 **{dcf_58['total_screened']}** 檔："
+                f"具完整正向 FCF 可折現 **{dcf_58['dcf_computed_count']}** 檔、ETF **{dcf_58['etf_count']}** 檔、"
+                f"財報欄位待核對 **{dcf_58['pending_verify_count']}** 檔（嚴禁捏造缺失數據）。"
+            )
+            flt_col1, flt_col2 = st.columns([1.2, 1.8])
+            view_filter = flt_col1.selectbox(
+                "篩選顯示範圍",
+                ["全部標的 (59檔)", "僅顯示已算出 DCF 合理價 (23檔)", "僅顯示折價空間 > 0% 標的", "僅顯示 ETF 標的"],
+                key="hub_dcf58_filter",
+            )
+            kw_filter = flt_col2.text_input("搜尋代碼或公司名稱", value="", placeholder="例：台積電、2308、AI...", key="hub_dcf58_kw")
+
+            rows_58 = dcf_58["items"]
+            if view_filter == "僅顯示已算出 DCF 合理價 (23檔)":
+                rows_58 = [r for r in rows_58 if r.get("dcf_status") == "OK"]
+            elif view_filter == "僅顯示折價空間 > 0% 標的":
+                rows_58 = [r for r in rows_58 if r.get("dcf_status") == "OK" and (_safe_float(r.get("upside_pct"), -999) or -999) > 0]
+            elif view_filter == "僅顯示 ETF 標的":
+                rows_58 = [r for r in rows_58 if r.get("type") == "ETF"]
+
+            if kw_filter.strip():
+                kw = kw_filter.strip().upper()
+                rows_58 = [
+                    r for r in rows_58
+                    if kw in str(r.get("code", "")).upper() or kw in str(r.get("name", "")).upper()
+                ]
+
+            disp_df = pd.DataFrame([
+                {
+                    "代碼": r.get("code"),
+                    "名稱": r.get("name"),
+                    "類別": r.get("type"),
+                    "基準現價": r.get("current_price"),
+                    "DCF合理價(WACC 9%)": r.get("fair_value_base"),
+                    "樂觀情境(8%/3%)": r.get("fair_value_bull_w8_tg3"),
+                    "保守情境(10%/2%)": r.get("fair_value_bear_w10_tg2"),
+                    "潛在空間(%)": r.get("upside_pct"),
+                    "預估PE": r.get("forward_pe"),
+                    "P/B": r.get("price_to_book"),
+                    "營收成長(%)": r.get("revenue_growth_pct"),
+                    "模型狀態": r.get("dcf_status"),
+                }
+                for r in rows_58
+            ])
+            st.dataframe(disp_df, use_container_width=True, hide_index=True)
+        else:
+            st.warning(dcf_58.get("status", "尚未載入 58 檔 DCF 快取。"))
+
+    # --------------------------------------------------------------------------
+    # Tab 2: VCP + CANSLIM 雙引擎選股掃描器
+    # --------------------------------------------------------------------------
+    with q_tabs[1]:
+        st.markdown("#### 🎯 Minervini Stage 2 VCP 波動收縮 ＆ CANSLIM 動能領頭羊掃描")
+        st.caption(
+            "自動排除禁區股（`3443, 3037, 3374, 5274, 2314`），平行檢測 Stage 2 多頭排列（`Close > MA20 > MA60`）、"
+            "近 10 日 vs 前 30 日振幅收縮比（`<= 0.85`）與距半年高點強弱度。"
+        )
+        extra_in = st.text_input(
+            "附加自訂掃描代碼（選填，以逗號分隔，如：2303, 2881, NVDA, AVGO）",
+            value="",
+            key="hub_vcp_extra",
+        )
+        extra_tuple = tuple(x.strip() for x in extra_in.split(",") if x.strip())
+
+        with st.spinner("正在平行掃描核心股池技術型態與營收動能..."):
+            scan_out = screen_vcp_and_canslim(extra_tuple)
+
+        st.markdown(f"##### 🏆 1. 符合嚴格 VCP 收斂條件候選股（共 {len(scan_out['vcp_candidates'])} 檔達標 / 已掃描 {scan_out['scanned_count']} 檔）")
+        if scan_out["vcp_candidates"]:
+            vcp_df = pd.DataFrame([
+                {
+                    "標的": r["ticker"],
+                    "最新收盤": r["close"],
+                    "振幅收縮比(<=0.85)": r["contraction_ratio"],
+                    "5日/20日量能比": r["vol_ratio_5_20"],
+                    "距半年高點(%)": r["dist_from_6m_high_pct"],
+                    "CANSLIM總分": r["canslim_score"],
+                }
+                for r in scan_out["vcp_candidates"]
+            ])
+            st.dataframe(vcp_df, use_container_width=True, hide_index=True)
+        else:
+            st.info("目前盤勢震盪下，暫無同時滿足「Stage 2 多頭 + 收縮比 <= 0.85 + 距高點 10% 內」之嚴格標的；請參考下方最接近收斂之觀察排序。")
+
+        st.markdown("##### 🚀 2. CANSLIM 動能與成長全池排行榜（0～100 分）")
+        can_df = pd.DataFrame([
+            {
+                "排名": idx + 1,
+                "標的": r["ticker"],
+                "收盤價": r["close"],
+                "CANSLIM分數": r["canslim_score"],
+                "Stage2多頭": "✅" if r["is_stage2"] else "—",
+                "振幅收縮比": r["contraction_ratio"],
+                "60日漲跌(%)": r["ret_60d_pct"],
+                "距半年高點(%)": r["dist_from_6m_high_pct"],
+                "營收成長(%)": r["rev_growth_pct"] if r["rev_growth_pct"] is not None else np.nan,
+            }
+            for idx, r in enumerate(scan_out["canslim_top_leaders"])
+        ])
+        st.dataframe(can_df, use_container_width=True, hide_index=True)
+
+    # --------------------------------------------------------------------------
+    # Tab 3: 跨資產宏觀體制 (Macro Regime) & FinRL 市場亂流指數
+    # --------------------------------------------------------------------------
+    with q_tabs[2]:
+        st.markdown("#### 🌍 1. 跨資產宏觀體制偵測器（Macro Regime Detector）")
+        with st.spinner("正在計算 6 大跨資產 ETF 強弱比與股債相關性..."):
+            macro_res = compute_macro_regime()
+            turb_tw = compute_turbulence_index("^TWII")
+            turb_us = compute_turbulence_index("SPY")
+
+        st.info(f"🧭 **當前全球跨資產宏觀體制**：**{macro_res['regime']}**\n\n💡 **策略應對指引**：{macro_res['playbook']}")
+
+        ratios = macro_res["ratios_20d_chg_pct"]
+        mc1, mc2, mc3 = st.columns(3)
+        mc1.metric("市場廣度 (RSP/SPY 20d)", f"{ratios['RSP_vs_SPY_市場廣度']:+.2f}%" if ratios["RSP_vs_SPY_市場廣度"] is not None else "--")
+        mc2.metric("信用偏好 (HYG/LQD 20d)", f"{ratios['HYG_vs_LQD_信用風險偏好']:+.2f}%" if ratios["HYG_vs_LQD_信用風險偏好"] is not None else "--")
+        mc3.metric("股債60日相關性 (SPY/TLT)", f"{macro_res['spy_tlt_60d_corr']:+.2f}" if macro_res["spy_tlt_60d_corr"] is not None else "--")
+
+        mc4, mc5, mc6 = st.columns(3)
+        mc4.metric("殖利率壓力 (SHY/TLT 20d)", f"{ratios['SHY_vs_TLT_殖利率壓力']:+.2f}%" if ratios["SHY_vs_TLT_殖利率壓力"] is not None else "--")
+        mc5.metric("小型股活絡 (IWM/SPY 20d)", f"{ratios['IWM_vs_SPY_小型股活絡度']:+.2f}%" if ratios["IWM_vs_SPY_小型股活絡度"] is not None else "--")
+        mc6.metric("景氣循環 (XLY/XLP 20d)", f"{ratios['XLY_vs_XLP_景氣循環偏好']:+.2f}%" if ratios["XLY_vs_XLP_景氣循環偏好"] is not None else "--")
+
+        st.write("---")
+        st.markdown("#### 🌪️ 2. FinRL 市場亂流指數（Turbulence Index）")
+        tc1, tc2 = st.columns(2)
+        with tc1:
+            st.markdown("**🇹🇼 台股大盤亂流監控**")
+            if turb_tw.get("has_data"):
+                st.metric(
+                    f"{turb_tw['ticker']} 亂流分數",
+                    f"{turb_tw['turbulence_score']:.2f}",
+                    turb_tw["regime_label"],
+                )
+                st.caption(
+                    f"近 5 日年化波動率：**{turb_tw['annualized_vol_5d_pct']:.1f}%** ｜ "
+                    f"近 60 日基準波動率：**{turb_tw['annualized_vol_60d_pct']:.1f}%**"
+                )
+            else:
+                st.write(turb_tw.get("status", "★待核對"))
+
+        with tc2:
+            st.markdown("**🇺🇸 美股標普 (SPY) 亂流監控**")
+            if turb_us.get("has_data"):
+                st.metric(
+                    "SPY 亂流分數",
+                    f"{turb_us['turbulence_score']:.2f}",
+                    turb_us["regime_label"],
+                )
+                st.caption(
+                    f"近 5 日年化波動率：**{turb_us['annualized_vol_5d_pct']:.1f}%** ｜ "
+                    f"近 60 日基準波動率：**{turb_us['annualized_vol_60d_pct']:.1f}%**"
+                )
+            else:
+                st.write(turb_us.get("status", "★待核對"))
+
+    # --------------------------------------------------------------------------
+    # Tab 4: 回撤熔斷閘門 (Circuit Breaker) & ATR 防插針緩衝 / 部位計算
+    # --------------------------------------------------------------------------
+    with q_tabs[3]:
+        st.markdown("#### 🛡️ 1. 帳戶回撤熔斷風控閘門（Drawdown Circuit Breaker）")
+        st.caption("規則：單日回撤 `<= -2.0%`、單週 `<= -5.0%`、單月 `<= -8.0%` 強制停機 (`HALTED`)；連續虧損 `>= 2` 筆進入 24h 冷卻減半 (`COOLDOWN`)。")
+
+        cur_cb = load_circuit_breaker_state()
+        cb_c1, cb_c2, cb_c3, cb_c4 = st.columns(4)
+        in_daily = cb_c1.number_input("單日損益回撤 (%)", min_value=-30.0, max_value=30.0, value=float(cur_cb.get("daily_pnl_pct", 0.0)), step=0.5, key="cb_in_daily")
+        in_weekly = cb_c2.number_input("單週累計損益 (%)", min_value=-50.0, max_value=50.0, value=float(cur_cb.get("weekly_pnl_pct", 0.0)), step=0.5, key="cb_in_weekly")
+        in_monthly = cb_c3.number_input("單月累計損益 (%)", min_value=-60.0, max_value=80.0, value=float(cur_cb.get("monthly_pnl_pct", 0.0)), step=1.0, key="cb_in_monthly")
+        in_losses = cb_c4.number_input("近期連續虧損筆數", min_value=0, max_value=20, value=int(cur_cb.get("consecutive_losses", 0)), step=1, key="cb_in_losses")
+
+        live_eval = evaluate_drawdown_circuit_breaker({
+            "daily_pnl_pct": in_daily,
+            "weekly_pnl_pct": in_weekly,
+            "monthly_pnl_pct": in_monthly,
+            "consecutive_losses": in_losses,
+        })
+
+        btn_cb1, btn_cb2 = st.columns(2)
+        if btn_cb1.button("💾 儲存並套用目前風控狀態", type="primary", use_container_width=True, key="btn_save_cb"):
+            save_circuit_breaker_state({
+                "daily_pnl_pct": in_daily,
+                "weekly_pnl_pct": in_weekly,
+                "monthly_pnl_pct": in_monthly,
+                "consecutive_losses": int(in_losses),
+                "updated_at": datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+            })
+            st.success("已更新熔斷風控狀態！")
+            st.rerun()
+        if btn_cb2.button("🔄 重設為健康歸零狀態", use_container_width=True, key="btn_reset_cb"):
+            save_circuit_breaker_state({
+                "daily_pnl_pct": 0.0,
+                "weekly_pnl_pct": 0.0,
+                "monthly_pnl_pct": 0.0,
+                "consecutive_losses": 0,
+            })
+            st.rerun()
+
+        st.info(f"閘門即時判定：**{live_eval['badge']}** ｜ 建議部位乘數：**{int(live_eval['size_multiplier']*100)}%**")
+
+        st.write("---")
+        st.markdown("#### 📏 2. 核心指標股 14 日 ATR ＆ 2.0x ATR 防插針警示下緣")
+        core_atr_syms = ["00631L.TW", "0050.TW", "2330.TW", "2317.TW", "3163.TWO"]
+        custom_atr_sym = st.text_input("新增查詢單一標的 ATR 緩衝（選填，如 2454.TW 或 NVDA）", value="", key="hub_atr_extra")
+        if custom_atr_sym.strip():
+            core_atr_syms.append(resolve_quant_symbol(custom_atr_sym.strip()))
+
+        atr_rows = []
+        for s in core_atr_syms:
+            r_a = compute_atr_risk_buffer(s)
+            if r_a.get("has_data"):
+                atr_rows.append({
+                    "標的代碼": r_a["ticker"],
+                    "最新收盤價": r_a["close"],
+                    "14日 ATR": r_a["atr_14"],
+                    "ATR 波動佔比(%)": r_a["atr_pct"],
+                    "2.0x ATR 緩衝距離": r_a["alert_buffer_2x_atr"],
+                    "建議防插針警示下緣": r_a["suggested_alert_floor"],
+                })
+        if atr_rows:
+            st.dataframe(pd.DataFrame(atr_rows), use_container_width=True, hide_index=True)
+
+        with st.expander("🧮 【選用工具】Fixed Fractional 單筆固定風險股數／零股試算器", expanded=False):
+            st.caption("預設嚴守算術隔離不主動推算個人本金；若您需規劃單筆零股上限，可自行輸入參數試算（已自動連動上方熔斷乘數）：")
+            ps1, ps2, ps3, ps4 = st.columns(4)
+            eq_in = ps1.number_input("帳戶總資金", min_value=10000.0, value=500000.0, step=50000.0, key="ps_eq")
+            rk_in = ps2.number_input("單筆最大承受風險 (%)", min_value=0.2, max_value=5.0, value=1.0, step=0.2, key="ps_rk")
+            en_in = ps3.number_input("預計進場價", min_value=1.0, value=1000.0, step=5.0, key="ps_en")
+            st_in = ps4.number_input("預設停損價", min_value=0.5, value=950.0, step=5.0, key="ps_st")
+
+            eff_rk = rk_in * live_eval["size_multiplier"]
+            ps_out = compute_fixed_fractional_position(eq_in, eff_rk, en_in, st_in)
+            if live_eval["size_multiplier"] == 0.0:
+                st.error("🔴 目前處於 HALTED 熔斷停機狀態，建議開倉股數為 **0 股**。")
+            elif ps_out.get("valid"):
+                p_m1, p_m2, p_m3 = st.columns(3)
+                p_m1.metric("建議買進上限 (零股/股數)", f"{ps_out['suggested_shares']:,} 股", f"約 {ps_out['tw_board_lots']} 張")
+                p_m2.metric("預計投入部位市值", f"{int(ps_out['position_value']):,} 元", f"佔總資金 {ps_out['position_weight_pct']:.1f}%")
+                p_m3.metric("觸及停損最大損失", f"-{int(ps_out['actual_max_loss']):,} 元", f"有效風險率 {eff_rk:.2f}%")
+            else:
+                st.warning(ps_out.get("reason", ""))
+
+    # --------------------------------------------------------------------------
+    # Tab 5: 無前視偏誤樣本內/樣本外 (IS/OOS) + 1.5x 滑價壓測回測實驗室
+    # --------------------------------------------------------------------------
+    with q_tabs[4]:
+        st.markdown("#### 🧪 無前視偏誤樣本內外切分（IS 60% / OOS 40%）＋ 滑價壓力測試實驗室")
+        b_c1, b_c2, b_c3, b_c4 = st.columns([1.4, 0.8, 0.8, 1.0])
+        bt_sym = b_c1.text_input("回測標的代碼", value="0050.TW", key="hub_bt_sym")
+        bt_fast = int(b_c2.number_input("短均線 (MA)", min_value=3, max_value=30, value=5, step=1, key="hub_bt_fast"))
+        bt_slow = int(b_c3.number_input("長均線 (MA)", min_value=10, max_value=120, value=20, step=5, key="hub_bt_slow"))
+        bt_slip = float(b_c4.slider("滑價壓力倍數", 1.0, 3.0, 1.5, 0.5, key="hub_bt_slip"))
+
+        if bt_fast >= bt_slow:
+            st.warning("短均線天數必須小於長均線天數。")
+        else:
+            with st.spinner("正在執行 2 年期樣本內外切分與摩擦成本回測..."):
+                bt_lab = compute_ma_crossover_backtest(
+                    bt_sym,
+                    fast_ma=bt_fast,
+                    slow_ma=bt_slow,
+                    slippage_mult=bt_slip,
+                )
+
+            if bt_lab.get("has_data"):
+                st.caption(f"回測區間：`{bt_lab['period']}` ｜ 策略：`{bt_lab['strategy']}`")
+                ci_l, ci_h = bt_lab["wilson_ci95_pct"]
+                k1, k2, k3 = st.columns(3)
+                k1.metric("總交易次數", f"{bt_lab['trade_count']} 筆", "⚠️ 樣本偏少 (<30筆)" if bt_lab["trade_count"] < 30 else "✅ 樣本充足")
+                k2.metric("完整波段勝率", f"{bt_lab['win_rate_pct']:.1f}%", f"Wilson 95% CI [{ci_l:.1f}%, {ci_h:.1f}%]")
+                k3.metric("全期間 Calmar / Sortino", f"{bt_lab['full_period']['calmar']:.2f}", f"Sortino {bt_lab['full_period']['sortino']:.2f}")
+
+                comp_df = pd.DataFrame([
+                    {
+                        "檢驗階段": "樣本內訓練期 (前 60% In-Sample)",
+                        "累積淨報酬(%)": bt_lab["in_sample"]["cum_ret_pct"],
+                        "最大回撤 MDD(%)": bt_lab["in_sample"]["max_drawdown_pct"],
+                        "Sharpe Ratio": bt_lab["in_sample"]["sharpe"],
+                        "Sortino Ratio": bt_lab["in_sample"]["sortino"],
+                        "Calmar Ratio": bt_lab["in_sample"]["calmar"],
+                    },
+                    {
+                        "檢驗階段": "樣本外驗證期 (後 40% Out-of-Sample)",
+                        "累積淨報酬(%)": bt_lab["out_of_sample"]["cum_ret_pct"],
+                        "最大回撤 MDD(%)": bt_lab["out_of_sample"]["max_drawdown_pct"],
+                        "Sharpe Ratio": bt_lab["out_of_sample"]["sharpe"],
+                        "Sortino Ratio": bt_lab["out_of_sample"]["sortino"],
+                        "Calmar Ratio": bt_lab["out_of_sample"]["calmar"],
+                    },
+                    {
+                        "檢驗階段": "全期間合計 (Full 2Y)",
+                        "累積淨報酬(%)": bt_lab["full_period"]["cum_ret_pct"],
+                        "最大回撤 MDD(%)": bt_lab["full_period"]["max_drawdown_pct"],
+                        "Sharpe Ratio": bt_lab["full_period"]["sharpe"],
+                        "Sortino Ratio": bt_lab["full_period"]["sortino"],
+                        "Calmar Ratio": bt_lab["full_period"]["calmar"],
+                    },
+                ])
+                st.dataframe(comp_df, use_container_width=True, hide_index=True)
+
+                if bt_lab.get("overfit_warning"):
+                    st.warning("⚠️ 過擬合偵測警示：樣本外 Sharpe 低於樣本內一半以下，代表參數在近期盤勢衰退，請搭配 VCP 與宏觀體制過濾。")
+                else:
+                    st.success("✅ 樣本外穩健度檢驗通過：扣除真實稅費與滑價壓測後未出現嚴重績效崩塌。")
+            else:
+                st.info(bt_lab.get("status", "★待核對"))
