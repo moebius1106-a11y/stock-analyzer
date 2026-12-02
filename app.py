@@ -884,6 +884,31 @@ def resolve_tw_ticker(ticker_input: str) -> str:
     return clean
 
 
+def _parse_int_clean(val, default=None):
+    if val is None:
+        return default
+    try:
+        s = str(val).replace(",", "").strip()
+        if not s:
+            return default
+        return int(float(s))
+    except Exception:
+        return default
+
+
+def _parse_updown_pair(cell_str):
+    """解析證交所 MI_INDEX 如 '207(15)' 或 '819(0)' 格式為 (總家數, 漲跌停家數)."""
+    if not cell_str:
+        return None, 0
+    s = str(cell_str).replace(",", "").strip()
+    m = re.match(r"^(\d+)(?:\((\d+)\))?", s)
+    if not m:
+        return None, 0
+    main_n = int(m.group(1))
+    lim_n = int(m.group(2)) if m.group(2) is not None else 0
+    return main_n, lim_n
+
+
 @st.cache_data(ttl=15, show_spinner=False)
 def fetch_twse_market_dashboard():
     result = {
@@ -892,24 +917,31 @@ def fetch_twse_market_dashboard():
         "ex_fin_price": 0.0, "ex_fin_chg": 0.0, "ex_fin_pct": 0.0,
         "otc_price": 0.0, "otc_chg": 0.0, "otc_pct": 0.0,
         "turnover_billion": 0.0,
+        "intraday_turnover_billion": 0.0,
         "bid_orders": None, "ask_orders": None, "trade_orders": None,
         "bid_lots": None, "ask_lots": None, "trade_lots": None,
         "avg_bid_lots": None, "avg_ask_lots": None,
-        "up_count": None, "limit_up": None,
-        "down_count": None, "limit_down": None,
+        "up_count": None, "limit_up": 0,
+        "down_count": None, "limit_down": 0,
         "flat_count": None,
-        "data_time": datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        "market_phase": "連線同步中",
+        "trade_date_ymd": "",
+        "data_time": datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M:%S"),
     }
 
     session = requests.Session()
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        "Referer": "https://mis.twse.com.tw/stock/index.jsp"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Referer": "https://mis.twse.com.tw/stock/index",
     }
 
+    d_str = ""
+    t_str = ""
+
+    # 1. 連線證交所即時指數端點 (加權 / 未含金融 / 櫃買)
     try:
         idx_url = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=tse_t00.tw|tse_t001.tw|otc_o00.tw&json=1&delay=0"
-        r_idx = session.get(idx_url, headers=headers, timeout=(1.5, 2.5))
+        r_idx = session.get(idx_url, headers=headers, timeout=(2.5, 4.5))
         if r_idx.status_code == 200:
             msg_arr = r_idx.json().get("msgArray", [])
             for item in msg_arr:
@@ -932,8 +964,15 @@ def fetch_twse_market_dashboard():
                     v_million = safe_float(item.get("v"), default=0.0)
                     if v_million > 0:
                         result["turnover_billion"] = v_million / 100.0
-                    d_str = item.get("d", "")
-                    t_str = item.get("t", "")
+                    m_lots = _parse_int_clean(item.get("m"))
+                    r_ords = _parse_int_clean(item.get("r"))
+                    if m_lots and m_lots > 0:
+                        result["trade_lots"] = m_lots
+                    if r_ords and r_ords > 0:
+                        result["trade_orders"] = r_ords
+                    d_str = str(item.get("d", "")).strip()
+                    t_str = str(item.get("t", "")).strip()
+                    result["trade_date_ymd"] = d_str
                     if len(d_str) == 8 and t_str:
                         result["data_time"] = f"{d_str[:4]}-{d_str[4:6]}-{d_str[6:]} {t_str}"
                 elif "t001.tw" in ch:
@@ -947,58 +986,142 @@ def fetch_twse_market_dashboard():
     except Exception:
         pass
 
+    # 2. 連線證交所官方大盤即時委買委賣與成交統計檔 (mis_ohlc_TSE.txt，盤中每5秒更新、收盤保留當日定格值)
     try:
-        stat_url = "https://mis.twse.com.tw/stock/api/getStatis.jsp?ex=tse&delay=0"
-        r_stat = session.get(stat_url, headers=headers, timeout=(1.5, 2.5))
-        if r_stat.status_code == 200:
-            s_data = r_stat.json()
-            detail = s_data.get("detail", {})
-            if isinstance(detail, dict) and detail:
-                tz_val = safe_float(detail.get("tz"), default=0.0)
-                if tz_val > 0 and result["turnover_billion"] <= 0:
-                    result["turnover_billion"] = tz_val / 1e8
+        ohlc_url = "https://mis.twse.com.tw/stock/data/mis_ohlc_TSE.txt"
+        r_ohlc = session.get(ohlc_url, headers=headers, timeout=(2.5, 4.5))
+        if r_ohlc.status_code == 200:
+            ohlc_js = r_ohlc.json()
+            st_obj = ohlc_js.get("staticObj", {})
+            if isinstance(st_obj, dict) and st_obj:
+                tz_val = safe_float(st_obj.get("tz"), default=0.0)
+                if tz_val > 0:
+                    result["intraday_turnover_billion"] = round(tz_val / 1e8, 2)
+                    if result["turnover_billion"] <= 0:
+                        result["turnover_billion"] = result["intraday_turnover_billion"]
 
-                bw = int(safe_float(detail.get("bw", detail.get("b_w", 0))))
-                sw = int(safe_float(detail.get("sw", detail.get("s_w", 0))))
-                tr = int(safe_float(detail.get("tr", detail.get("t_r", 0))))
-                bv = int(safe_float(detail.get("bv", detail.get("b_v", 0))))
-                sv = int(safe_float(detail.get("sv", detail.get("s_v", 0))))
-                tv = int(safe_float(detail.get("tv", detail.get("t_v", 0))))
+                t1_bv = _parse_int_clean(st_obj.get("t1"))  # 累計委買張數
+                t2_sv = _parse_int_clean(st_obj.get("t2"))  # 累計委賣張數
+                t3_bw = _parse_int_clean(st_obj.get("t3"))  # 累計委買筆數
+                t4_sw = _parse_int_clean(st_obj.get("t4"))  # 累計委賣筆數
+                tv_lots = _parse_int_clean(st_obj.get("tv"))  # 累計成交張數
+                tr_ords = _parse_int_clean(st_obj.get("tr"))  # 累計成交筆數
 
-                if bw > 0:
-                    result["bid_orders"] = bw
-                if sw > 0:
-                    result["ask_orders"] = sw
-                if tr > 0:
-                    result["trade_orders"] = tr
-                if bv > 0:
-                    result["bid_lots"] = bv
-                if sv > 0:
-                    result["ask_lots"] = sv
-                if tv > 0:
-                    result["trade_lots"] = tv
+                if t3_bw and t3_bw > 0:
+                    result["bid_orders"] = t3_bw
+                if t4_sw and t4_sw > 0:
+                    result["ask_orders"] = t4_sw
+                if tr_ords and tr_ords > 0:
+                    result["trade_orders"] = tr_ords
+                if t1_bv and t1_bv > 0:
+                    result["bid_lots"] = t1_bv
+                if t2_sv and t2_sv > 0:
+                    result["ask_lots"] = t2_sv
+                if tv_lots and tv_lots > 0:
+                    result["trade_lots"] = tv_lots
 
-                if bw > 0 and bv > 0:
-                    result["avg_bid_lots"] = round(bv / bw, 1)
-                if sw > 0 and sv > 0:
-                    result["avg_ask_lots"] = round(sv / sw, 1)
+                if result["bid_orders"] and result["bid_lots"]:
+                    result["avg_bid_lots"] = round(result["bid_lots"] / result["bid_orders"], 1)
+                if result["ask_orders"] and result["ask_lots"]:
+                    result["avg_ask_lots"] = round(result["ask_lots"] / result["ask_orders"], 1)
 
-                up_c = detail.get("up", detail.get("u"))
-                dn_c = detail.get("down", detail.get("d"))
-                lu_c = detail.get("limitUp", detail.get("lu", 0))
-                ld_c = detail.get("limitDown", detail.get("ld", 0))
-                fl_c = detail.get("unchanged", detail.get("z"))
-
-                if up_c is not None:
-                    result["up_count"] = int(safe_float(up_c))
-                    result["limit_up"] = int(safe_float(lu_c))
-                if dn_c is not None:
-                    result["down_count"] = int(safe_float(dn_c))
-                    result["limit_down"] = int(safe_float(ld_c))
-                if fl_c is not None:
-                    result["flat_count"] = int(safe_float(fl_c))
+            info_arr = ohlc_js.get("infoArray", [])
+            if isinstance(info_arr, list) and info_arr:
+                last_info = info_arr[-1]
+                if result["turnover_billion"] <= 0:
+                    v_mil = safe_float(last_info.get("v"), default=0.0)
+                    if v_mil > 0:
+                        result["turnover_billion"] = round(v_mil / 100.0, 2)
+                if not d_str:
+                    d_str = str(last_info.get("d", "")).strip()
+                    t_str = str(last_info.get("t", "")).strip()
+                    result["trade_date_ymd"] = d_str
     except Exception:
         pass
+
+    # 判斷是否處於收盤/盤後時段 (13:30 以後，或當日非開盤時間)
+    now_tpe = datetime.now(TAIPEI_TZ)
+    now_hm = now_tpe.hour * 100 + now_tpe.minute
+    today_ymd = now_tpe.strftime("%Y%m%d")
+    is_intraday_open = (d_str == today_ymd) and (900 <= now_hm < 1330) and (not t_str.startswith("13:3"))
+
+    if is_intraday_open:
+        result["market_phase"] = "🟢 盤中即時連線證交所撮合中"
+    else:
+        result["market_phase"] = "🟡 收盤結算中・同步今日證交所收盤數據"
+
+    # 3. 連線證交所官方盤後總結算 MI_INDEX (關盤後同步當日含盤後/零股最終成交統計與官方漲跌停家數)
+    mi_matched_today = False
+    if not is_intraday_open:
+        try:
+            mi_url = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?type=MS&response=json"
+            r_mi = session.get(mi_url, headers=headers, timeout=(2.5, 5.0))
+            if r_mi.status_code == 200:
+                mi_js = r_mi.json()
+                mi_date = str(mi_js.get("date", "")).strip()
+                if mi_js.get("stat") == "OK" and (not d_str or mi_date == d_str):
+                    mi_matched_today = True
+                    result["market_phase"] = f"🟣 已關盤・證交所官方盤後結算 ({mi_date[:4]}-{mi_date[4:6]}-{mi_date[6:]})"
+                    for tbl in mi_js.get("tables", []):
+                        if not isinstance(tbl, dict):
+                            continue
+                        t_title = str(tbl.get("title", ""))
+                        rows = tbl.get("data", [])
+                        if "大盤統計資訊" in t_title and rows:
+                            for r_row in rows:
+                                if len(r_row) >= 4 and "總計" in str(r_row[0]):
+                                    tot_amt = _parse_int_clean(r_row[1])
+                                    tot_sh = _parse_int_clean(r_row[2])
+                                    tot_tr = _parse_int_clean(r_row[3])
+                                    if tot_amt and tot_amt > 0:
+                                        result["turnover_billion"] = round(tot_amt / 1e8, 2)
+                                    if tot_sh and tot_sh > 0:
+                                        result["trade_lots"] = int(round(tot_sh / 1000.0))
+                                    if tot_tr and tot_tr > 0:
+                                        result["trade_orders"] = tot_tr
+                        elif "漲跌證券數合計" in t_title and rows:
+                            for r_row in rows:
+                                if len(r_row) >= 3:
+                                    r_label = str(r_row[0])
+                                    # 取第 3 欄「股票」(上市普通股家數)，貼合市場看盤慣例
+                                    stk_cell = r_row[2]
+                                    if "上漲" in r_label:
+                                        u_n, lu_n = _parse_updown_pair(stk_cell)
+                                        if u_n is not None:
+                                            result["up_count"] = u_n
+                                            result["limit_up"] = lu_n
+                                    elif "下跌" in r_label:
+                                        d_n, ld_n = _parse_updown_pair(stk_cell)
+                                        if d_n is not None:
+                                            result["down_count"] = d_n
+                                            result["limit_down"] = ld_n
+                                    elif "持平" in r_label:
+                                        f_n = _parse_int_clean(stk_cell)
+                                        if f_n is not None:
+                                            result["flat_count"] = f_n
+        except Exception:
+            pass
+
+    # 4. 盤中即時或 13:30~14:30 證交所盤後表尚未產出前，自動補齊即時大盤漲跌/漲跌停/平盤家數
+    if result["up_count"] is None or result["down_count"] is None:
+        try:
+            y_res = session.get("https://tw.stock.yahoo.com/quote/%5ETWII", headers=headers, timeout=(2.0, 4.0))
+            if y_res.status_code == 200:
+                ytxt = y_res.text
+                m_up = re.search(r'"upCount":\{"raw":"?(\d+)"?', ytxt)
+                m_lu = re.search(r'"limitUpCount":\{"raw":"?(\d+)"?', ytxt)
+                m_dn = re.search(r'"downCount":\{"raw":"?(\d+)"?', ytxt)
+                m_ld = re.search(r'"limitDownCount":\{"raw":"?(\d+)"?', ytxt)
+                m_fl = re.search(r'"unchangeCount":\{"raw":"?(\d+)"?', ytxt)
+                if m_up and m_dn:
+                    result["up_count"] = int(m_up.group(1))
+                    result["limit_up"] = int(m_lu.group(1)) if m_lu else 0
+                    result["down_count"] = int(m_dn.group(1))
+                    result["limit_down"] = int(m_ld.group(1)) if m_ld else 0
+                    if m_fl:
+                        result["flat_count"] = int(m_fl.group(1))
+        except Exception:
+            pass
 
     return result
 
@@ -3391,9 +3514,9 @@ elif "115%" in curr_font_scale:
 current_briefing = get_auto_market_briefing(df_market, df_sox, global_forex)
 
 # ----------------- 頂部導航與功能設置 -----------------
-st.title("📊 股期決策旗艦站 V10 (跨市場機構版)")
+st.title("📊 股期決策旗艦站 V10.25 (跨市場機構版)")
 
-with st.expander("🛡️ 【量化風控與 LINE 戰情輸出模組 (模組 5 & 19)】", expanded=True):
+with st.expander("🛡️ 【量化風控與 LINE 戰情輸出模組 (模組 5 & 19)】", expanded=False):
     st.caption("依據 11/24 設定檔，動態計算紅黃綠燈可動用額度，並產生無 span 標籤之純文字 LINE 記事本內容。")
     c_tw1, c_tw2, c_tw3 = st.columns(3)
     idx_chg = c_tw1.number_input("大盤預估漲跌幅 (%)", value=0.0, step=0.1)
@@ -3497,42 +3620,63 @@ with st.expander("📦 匯出 / 匯入設定備份碼（防雲端休眠重置）
             logging.warning(f"還原備份碼解析失敗: {e}")
             st.error(f"備份碼格式錯誤：{str(e)}")
 
-with st.expander("📘 點此查看【系統現行版本完整功能清單與版本說明 (V10 旗艦機構研究版)】", expanded=False):
+with st.expander("📘 點此查看【系統現行版本完整功能清單與 28 大模組總覽 (V10.25 旗艦機構研究版)】", expanded=False):
     st.markdown("""
-    ### 🌟 系統定位與核心架構
-    本系統為**跨市場全維度量化決策平台**，整合臺灣證券交易所 (TWSE) 官方即時撮合、臺灣銀行官方牌告匯率、Google 財經全頻道即時外電 RSS、華爾街四大權威機構研究模組、**美股夜盤/ADR即時監控**、**次日股市漲跌機率分布估計 (每 10 分鐘局部更新)** 與**當沖實戰決策室（VWAP/CDP/ORB突破/保本跳動計算）**。
+    ### 🌟 系統定位與 V10.25 核心架構
+    本系統為**跨市場全維度機構級量化決策平台（V10.25 強化整合版）**，全面搭載 **11 大主導覽戰情介面** 與 **28 大底層分析／AI 研究員／量化風控核心模組**，整合臺灣證券交易所 (TWSE) 盤中即時撮合與盤後總結算、臺灣銀行官方牌告匯率、全球八大外電 RSS、八位機構級 AI 研究員工作站、以及 **V10.25 八大核心量化選股與熔斷風控引擎**，並配備 **24/7 全天候雙重防休眠隨時秒開機制**。
 
     ---
-    ### 🛠️ 核心功能模組總覽 (最新 V10 旗艦機構研究版釋出標註)
-    1. **👀 雙系統手機專用字體縮放 ＆ 護眼引擎 (iOS / Android 通用) [NEW]**：
-       - **跨平台防視力疲勞設計**：專為 iPhone (iOS) 與安卓 (Android) 高解析手機螢幕量身打造，自動適配系統繁中字型棧，預設啟用「舒適護眼大字 (115%)」，並提供「清晰長輩超大字 (130%)」與「標準 (100%)」自由即時切換。
-       - **全系統自適應縮放**：連動放大即時報價 (stMetric)、按鈕點擊熱區、五檔盤口深度條、戰情廣播卡片與即時外電文字，排版自動擴展不擠壓，徹底告別手機瞇眼看盤。
-       - **輕量與持久化**：純客戶端 CSS 渲染，伺服器零負擔、零崩潰風險；字體偏好自動儲存於 `user_settings.json` 與備份碼中，重整自動套用。
-    2. **🔮 次日開市漲跌多重情境預測方案 (A/B/C/D 精準 % 數模型) [NEW]**：
-       - **多因子敏感度加權**：整合台積電 ADR (35%)、費半 SOXX (15%)、微型那指期貨 (15%) 與 10 年美債殖利率 (3%)。
-       - **政策籌碼增益**：納入金管會限空令（借券賣出上限砍至 3%、融券保證金 130%）與國安基金授權效應。
-       - **四大情境動態推演**：方案 A（極致樂觀軋空）、方案 B（常態開高走堅）、方案 C（拉高震盪整理）、方案 D（美股翻黑政策底防禦），提供精確漲跌 % 數、指數點位區間、發生機率與對應操盤軍規。
-    3. **📰 全頻道即時外電情報匯流中心 (含彭博 / LINE TODAY / 路透社) [NEW]**：
-       - 整合八大情報頻道：彭博社 Bloomberg、LINE TODAY 財經、路透社 Reuters、國內權威財經（鉅亨/經濟/工商）、半導體AI、宏觀利率、台股籌碼與美股巨頭。
-       - 支援自由輸入自訂關鍵字速查，5 分鐘 TTL 快取保護（單次請求僅 30KB），完全零伺服器負擔且杜絕 429 限流。
-       - 支援一鍵「📌 置頂」任何感興趣的外電至首頁頂部戰情廣播卡片。
-    4. **🌐 美股大盤、台積電 ADR 與三大指標即時監控看板 [NEW]**：
-       - 即時連線台積電 ADR (TSM)、費半 ETF (SOXX)、輝達 (NVDA)、那指期貨 (NQ) 與 10 年美債 (^TNX)。
-       - 自適應雙欄排版，徹底解決手機螢幕文字被擠壓為省略號問題。
-       - 內建 TSM 370 美元鐵底防線自動化多空警報燈號。
-    5. **📈 分時走勢圖（含昨收平盤線 ＆ VWAP 均價）手機橫向自由滑動 [NEW]**：
-       - 解除全域寬度限制，注入專屬滑動容器樣式（`touch-action: pan-x`、`overflow-x: auto`）。
-       - 手機端支援手指平滑向左／向右滑動，完整查看開盤至最新分鐘的完整 K 線與均價。
-    6. **⚡ 當沖實戰決策室（VWAP生命線・ORB突破・CDP五關卡・保本跳動計算）**：
-       - **VWAP 典型價格均價線**：盤中多空第一分水嶺。
-       - **ORB 15分K高低突破**：開盤主力表態順勢多空信號。
-       - **CDP 逆勢五關卡價**：依前日日K高低收精確定位 AH、NH、CDP、NL、AL。
-       - **當沖保本檔位計算機**：自動依股價級距換算損益兩平跳動檔位（含 0.15% 減半證交稅與券商折讓）。
-       - **尾盤平倉倒數計時**：13:00 啟動提醒、13:20 強制清倉警報。
-    7. **🏛️ 四大華爾街級權威機構深度研究套件**：
-       - 財務分析（三率/現金流）、股票研究（多維估值/目標價）、財報分析（營收EPS/驚奇度）、市場研究（籌碼/Alpha）。
-    8. **📋 證交所即時五檔盤口深度**：
-       - 雙向深度能量條看板，視覺化呈現委買委賣厚度。
+    ### 🖥️ 一、前台 11 大主導覽戰情介面
+    1. **📺 大盤即時看盤 (分時/戰情)**：TWSE 加權／未含金融／櫃買即時指數、分時 VWAP 走勢、盤中與關盤後官方委買委賣／成交統計／漲跌停家數同步、次日開盤預測與外電情報。
+    2. **🔍 台股診斷**：上市櫃個股即時五檔、日／週線結構、十大指標計分、法人研究套件、**單股 V10.25 量化強化套件**與 **AI 研究員工作站**。
+    3. **🇺🇸 美股診斷**：美股個股多時框技術面、財報驚奇度 Beat/Miss、DCF 折現估值與 AI 深度劇本。
+    4. **⚡ 台灣期貨**：台指期日夜盤結構、ORB 開盤區間突破、CDP 逆勢五關價與多空共識。
+    5. **📈 美股期貨**：小那斯達克 (NQ)、小標普 (ES)、小道瓊 (YM)、黃金與原油期貨即時監控。
+    6. **📊 ETF 專區**：台美股高股息／市值型／債券 ETF 殖利率、Beta 防禦性與均線位階評分。
+    7. **💎 體質雷達**：權值與核心指標股多執行緒平行基本面（ROE / PE）＋技術面綜合評分排行。
+    8. **📢 法說與戰情導入**：置頂戰情廣播管理、全球八大外電頻道關鍵字檢索與指標龍頭法說會時程。
+    9. **💱 外匯大盤**：USD/TWD 臺銀牌告、美元指數 (DXY)、日圓平倉風險與 VIX 252 日歷史百分位恐慌溫度計。
+    10. **⚡ 八大核心量化選股、DCF 估值與熔斷風控中心 [V10.25 NEW]**：獨立 5 大分頁整合 DCF 59 檔估值模型、VCP 選股、CANSLIM 動能榜、跨資產宏觀體制、FinRL 亂流指數、回撤熔斷閘門、ATR 部位試算與 IS/OOS 滑價壓測回測。
+    11. **🧠 八大機構級 AI 研究員工作總部**：獨立提供投組 `-20%` 壓力測試、交易日誌行為審計、新聞轉交易研究與 Devil's Advocate 反方盲點審查。
+
+    ---
+    ### 🧩 二、底層 28 大核心程式與 SKILL 模組完整清單
+
+    #### A. 跨市場即時看盤、當沖與個股診斷模組（模組 1 ～ 11）
+    - **模組 1｜TWSE 盤中即時撮合 ＆ 關盤後官方總結算同步引擎**：串接 `getStockInfo`、`mis_ohlc_TSE` 與盤後 `MI_INDEX`，無論盤中、結算中或關盤後皆自動同步成交金額、委買委賣筆數／張數（均買均賣）與漲跌停家數。
+    - **模組 2｜當沖實戰決策室（VWAP 均價線・ORB 15分K突破・CDP 五關價・保本檔位計算機）**：精算 AH / NH / CDP / NL / AL 與減半證交稅折讓後之損益兩平跳動檔數。
+    - **模組 3｜美股對台股 Walk-Forward Ridge 無前視偏誤隔日預測模型**（`next_day_forecast.py`）：嚴格對齊美股收盤與台股開盤時序，動態輸出次日漲跌機率與預期區間。
+    - **模組 4｜台股大盤紅黃綠燈號 ＆ T+2 防禦可用資金控管模組**（`taiex_19modules.py`）：計算防禦現金底線與純文字潔淨 LINE 戰情記事輸出。
+    - **模組 5｜十大技術指標 Check-list 計分與日／週多時框均線結構引擎**：自動檢核 MA5 / MA20 / MA60、RSI14、MACD、量能與 20 週均線趨勢。
+    - **模組 6｜華爾街四大機構級財報三率、估值倍數與 EPS Beat/Miss 驚奇度套件**：整合毛利率、營益率、ROE、自由現金流、EV/EBITDA 與歷史季度財報驚奇度。
+    - **模組 7｜投資組合集中度審計 ＆ 大盤下跌 `-20%` Beta 線性壓力測試模組**。
+    - **模組 8｜最近 20 筆交易日誌統計與紀律違規損益歸因模組**。
+    - **模組 9｜全球外匯熱錢監控（臺銀牌告／DXY／日圓）＆ VIX 252 日歷史百分位模組**。
+    - **模組 10｜全球八大外電 RSS 即時情報匯流中心**（涵蓋彭博、路透、LINE TODAY 財經、半導體 AI 與總經利率）。
+    - **模組 11｜雙系統手機護眼字體縮放（100% / 115% / 130%）＆ Gemini 定性實戰劇本引擎**。
+
+    #### B. 八大機構級 AI 研究員角色模組（模組 12 ～ 19｜`ai_research_agents.py`）
+    - **模組 12｜🎯 1號：交易點子產生器**（列出 5 大多空／區間研究情境、觸發價與失效條件）
+    - **模組 13｜📐 2號：自動化技術分析師**（從日線與週線拆解支撐壓力與均線動能結構）
+    - **模組 14｜📰 3號：新聞轉交易研究員**（區分市場已知 Price-in 資訊、短長期影響與推翻條件）
+    - **模組 15｜🧪 4號：交易策略回測分析師**（審查勝率、獲利因子、前視偏誤與過擬合風險）
+    - **模組 16｜🛡️ 5號：投資組合風險管理師**（診斷產業／幣別集中度與 3 種再平衡方案比較）
+    - **模組 17｜📓 6號：交易日誌分析師**（分離客觀紀錄與行為偏誤推測，產出 3 條個人紀律規則）
+    - **模組 18｜📑 7號：財報與基本面研究員**（拆解三率、現金流品質與 5 道法說會追問問題）
+    - **模組 19｜😈 8號：投資論點反方審查員**（Devil's Advocate 壓力測試與論點失效追蹤清單）
+
+    #### C. V10.25 八大核心量化選股、估值與熔斷風控 SKILL 模組（模組 20 ～ 27｜`quant_enhancer.py`）
+    - **模組 20｜💰 `dcf-valuation` 5 年自由現金流折現估值 ＆ 59 檔觀察清單總表**：含 Gordon Growth 終端價值、`3×3`（WACC × 終端成長率）敏感度矩陣、ETF 與高資本支出防呆標註。
+    - **模組 21｜🎯 `vcp-screener` Minervini Stage 2 波動收縮型態平行掃描器**：檢測多頭排列、近 10 日／前 30 日振幅收縮比（`<= 0.85`）與量能收斂，並自動攔截排除禁區股。
+    - **模組 22｜🚀 `canslim-screener` 動能與營收成長領頭羊排行榜（0～100 分）**：整合均線強弱、距半年高點距離、60 日相對報酬與營收成長率評分。
+    - **模組 23｜🌍 `macro-regime-detector` 跨資產 6 大比值與 5 種全球宏觀體制偵測器**：平行計算 `RSP/SPY`、`SHY/TLT`、`HYG/LQD`、`IWM/SPY`、`XLY/XLP` 與 `SPY/TLT` 60 日股債相關性，判定 `Broadening / Concentration / Contraction / Inflationary / Transitional` 體制。
+    - **模組 24｜🌪️ `finrl-stock-trading` 台美股市場亂流指數（Turbulence Index）**：對比近 5 日與 60 日年化波動率及單日報酬 Z-Score 平方，自動分級 `NORMAL / ELEVATED / HIGH_TURBULENCE`。
+    - **模組 25｜🛡️ `drawdown-circuit-breaker` 帳戶回撤與連虧冷卻熔斷風控閘門**：檢核單日（`-2%`）、單週（`-5%`）、單月（`-8%`）回撤與連虧 2 筆冷卻，動態切換 `TRADING_ALLOWED / COOLDOWN / HALTED` 與部位乘數。
+    - **模組 26｜📏 `position-sizer` 14 日 ATR 與 `2.0x ATR` 防插針警示下緣 ＋ 固定風險零股試算器**：預設嚴守算術隔離提供波動緩衝底線，並附選用式 Fixed Fractional 單筆風險股數計算機。
+    - **模組 27｜🧪 `backtest-expert` 無前視偏誤樣本內外切分（IS 60% / OOS 40%）＋ `1.5x` 滑價壓測回測實驗室**：完整輸出 Sharpe、Sortino、Calmar、Wilson 95% 信賴區間與過擬合自動警示。
+
+    #### D. 全天候高可用性基礎設施模組（模組 28）
+    - **模組 28｜🔥 24/7 雙重防休眠隨時秒開保活引擎**：結合雲端 GitHub Actions 每 25 分鐘真實無頭 Chromium 巡檢喚醒（直連 `/~/+/_stcore/health` 與 iframe 喚醒按鈕）＋ 前端 `@st.fragment` 每 4 分鐘無感 WebSocket 心跳保活，確保系統隨時秒開不休眠。
     """)
 
 # ★ 置頂戰情廣播卡片（已升級為全自動即時更新，免手動訂選）
@@ -3655,6 +3799,7 @@ if st.session_state.main_mode == "live_watch":
     render_intraday_chart_widget("^TWII", title_name="加權指數 (^TWII)")
 
     st.markdown("### 📊 大盤即時委買委賣與漲跌家數統計")
+    st.caption(f"📡 證交所數據同步狀態：**{dash.get('market_phase', '即時同步')}** ｜ 資料時間：`{dash['data_time']}`")
 
     tw_cls = "tw-up" if dash["twii_chg"] > 0 else ("tw-down" if dash["twii_chg"] < 0 else "tw-flat")
     tw_sign = "+" if dash["twii_chg"] > 0 else ""
@@ -3673,30 +3818,40 @@ if st.session_state.main_mode == "live_watch":
         if dash["otc_price"] > 0 else "<span>收盤結算中</span>"
     )
 
-    turn_str = f"<b>{dash['turnover_billion']:,.2f} 億</b>" if dash["turnover_billion"] > 0 else "<b>結算中</b>"
-    bid_ord_str = f"<b>{dash['bid_orders']:,}</b>" if dash["bid_orders"] else "--"
-    ask_ord_str = f"<b>{dash['ask_orders']:,}</b>" if dash["ask_orders"] else "--"
-    trd_ord_str = f"<b>{dash['trade_orders']:,}</b>" if dash["trade_orders"] else "--"
+    intra_b = dash.get("intraday_turnover_billion") or 0.0
+    if dash["turnover_billion"] > 0:
+        if "已關盤" in str(dash.get("market_phase", "")) and intra_b > 0 and abs(dash["turnover_billion"] - intra_b) > 1.0:
+            turn_str = f"<b>{dash['turnover_billion']:,.2f} 億</b> <span style='font-size:0.86em;color:#64748b;'>(含盤後/零股｜一般盤 {intra_b:,.2f} 億)</span>"
+        elif "結算中" in str(dash.get("market_phase", "")):
+            turn_str = f"<b>{dash['turnover_billion']:,.2f} 億</b> <span style='font-size:0.86em;color:#b45309;'>(盤後結算中)</span>"
+        else:
+            turn_str = f"<b>{dash['turnover_billion']:,.2f} 億</b>"
+    else:
+        turn_str = "<b>證交所結算中</b>"
+
+    bid_ord_str = f"<b>{dash['bid_orders']:,} 筆</b>" if dash["bid_orders"] else "結算同步中"
+    ask_ord_str = f"<b>{dash['ask_orders']:,} 筆</b>" if dash["ask_orders"] else "結算同步中"
+    trd_ord_str = f"<b>{dash['trade_orders']:,} 筆</b>" if dash["trade_orders"] else "結算同步中"
 
     bid_lot_str = (
-        f"<b>{dash['bid_lots']:,}</b> <span class='tw-up'>({dash['avg_bid_lots']} 張/筆)</span>"
-        if dash["bid_lots"] else "--"
+        f"<b>{dash['bid_lots']:,} 張</b> <span class='tw-up'>({dash['avg_bid_lots']} 張/筆)</span>"
+        if dash["bid_lots"] else "結算同步中"
     )
     ask_lot_str = (
-        f"<b>{dash['ask_lots']:,}</b> <span class='tw-down'>({dash['avg_ask_lots']} 張/筆)</span>"
-        if dash["ask_lots"] else "--"
+        f"<b>{dash['ask_lots']:,} 張</b> <span class='tw-down'>({dash['avg_ask_lots']} 張/筆)</span>"
+        if dash["ask_lots"] else "結算同步中"
     )
-    trd_lot_str = f"<b>{dash['trade_lots']:,}</b>" if dash["trade_lots"] else "--"
+    trd_lot_str = f"<b>{dash['trade_lots']:,} 張</b>" if dash["trade_lots"] else "結算同步中"
 
     up_str = (
-        f"<span class='tw-up'>{dash['up_count']} (漲停 {dash['limit_up']})</span>"
-        if dash["up_count"] is not None else "--"
+        f"<span class='tw-up'><b>{dash['up_count']:,} 家</b> (漲停 {dash['limit_up']} 家)</span>"
+        if dash["up_count"] is not None else "證交所結算同步中"
     )
     dn_str = (
-        f"<span class='tw-down'>{dash['down_count']} (跌停 {dash['limit_down']})</span>"
-        if dash["down_count"] is not None else "--"
+        f"<span class='tw-down'><b>{dash['down_count']:,} 家</b> (跌停 {dash['limit_down']} 家)</span>"
+        if dash["down_count"] is not None else "證交所結算同步中"
     )
-    fl_str = f"<b>{dash['flat_count']}</b>" if dash["flat_count"] is not None else "--"
+    fl_str = f"<b>{dash['flat_count']:,} 家</b>" if dash["flat_count"] is not None else "證交所結算同步中"
 
     st.markdown(f"""
     <div class="yahoo-stat-box">
