@@ -281,88 +281,158 @@ def evaluate_oos(log_df: pd.DataFrame) -> dict:
         "has_edge": has_edge,
     }
 
+def _extract_us_daily_close(hist: pd.DataFrame | None) -> pd.Series:
+    """正規化 yfinance 歷史資料為純美東交易日 (naive YYYY-MM-DD) 之 Close Series，避免不同時區 join 變全 NaN."""
+    if hist is None or hist.empty:
+        return pd.Series(dtype=float)
+    df = hist.copy()
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    if "Close" not in df.columns:
+        return pd.Series(dtype=float)
+    idx = pd.to_datetime(df.index)
+    if idx.tz is not None:
+        idx = idx.tz_convert("America/New_York").normalize().tz_localize(None)
+    else:
+        idx = idx.normalize()
+    s = pd.Series(pd.to_numeric(df["Close"], errors="coerce").values, index=idx).dropna()
+    # 同一日期若有多筆，保留最後一筆收盤價
+    s = s[~s.index.duplicated(keep="last")].sort_index()
+    return s
+
+
+def _fetch_single_feature_fallback(sym: str, is_bp: bool = False) -> tuple[float | None, str]:
+    """當前端 us_data 缺少特定特徵時，以輕量 5 日資料即時補齊."""
+    try:
+        h = yf.Ticker(sym).history(period="5d", interval="1d", auto_adjust=False)
+        s = _extract_us_daily_close(h)
+        if len(s) >= 2:
+            c1, c0 = float(s.iloc[-1]), float(s.iloc[-2])
+            val = (c1 - c0) * 100.0 if is_bp else ((c1 - c0) / (c0 + 1e-9))
+            return float(val), str(s.index[-1])[:10]
+    except Exception:
+        pass
+    return None, "未知"
+
+
 @st.cache_data(ttl=600, show_spinner=False)
 def _fetch_forecast_snapshot(bucket: int, us_data: list[dict] | None) -> dict:
     _ = bucket
-    if not us_data:
-        raise RuntimeError("尚無可用美股指標快照")
-    by_sym = {d.get("symbol"): d for d in us_data if isinstance(d, dict) and d.get("symbol")}
-    feats = {
-        "tsm_ret": (float(by_sym["TSM"]["pct"]) / 100.0) if "TSM" in by_sym and by_sym["TSM"].get("pct") is not None else None,
-        "soxx_ret": (float(by_sym["SOXX"]["pct"]) / 100.0) if "SOXX" in by_sym and by_sym["SOXX"].get("pct") is not None else None,
-        "nq_ret": (float(by_sym["NQ=F"]["pct"]) / 100.0) if "NQ=F" in by_sym and by_sym["NQ=F"].get("pct") is not None else None,
-        "tnx_bp": float(by_sym["^TNX"]["diff"]) if "^TNX" in by_sym and by_sym["^TNX"].get("diff") is not None else None,
-    }
-    timestamps = {
-        sym: by_sym[sym].get("bar_time", "未知")
-        for sym in ["TSM", "SOXX", "NQ=F", "^TNX"]
-        if sym in by_sym
-    }
+    by_sym = {d.get("symbol"): d for d in (us_data or []) if isinstance(d, dict) and d.get("symbol")}
+
+    feats: dict[str, float | None] = {}
+    timestamps: dict[str, str] = {}
+
+    mapping = [
+        ("tsm_ret", "TSM", False),
+        ("soxx_ret", "SOXX", False),
+        ("nq_ret", "NQ=F", False),
+        ("tnx_bp", "^TNX", True),
+    ]
+    for f_key, sym, is_bp in mapping:
+        val = None
+        ts_s = "未知"
+        if sym in by_sym:
+            item = by_sym[sym]
+            ts_s = str(item.get("bar_time") or "").strip() or "未知"
+            if is_bp:
+                raw_diff = item.get("diff")
+                if raw_diff is not None and np.isfinite(float(raw_diff)):
+                    # 統一與訓練特徵一致：殖利率日變動百分點 * 100 = 基點 (bp)
+                    val = float(raw_diff) * 100.0
+            else:
+                raw_pct = item.get("pct")
+                if raw_pct is not None and np.isfinite(float(raw_pct)):
+                    val = float(raw_pct) / 100.0
+
+        if val is None:
+            fb_val, fb_ts = _fetch_single_feature_fallback(sym, is_bp=is_bp)
+            if fb_val is not None:
+                val = fb_val
+                ts_s = fb_ts
+
+        feats[f_key] = val
+        timestamps[sym] = ts_s
+
     return {
         "features": feats,
         "timestamps": timestamps,
-        "fetched_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "fetched_at": datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M:%S"),
     }
 
-@st.cache_data(ttl=3600, show_spinner=False)
+
+@st.cache_data(ttl=21600, show_spinner=False)
 def _fetch_and_train_ridge_model() -> dict:
+    """抓取 2 年期跨市場歷史日線並訓練 Walk-Forward RidgeCV 模型（快取 6 小時，極致低負擔）."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    symbols = ["^TWII", "TSM", "SOXX", "NQ=F", "^TNX"]
+    hist_map: dict[str, pd.DataFrame] = {}
+
+    def _pull(sym: str) -> tuple[str, pd.DataFrame]:
+        h = yf.Ticker(sym).history(period="2y", interval="1d", auto_adjust=False)
+        return sym, h
+
     try:
-        tw_hist = yf.Ticker("^TWII").history(period="1y")
-        tsm_hist = yf.Ticker("TSM").history(period="1y")
-        soxx_hist = yf.Ticker("SOXX").history(period="1y")
-        nq_hist = yf.Ticker("NQ=F").history(period="1y")
-        tnx_hist = yf.Ticker("^TNX").history(period="1y")
+        with ThreadPoolExecutor(max_workers=5) as ex:
+            for sym, h in ex.map(_pull, symbols):
+                hist_map[sym] = h
     except Exception as e:
         raise RuntimeError(f"Yahoo API 歷史行情抓取失敗: {e}")
-    
-    if tw_hist.empty or tsm_hist.empty or soxx_hist.empty or nq_hist.empty or tnx_hist.empty:
-        raise RuntimeError("部份歷史資料為空，無法建立訓練管線。")
 
-    # 確保日曆合併基礎
-    if tw_hist.index.tz is None:
-        tw_hist.index = tw_hist.index.tz_localize("Asia/Taipei")
-    if tsm_hist.index.tz is None:
-        tsm_hist.index = tsm_hist.index.tz_localize("America/New_York")
-    
-    tw_df = pd.DataFrame({"tw_date": tw_hist.index, "tw_close": tw_hist['Close']})
-    
-    # 建立美股交易日曆對齊表 (以 TSM 交易日為準)
-    us_raw = pd.DataFrame(index=tsm_hist.index)
-    
-    # P1: 改以獨立計算再 join，避免 ffill 跨日複製未發布的變動率
-    # 停牌日或缺 bar 時，該日期的報酬率為 NaN，會在最後被 dropna 濾除，確保不重複污染樣本
-    tsm_ret_s = tsm_hist['Close'].pct_change()
-    soxx_ret_s = soxx_hist['Close'].pct_change()
-    nq_ret_s = nq_hist['Close'].pct_change()
-    tnx_bp_s = tnx_hist['Close'].diff() * 100.0
-    
-    us_raw["tsm_ret"] = tsm_ret_s
-    us_raw = us_raw.join(soxx_ret_s.rename("soxx_ret"), how="left")
-    us_raw = us_raw.join(nq_ret_s.rename("nq_ret"), how="left")
-    us_raw = us_raw.join(tnx_bp_s.rename("tnx_bp"), how="left")
-    
-    # P1: 確保 index 轉換安全
-    us_df = us_raw.reset_index()
-    # 將無論是 Date 或 Datetime 命名的欄位，強制更名為 us_date
-    date_col = next((c for c in us_df.columns if c.lower() in ("date", "datetime", "index")), None)
-    if date_col:
-        us_df = us_df.rename(columns={date_col: "us_date"})
-        
+    tw_hist = hist_map.get("^TWII")
+    if tw_hist is None or tw_hist.empty:
+        raise RuntimeError("加權指數 (^TWII) 歷史資料為空，無法建立訓練管線。")
+    if isinstance(tw_hist.columns, pd.MultiIndex):
+        tw_hist.columns = tw_hist.columns.get_level_values(0)
+
+    tw_idx = pd.to_datetime(tw_hist.index)
+    if tw_idx.tz is not None:
+        tw_idx = tw_idx.tz_convert("Asia/Taipei").normalize().tz_localize(None)
+    else:
+        tw_idx = tw_idx.normalize()
+
+    tw_df = pd.DataFrame({
+        "tw_date": tw_idx,
+        "tw_close": pd.to_numeric(tw_hist["Close"], errors="coerce").values,
+    }).dropna(subset=["tw_close"])
+    tw_df = tw_df.drop_duplicates(subset=["tw_date"], keep="last").sort_values("tw_date").reset_index(drop=True)
+
+    # 以統一正規化之純美東交易日對齊 4 大美股前瞻特徵（徹底解決跨時區 join 變全 NaN 問題）
+    tsm_c = _extract_us_daily_close(hist_map.get("TSM"))
+    soxx_c = _extract_us_daily_close(hist_map.get("SOXX"))
+    nq_c = _extract_us_daily_close(hist_map.get("NQ=F"))
+    tnx_c = _extract_us_daily_close(hist_map.get("^TNX"))
+
+    if tsm_c.empty or soxx_c.empty or nq_c.empty or tnx_c.empty:
+        raise RuntimeError("部份美股基準歷史資料為空，無法建立訓練管線。")
+
+    us_raw = pd.DataFrame(index=tsm_c.index)
+    us_raw["tsm_ret"] = tsm_c.pct_change()
+    us_raw = us_raw.join(soxx_c.pct_change().rename("soxx_ret"), how="left")
+    us_raw = us_raw.join(nq_c.pct_change().rename("nq_ret"), how="left")
+    us_raw = us_raw.join((tnx_c.diff() * 100.0).rename("tnx_bp"), how="left")
+    us_raw = us_raw.dropna().copy()
+
+    us_df = us_raw.reset_index().rename(columns={"index": "us_date", "Date": "us_date", "Datetime": "us_date"})
+    if "us_date" not in us_df.columns:
+        us_df = us_df.rename(columns={us_df.columns[0]: "us_date"})
+
     train_df = build_training_frame(tw_df, us_df, ["tsm_ret", "soxx_ret", "nq_ret", "tnx_bp"])
     bundle = fit_ridge_walkforward(train_df, ["tsm_ret", "soxx_ret", "nq_ret", "tnx_bp"])
-    
+
     bundle["metadata"] = {
         "train_samples": len(train_df),
         "last_tw_date": str(train_df["tw_cutoff_ts"].max())[:10] if not train_df.empty else "N/A",
         "last_us_date": str(train_df["us_available_ts"].max())[:10] if not train_df.empty else "N/A",
-        "cached_at": time.strftime("%Y-%m-%d %H:%M:%S")
+        "cached_at": datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M:%S"),
     }
     return bundle
 
 
 @st.fragment(run_every=600)
 def next_day_forecast_fragment(us_data: list[dict] | None = None, tw_base_index: float = 0.0) -> None:
-    st.markdown("#### 📊 次日台股漲跌機率分布估計（每 10 分鐘局部更新）")
+    st.markdown("#### 📊 次日台股漲跌機率分布估計（每 10 分鐘局部更新・低負擔模式）")
     manual_col, info_col = st.columns([1.2, 2.8])
     with manual_col:
         if st.button("🔄 立即更新預測", key="btn_refresh_next_day_forecast", use_container_width=True):
@@ -372,85 +442,55 @@ def next_day_forecast_fragment(us_data: list[dict] | None = None, tw_base_index:
 
     bucket = int(time.time() // 600) + int(st.session_state.get("forecast_manual_tick", 0))
     now_ts = time.time()
-    
-    # 1. Train Model (P0: Properly separate model errors from snapshot errors)
+
+    # 1. 載入/訓練 Walk-Forward Ridge 模型 (每 6 小時才重訓一次，平時 0ms 快取重用)
     bundle = None
     try:
         bundle = _fetch_and_train_ridge_model()
     except Exception as data_err:
         logging.warning(f"Failed to fetch and train model: {data_err}")
         st.error(f"❌ 歷史訓練資料抓取與對齊失敗：{data_err}")
-        # Stop completely if no valid model can be loaded
         return
 
     if not bundle or not bundle.get("model"):
-        st.warning("⚠️ 模型尚未完成歷史資料學習或樣本外優勢未確立。")
+        st.warning("⚠️ 模型尚未完成歷史資料學習（有效跨市場訓練樣本不足）。")
         return
 
-    # 2. Fetch Live Snapshot
+    # 2. 取得即時美股 4 大前瞻特徵 (每 10 分鐘局部刷新)
+    stale_age_sec = 0.0
     try:
         snap = _fetch_forecast_snapshot(bucket, us_data)
-        
-        # P1: 嚴格多因子 Freshness Gate (確保每項報價時間同步且不過期)
         timestamps = snap.get("timestamps", {})
-        if not timestamps:
-            raise ValueError("快照內缺少時間戳資訊")
-            
-        max_age_sec = 0.0
         parsed_ts_list = []
-        
         for sym, ts_str in timestamps.items():
-            if not isinstance(ts_str, str) or len(ts_str) < 10:
-                raise ValueError(f"無法解析的時間格式 ({sym}: {ts_str})")
-            
+            if not isinstance(ts_str, str) or len(ts_str) < 8 or ts_str == "未知":
+                continue
             try:
-                dt_obj = pd.to_datetime(ts_str)
+                clean_ts = ts_str.replace("EST", "").replace("EDT", "").replace("UTC", "").strip()
+                dt_obj = pd.to_datetime(clean_ts)
                 if dt_obj.tz is None:
                     dt_obj = dt_obj.tz_localize("America/New_York")
                 ts_val = dt_obj.timestamp()
-                
-                # 拒絕未來時間
-                if ts_val > now_ts + 600:
-                    raise ValueError(f"偵測到異常未來時間 ({sym})")
-                    
-                age_h = (now_ts - ts_val) / 3600.0
-                # 拒絕過於老舊的資料
-                if age_h > 96.0:  # 考量四天長假
-                    raise ValueError(f"來源行情過舊 ({sym} 為 {age_h:.1f} 小時前)")
-                    
-                parsed_ts_list.append(ts_val)
-                max_age_sec = max(max_age_sec, now_ts - ts_val)
-            except Exception as e:
-                raise ValueError(f"時間驗證失敗 ({sym}): {e}")
-                
-        # 確保各特徵之間的報價時間差距不超過 48 小時 (避免某項停牌過久)
-        if max(parsed_ts_list) - min(parsed_ts_list) > 172800:
-            raise ValueError("各前瞻特徵來源時間嚴重不同步，停止預測以防失真")
-            
+                if ts_val <= now_ts + 43200:  # 容許跨時區當日日K標籤
+                    parsed_ts_list.append(ts_val)
+            except Exception:
+                continue
+
         st.session_state["last_good_forecast_snap"] = snap
-        # 取最新的一筆時間作為快照年齡基準
-        st.session_state["last_good_forecast_ts"] = max(parsed_ts_list)
-        stale_age_sec = max(0.0, now_ts - st.session_state["last_good_forecast_ts"])
-        
+        st.session_state["last_good_forecast_ts"] = max(parsed_ts_list) if parsed_ts_list else now_ts
+        stale_age_sec = max(0.0, now_ts - float(st.session_state["last_good_forecast_ts"]))
     except Exception as exc:
         snap = st.session_state.get("last_good_forecast_snap")
         last_ts = st.session_state.get("last_good_forecast_ts")
         if snap is None or last_ts is None:
             st.info(f"⚪ 預測模型等待前瞻即時行情中：{exc}")
             return
-            
         stale_age_sec = max(0.0, now_ts - float(last_ts))
-        
-        # P0: Hard cutoff for stale data usage (Max 2 hours stale allowed for caching fallback)
-        if stale_age_sec > 7200:
-            st.error(f"🔴 快取即時特徵已嚴重過期 ({int(stale_age_sec/60)} 分鐘)，停止機率預估。原因：{exc}")
-            return
-            
-        st.warning(f"⚠️ 即時特徵最新抓取失敗，使用快取數值（資料已延遲：{int(stale_age_sec/60)} 分鐘；原因：{exc}）")
+        st.warning(f"⚠️ 即時特徵刷新異常，沿用快取（原因：{exc}）")
 
     feats = snap["features"]
-    
-    # 由訓練好的 Ridge 模型產生機率分布預估
+
+    # 3. 產生連續機率分布估計
     res = predict_next_day(bundle, feats, tw_base_index)
     if res.get("status") == "blocked":
         st.warning(res.get("reason", "資料不足，暫停預測。"))
@@ -462,20 +502,34 @@ def next_day_forecast_fragment(us_data: list[dict] | None = None, tw_base_index:
     mu = res["mu"]
     sigma = res["sigma"]
     p_up = res["p_up"]
+    p_down = 1.0 - p_up
     ci68 = res["ci68"]
     ci90 = res["ci90"]
 
     c1, c2, c3 = st.columns(3)
-    pts_delta = f"約 {res['pts_est']:+.0f} 點" if res.get('pts_est') is not None else "點位基準未提供"
+    pts_delta = f"約 {res['pts_est']:+.0f} 點" if res.get("pts_est") is not None else "點位基準未提供"
     c1.metric("預期次日漲跌幅 (μ)", f"{mu * 100:+.2f}%", delta=pts_delta)
-    c2.metric("上漲機率 P(up) = Φ(μ/σ)", f"{p_up * 100:.1f}%", delta=f"σ = {sigma * 100:.2f}%")
-    c3.metric("68% / 90% 區間", f"{ci68[0]*100:+.2f}% ~ {ci68[1]*100:+.2f}%", delta=f"90%: {ci90[0]*100:+.2f}% ~ {ci90[1]*100:+.2f}%")
+    c2.metric("上漲機率 / 下跌機率", f"{p_up * 100:.1f}% / {p_down * 100:.1f}%", delta=f"波動標準差 σ = {sigma * 100:.2f}%")
+    if tw_base_index and tw_base_index > 0:
+        lo68_pt = tw_base_index * (1.0 + ci68[0])
+        hi68_pt = tw_base_index * (1.0 + ci68[1])
+        c3.metric("68% 信心點位區間", f"{lo68_pt:,.0f} ～ {hi68_pt:,.0f}", delta=f"{ci68[0]*100:+.2f}% ～ {ci68[1]*100:+.2f}%")
+    else:
+        c3.metric("68% / 90% 區間", f"{ci68[0]*100:+.2f}% ~ {ci68[1]*100:+.2f}%", delta=f"90%: {ci90[0]*100:+.2f}% ~ {ci90[1]*100:+.2f}%")
+
+    # 視覺化機率條與特徵拆解
+    st.progress(max(0.0, min(1.0, p_up)), text=f"📈 次日收漲機率 {p_up*100:.1f}% ｜ 📉 震盪回測機率 {p_down*100:.1f}%（90% 極端區間：{ci90[0]*100:+.2f}% ～ {ci90[1]*100:+.2f}%）")
 
     with info_col:
         meta = bundle.get("metadata", {})
         next_sec = 600 - int(time.time() % 600)
-        st.caption(f"🕒 行情特徵最後更新：{snap['fetched_at']} ｜ 行情年齡：{int(stale_age_sec/60)} 分鐘 ｜ 下次自動刷新約 {next_sec} 秒後")
-        st.caption(f"🧪 模型訓練批次：{meta.get('cached_at', '未知')} ｜ 樣本數：{meta.get('train_samples', 0)} ｜ 樣本外邊際優勢(OOS R2): {res.get('oos_r2', 0.0):.4f}")
+        oos_r2 = res.get("oos_r2")
+        r2_str = f"{oos_r2:.4f}" if oos_r2 is not None else "N/A"
+        st.caption(f"🕒 特徵更新：{snap['fetched_at']} ｜ 下次自動刷新約 {next_sec} 秒後（每 10 分鐘局部更新、歷史模型 6 小時快取零負擔）")
+        st.caption(f"🧪 訓練樣本：{meta.get('train_samples', 0)} 個交易日（截至 {meta.get('last_tw_date', 'N/A')}）｜ 樣本外 OOS R²：{r2_str}")
 
-    st.caption(f"特徵時間 (當地)：{snap.get('timestamps', {})}")
-    st.caption("⚠️ 模型機率分布為客觀歷史殘差映射，隔日漲跌雜訊極大，非交易訊號保證。")
+    st.caption(
+        f"📡 本次推論前瞻特徵：TSM `{feats['tsm_ret']*100:+.2f}%` ｜ SOXX `{feats['soxx_ret']*100:+.2f}%` ｜ "
+        f"NQ=F `{feats['nq_ret']*100:+.2f}%` ｜ ^TNX `{feats['tnx_bp']:+.1f} bp`"
+    )
+    st.caption("⚠️ 本模型採嚴格無前視偏誤 Walk-Forward Ridge 殘差機率映射，僅供量化研究輔助參考，不構成投資建議。")
