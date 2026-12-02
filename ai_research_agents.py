@@ -699,6 +699,8 @@ def render_stock_ai_agents_expander(
             "weekly_structure": weekly_tech,
             "vix_environment": vix_info if vix_info else {"status": "未載入"},
         }
+        if res.get("quant_enhancer_suite"):
+            context_payload["quant_enhancer_v1025"] = res.get("quant_enhancer_suite")
 
         if sel_agent == "backtest_analyst":
             context_payload["backtest_audit"] = bt_metrics

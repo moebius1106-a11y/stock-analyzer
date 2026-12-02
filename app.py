@@ -25,6 +25,10 @@ from ai_research_agents import (
     render_stock_ai_agents_expander,
     render_ai_research_hub_mode,
 )
+from quant_enhancer import (
+    render_single_stock_quant_expander,
+    render_quant_enhancer_hub_mode,
+)
 import streamlit.components.v1 as components
 from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
@@ -2981,6 +2985,17 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             else:
                 st.warning(ai_text)
 
+    # ★ 掛載 V10.25 八大核心量化強化套件 (DCF 估值 / 14日 ATR 防插針 / VCP & CANSLIM / 樣本外壓測回測)
+    _shared_yf_info = fetch_yf_shared_info(ticker_raw) if (ticker_raw and mode_type != "futures") else None
+    _quant_suite_snap = render_single_stock_quant_expander(
+        ticker_raw=str(ticker_raw or "2330.TW"),
+        mode_type=mode_type,
+        df_asset=df_asset,
+        shared_info=_shared_yf_info,
+    )
+    if isinstance(res, dict):
+        res["quant_enhancer_suite"] = _quant_suite_snap
+
     # ★ 掛載八大機構級 AI 研究員工作站 (交易點子 / 日週線技術 / 回測審計 / 財報追問 / 反方審查)
     _vix_snap = fetch_vix_percentile()
     _news_snap = fetch_stock_news(ticker_raw) if (ticker_raw and mode_type != "futures") else []
@@ -3603,6 +3618,10 @@ with r4_c2:
     if st.button("💱 外匯大盤", type="primary" if st.session_state.main_mode == "forex" else "secondary", use_container_width=True, key="m_nav_forex"):
         st.session_state.main_mode = "forex"
         st.rerun()
+
+if st.button("⚡ 八大核心量化選股、DCF 估值與熔斷風控中心 (V10.25 強化引擎)", type="primary" if st.session_state.main_mode == "quant_suite" else "secondary", use_container_width=True, key="m_nav_quant_suite"):
+    st.session_state.main_mode = "quant_suite"
+    st.rerun()
 
 if st.button("🧠 八大機構級 AI 研究員工作總部 (投組壓測 / 日誌復盤 / 新聞 / 反方審查)", type="primary" if st.session_state.main_mode == "ai_agents" else "secondary", use_container_width=True, key="m_nav_ai_agents"):
     st.session_state.main_mode = "ai_agents"
@@ -4440,6 +4459,10 @@ elif st.session_state.main_mode == "ai_agents":
         latest_news_list=_latest_rss,
     )
 
+# ================= 模式 10：⚡ 八大核心量化選股、DCF 估值與熔斷風控中心 =================
+elif st.session_state.main_mode == "quant_suite":
+    render_quant_enhancer_hub_mode()
+
 # 盤中 30 秒非阻塞式自動刷新控制器 (僅在即時看盤室且勾選時啟動前端計時，不阻塞 Python 執行緒)
 if auto_refresh and st.session_state.get("main_mode") == "live_watch":
     components.html(
@@ -4463,3 +4486,36 @@ if auto_refresh and st.session_state.get("main_mode") == "live_watch":
         height=0,
         width=0
     )
+
+
+# ================= 全天候雙重防休眠保活引擎 (Session WebSocket + Health Ping) =================
+def _render_keep_alive_heartbeat() -> None:
+    st.session_state["_keep_alive_ts"] = datetime.now(TAIPEI_TZ).strftime("%H:%M:%S")
+    components.html(
+        """
+        <script>
+        (function() {
+            if (!window.__stKeepAliveStarted) {
+                window.__stKeepAliveStarted = true;
+                setInterval(function() {
+                    try {
+                        fetch('./_stcore/health', { method: 'GET', cache: 'no-store', credentials: 'same-origin' }).catch(function(){});
+                    } catch (e) {}
+                }, 180000);
+            }
+        })();
+        </script>
+        """,
+        height=0,
+        width=0,
+    )
+
+
+if hasattr(st, "fragment"):
+    @st.fragment(run_every=timedelta(minutes=4))
+    def _auto_session_keep_alive_fragment() -> None:
+        _render_keep_alive_heartbeat()
+
+    _auto_session_keep_alive_fragment()
+else:
+    _render_keep_alive_heartbeat()
