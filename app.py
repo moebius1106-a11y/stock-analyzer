@@ -29,6 +29,7 @@ from quant_enhancer import (
     render_single_stock_quant_expander,
     render_quant_enhancer_hub_mode,
 )
+from research_desk import render_research_desk_hub_mode
 import streamlit.components.v1 as components
 from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
@@ -110,6 +111,33 @@ st.markdown("""
             width: 100% !important;
             max-width: 100% !important;
             box-sizing: border-box !important;
+        }
+        /* V10.26 手機端防跑版強化：Tabs 橫向滑動、表格安全捲動、標題自動換行 */
+        div[data-testid="stTabs"] [role="tablist"] {
+            overflow-x: auto !important;
+            flex-wrap: nowrap !important;
+            -webkit-overflow-scrolling: touch !important;
+            padding-bottom: 4px !important;
+        }
+        div[data-testid="stTabs"] [role="tab"] {
+            flex: 0 0 auto !important;
+            white-space: nowrap !important;
+            font-size: 0.86rem !important;
+            padding: 0.35rem 0.6rem !important;
+        }
+        div[data-testid="stDataFrame"], div[data-testid="stTable"] {
+            width: 100% !important;
+            max-width: 100% !important;
+            overflow-x: auto !important;
+            -webkit-overflow-scrolling: touch !important;
+        }
+        div[data-testid="stExpander"] summary p {
+            white-space: normal !important;
+            word-break: break-word !important;
+            line-height: 1.35 !important;
+        }
+        div[data-testid="stMetricValue"] {
+            font-size: 1.15rem !important;
         }
     }
 
@@ -3620,13 +3648,25 @@ with st.expander("📦 匯出 / 匯入設定備份碼（防雲端休眠重置）
             logging.warning(f"還原備份碼解析失敗: {e}")
             st.error(f"備份碼格式錯誤：{str(e)}")
 
-with st.expander("📘 點此查看【系統現行版本完整功能清單與 28 大模組總覽 (V10.25 旗艦機構研究版)】", expanded=False):
+with st.expander("📘 點此查看【系統現行版本完整功能清單、30 大模組總覽與更新日誌 (V10.26 旗艦機構研究版)】", expanded=False):
     st.markdown("""
-    ### 🌟 系統定位與 V10.25 核心架構
-    本系統為**跨市場全維度機構級量化決策平台（V10.25 強化整合版）**，全面搭載 **11 大主導覽戰情介面** 與 **28 大底層分析／AI 研究員／量化風控核心模組**，整合臺灣證券交易所 (TWSE) 盤中即時撮合與盤後總結算、臺灣銀行官方牌告匯率、全球八大外電 RSS、八位機構級 AI 研究員工作站、以及 **V10.25 八大核心量化選股與熔斷風控引擎**，並配備 **24/7 全天候雙重防休眠隨時秒開機制**。
+    ### 📝 V10.26 最新更新日誌（2026/12/10）
+    - **🆕 新增第 12 大主導覽介面「🏛️ 彭博平替 9 頁跨市場研究台」（`research_desk.py`）**：
+      1. 依華爾街「先看天氣（總經利率）→ 再看潮水（大盤與 11 大類股寬度）→ 最後看船（個股與持股）」架構打造 9 大分頁。
+      2. 新增 **市場溫度計**（VIX ＋ S&P500 200MA 乖離 ＋ 11 類股月線寬度 ➔ 偏冷／中性／偏熱）。
+      3. 新增 **FRED 美債 10Y / 2Y 殖利率與 10Y-2Y 利差倒掛圖**。
+      4. 新增 **三張紙研究卡**（核心論點支柱 / 推翻條件 / 市場預期差，對齊 `thesis-tracker` 與 `earnings-analysis`）。
+      5. 新增 **台灣投資人專頁**（台積電／日月光／聯電／中華電 **四大 ADR 即時折溢價 `%`** ＋ 美股 30% vs 愛爾蘭 15% 股利稅後試算）與 **純本機美元／台幣雙幣別匯率損益試算**。
+      6. 支援 **一句話換股票 Skill（`stock-research-desk`）**，透過 `data/research_desk_focus.json` 自動連動焦點標的。
+    - **📱 手機端 RWD 全面防跑版強化**：針對 `<= 768px` 手機螢幕優化 `stTabs` 橫向平滑滑動、`rd-grid` 雙欄自適應卡片、`stDataFrame` 橫向捲動與 Expander 長標題自動換行，確保手機開啟完全不跑版。
+    - **📊 同步 61 檔自選股與全量 108 項股市 SKILL 規格**：將 `7765 中華資安`、`6690 安碁資訊` 納入核心追蹤清單，並強制落實 `data-quality-checker`（查無即時資料一律標註 `★待核對`）。
 
     ---
-    ### 🖥️ 一、前台 11 大主導覽戰情介面
+    ### 🌟 系統定位與 V10.26 核心架構
+    本系統為**跨市場全維度機構級量化決策平台（V10.26 強化整合版）**，全面搭載 **12 大主導覽戰情介面** 與 **30 大底層分析／AI 研究員／量化風控／彭博研究台核心模組**，整合臺灣證券交易所 (TWSE) 盤中即時撮合與盤後總結算、臺灣銀行官方牌告匯率、FRED 美債殖利率、全球八大外電 RSS、八位機構級 AI 研究員工作站、以及 **V10.25 八大核心量化選股與熔斷風控引擎**，並配備 **24/7 全天候雙重防休眠隨時秒開機制**。
+
+    ---
+    ### 🖥️ 一、前台 12 大主導覽戰情介面
     1. **📺 大盤即時看盤 (分時/戰情)**：TWSE 加權／未含金融／櫃買即時指數、分時 VWAP 走勢、盤中與關盤後官方委買委賣／成交統計／漲跌停家數同步、次日開盤預測與外電情報。
     2. **🔍 台股診斷**：上市櫃個股即時五檔、日／週線結構、十大指標計分、法人研究套件、**單股 V10.25 量化強化套件**與 **AI 研究員工作站**。
     3. **🇺🇸 美股診斷**：美股個股多時框技術面、財報驚奇度 Beat/Miss、DCF 折現估值與 AI 深度劇本。
@@ -3636,8 +3676,9 @@ with st.expander("📘 點此查看【系統現行版本完整功能清單與 28
     7. **💎 體質雷達**：權值與核心指標股多執行緒平行基本面（ROE / PE）＋技術面綜合評分排行。
     8. **📢 法說與戰情導入**：置頂戰情廣播管理、全球八大外電頻道關鍵字檢索與指標龍頭法說會時程。
     9. **💱 外匯大盤**：USD/TWD 臺銀牌告、美元指數 (DXY)、日圓平倉風險與 VIX 252 日歷史百分位恐慌溫度計。
-    10. **⚡ 八大核心量化選股、DCF 估值與熔斷風控中心 [V10.25 NEW]**：獨立 5 大分頁整合 DCF 59 檔估值模型、VCP 選股、CANSLIM 動能榜、跨資產宏觀體制、FinRL 亂流指數、回撤熔斷閘門、ATR 部位試算與 IS/OOS 滑價壓測回測。
+    10. **⚡ 八大核心量化選股、DCF 估值與熔斷風控中心 [V10.25]**：獨立 5 大分頁整合 DCF 估值模型、VCP 選股、CANSLIM 動能榜、跨資產宏觀體制、FinRL 亂流指數、回撤熔斷閘門、ATR 部位試算與 IS/OOS 滑價壓測回測。
     11. **🧠 八大機構級 AI 研究員工作總部**：獨立提供投組 `-20%` 壓力測試、交易日誌行為審計、新聞轉交易研究與 Devil's Advocate 反方盲點審查。
+    12. **🏛️ 彭博平替 9 頁跨市場研究台 [V10.26 NEW]**：市場溫度計、FRED 10Y-2Y 美債利差、11 大類股寬度、個股大盤對比、三張紙研究卡、雙幣別匯率損益、四大 ADR 折溢價與股利稅後試算、每日晨報複製與資料來源品管頁。
 
     ---
     ### 🧩 二、底層 28 大核心程式與 SKILL 模組完整清單
@@ -3769,6 +3810,10 @@ if st.button("⚡ 八大核心量化選股、DCF 估值與熔斷風控中心 (V1
 
 if st.button("🧠 八大機構級 AI 研究員工作總部 (投組壓測 / 日誌復盤 / 新聞 / 反方審查)", type="primary" if st.session_state.main_mode == "ai_agents" else "secondary", use_container_width=True, key="m_nav_ai_agents"):
     st.session_state.main_mode = "ai_agents"
+    st.rerun()
+
+if st.button("🏛️ 彭博平替 9 頁跨市場研究台 (天氣→潮水→船 / ADR溢價 / 三張紙) [V10.26]", type="primary" if st.session_state.main_mode == "research_desk" else "secondary", use_container_width=True, key="m_nav_research_desk"):
+    st.session_state.main_mode = "research_desk"
     st.rerun()
 
 st.write("")
@@ -4617,6 +4662,10 @@ elif st.session_state.main_mode == "ai_agents":
 # ================= 模式 10：⚡ 八大核心量化選股、DCF 估值與熔斷風控中心 =================
 elif st.session_state.main_mode == "quant_suite":
     render_quant_enhancer_hub_mode()
+
+# ================= 模式 11：🏛️ 彭博平替 9 頁跨市場研究台 (V10.26) =================
+elif st.session_state.main_mode == "research_desk":
+    render_research_desk_hub_mode()
 
 # 盤中 30 秒非阻塞式自動刷新控制器 (僅在即時看盤室且勾選時啟動前端計時，不阻塞 Python 執行緒)
 if auto_refresh and st.session_state.get("main_mode") == "live_watch":
