@@ -31,6 +31,8 @@ from quant_enhancer import (
 )
 from research_desk import render_research_desk_hub_mode
 from tradermonty_suite import render_tradermonty_suite_hub_mode
+from mobile_chip_hub import render_mobile_chip_hub_mode
+from ui_mobile.elliott_wave import render_elliott_wave_panel
 import streamlit.components.v1 as components
 from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
@@ -169,9 +171,22 @@ st.markdown("""
         text-decoration: none !important;
     }
 
+    /* V10.28 iPhone (iOS Safari) 與 Android 雙平台防輸入放大、Safe Area 與 44px 觸控熱區 */
+    html, body, [data-testid="stAppViewContainer"] {
+        min-height: 100dvh;
+        overscroll-behavior-y: contain;
+        -webkit-text-size-adjust: 100%;
+    }
+    input, select, textarea, [data-baseweb="input"] input {
+        font-size: 16px !important;
+    }
+    button, [role="button"], [data-baseweb="tab"] {
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
+    }
     div.stTextInput > div > div > input {
         height: 2.85rem !important;
-        font-size: 1.05rem !important;
+        font-size: 16px !important;
         border-radius: 9px !important;
     }
 
@@ -3389,6 +3404,25 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         else:
             st.info(bt_adv.get("reason", "該標的歷史數據樣本不足以計算有效回測。"))
 
+    with st.expander("🌊 【艾略特波浪理論 (Elliott Wave) 結構拆解 × 均線／量能／MACD 交叉校驗】", expanded=False):
+        if df_asset is not None and not df_asset.empty:
+            _ew_df = pd.DataFrame({
+                "date": [idx.strftime("%m/%d") if hasattr(idx, "strftime") else str(idx)[:10] for idx in df_asset.index],
+                "open": pd.to_numeric(df_asset["Open"], errors="coerce").values,
+                "high": pd.to_numeric(df_asset["High"], errors="coerce").values,
+                "low": pd.to_numeric(df_asset["Low"], errors="coerce").values,
+                "close": pd.to_numeric(df_asset["Close"], errors="coerce").values,
+                "volume": pd.to_numeric(df_asset["Volume"], errors="coerce").fillna(0.0).values,
+                "ma5": df_asset["MA5"].values if "MA5" in df_asset.columns else np.nan,
+                "ma20": df_asset["MA20"].values if "MA20" in df_asset.columns else np.nan,
+                "ma60": df_asset["MA60"].values if "MA60" in df_asset.columns else np.nan,
+                "dif": df_asset["DIF"].values if "DIF" in df_asset.columns else np.nan,
+                "osc": df_asset["OSC"].values if "OSC" in df_asset.columns else np.nan,
+            })
+            render_elliott_wave_panel(history_df=_ew_df, key_prefix=f"std_ew_{stable_key_suffix}")
+        else:
+            st.info("★待核對：無足夠歷史日線可供波浪拆解。")
+
     with st.expander("📈 【近 60 日均線 (5/20/60MA) 波段走勢圖】", expanded=False):
         valid_cols = ['Close']
         for c in ['MA5', 'MA20', 'MA60']:
@@ -3543,7 +3577,7 @@ elif "115%" in curr_font_scale:
 current_briefing = get_auto_market_briefing(df_market, df_sox, global_forex)
 
 # ----------------- 頂部導航與功能設置 -----------------
-st.title("📊 股期決策旗艦站 V10.25 (跨市場機構版)")
+st.title("📊 股期決策旗艦站 V10.29 (跨市場機構 × 行動籌碼 × 艾略特波浪版)")
 
 with st.expander("🛡️ 【量化風控與 LINE 戰情輸出模組 (模組 5 & 19)】", expanded=False):
     st.caption("依據 11/24 設定檔，動態計算紅黃綠燈可動用額度，並產生無 span 標籤之純文字 LINE 記事本內容。")
@@ -3831,6 +3865,10 @@ if st.button("🏛️ 彭博平替 9 頁跨市場研究台 (天氣→潮水→�
 
 if st.button("🧭 交易員風控與出場工具鏈 (曝險閘門 / 分批出場 / 波動權重 / 高息榜) [V10.27]", type="primary" if st.session_state.main_mode == "tradermonty_suite" else "secondary", use_container_width=True, key="m_nav_tradermonty_suite"):
     st.session_state.main_mode = "tradermonty_suite"
+    st.rerun()
+
+if st.button("📱 行動即時籌碼決策室 (籌碼K線×三竹五檔×艾略特波浪・iOS/Android) [V10.29 NEW]", type="primary" if st.session_state.main_mode == "mobile_chip_live" else "secondary", use_container_width=True, key="m_nav_mobile_chip_live"):
+    st.session_state.main_mode = "mobile_chip_live"
     st.rerun()
 
 st.caption("⚠️ 本系統純粹提供量化分析建議，非投資建議；不建議做空、放空、當沖與槓桿操作。")
@@ -4689,6 +4727,14 @@ elif st.session_state.main_mode == "research_desk":
 # ================= 模式 12：🧭 V10.27 交易員風控與出場工具鏈 =================
 elif st.session_state.main_mode == "tradermonty_suite":
     render_tradermonty_suite_hub_mode()
+
+# ================= 模式 13：📱 V10.28 行動即時籌碼決策室 (籌碼K線×三竹五檔×局部刷新) =================
+elif st.session_state.main_mode == "mobile_chip_live":
+    render_mobile_chip_hub_mode(
+        fetch_twse_realtime_fn=fetch_twse_realtime,
+        stock_names=GLOBAL_STOCK_NAMES,
+        tw_favorites=user_memory.get("tw_favorites", []),
+    )
 
 # 盤中 30 秒非阻塞式自動刷新控制器 (僅在即時看盤室且勾選時啟動前端計時，不阻塞 Python 執行緒)
 if auto_refresh and st.session_state.get("main_mode") == "live_watch":
