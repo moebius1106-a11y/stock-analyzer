@@ -30,9 +30,32 @@ from quant_enhancer import (
     render_quant_enhancer_hub_mode,
 )
 from research_desk import render_research_desk_hub_mode
+import sys
+from pathlib import Path
+
+_APP_ROOT = str(Path(__file__).resolve().parent)
+if _APP_ROOT not in sys.path:
+    sys.path.insert(0, _APP_ROOT)
+
 from tradermonty_suite import render_tradermonty_suite_hub_mode
-from mobile_chip_hub import render_mobile_chip_hub_mode
-from ui_mobile.elliott_wave import render_elliott_wave_panel
+
+_MOBILE_CHIP_IMPORT_ERR = ""
+try:
+    from mobile_chip_hub import render_mobile_chip_hub_mode
+    from ui_mobile.elliott_wave import render_elliott_wave_panel
+except Exception as _mc_exc:
+    _MOBILE_CHIP_IMPORT_ERR = str(_mc_exc)
+
+    def render_mobile_chip_hub_mode(*args, **kwargs):
+        st.error(
+            "⚠️ 行動即時籌碼決策室尚未完整載入（缺少 `ui_mobile/` 資料夾或相依套件）。"
+            f"請確認已將整個 `ui_mobile` 資料夾上傳至專案根目錄並重新啟動 App。詳細訊息：{_MOBILE_CHIP_IMPORT_ERR}"
+        )
+
+    def render_elliott_wave_panel(*args, **kwargs):
+        st.warning(
+            f"⚠️ 艾略特波浪模組尚未載入（請確認專案根目錄包含 `ui_mobile/` 資料夾）：{_MOBILE_CHIP_IMPORT_ERR}"
+        )
 import streamlit.components.v1 as components
 from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
@@ -2394,7 +2417,6 @@ def analyze_full_stock(ticker, df_stock, df_market, df_futures, df_tsm, df_sox, 
     }
 
 # 期貨保證金集中管理與基準日期標示（期交所可能動態調整，請以最新公告為準）
-FUTURES_MARGIN_UPDATED_AT = "2026-10"
 FUTURES_MARGIN_SOURCE = "臺灣期貨交易所 (TAIFEX) 基準參數（人工定期校驗）"
 
 # ----------------- Gemini 輕量按鈕觸發・質化操盤劇本模組 -----------------
@@ -3407,7 +3429,7 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
     with st.expander("🌊 【艾略特波浪理論 (Elliott Wave) 結構拆解 × 均線／量能／MACD 交叉校驗】", expanded=False):
         if df_asset is not None and not df_asset.empty:
             _ew_df = pd.DataFrame({
-                "date": [idx.strftime("%m/%d") if hasattr(idx, "strftime") else str(idx)[:10] for idx in df_asset.index],
+                "date": [idx.strftime("%y/%m/%d") if hasattr(idx, "strftime") else str(idx)[:10] for idx in df_asset.index],
                 "open": pd.to_numeric(df_asset["Open"], errors="coerce").values,
                 "high": pd.to_numeric(df_asset["High"], errors="coerce").values,
                 "low": pd.to_numeric(df_asset["Low"], errors="coerce").values,

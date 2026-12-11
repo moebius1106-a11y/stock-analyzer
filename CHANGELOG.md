@@ -1,5 +1,17 @@
 # 更新日誌（Changelog）
 
+## V10.29.1（2026/12/12）— 雲端部署防呆與全封包品質修正版
+
+### 修正與強化項目
+1. **補齊缺失套件依賴（`requirements.txt`）**：新增 `pytz>=2024.1`（供 `next_day_forecast.py` 時區對齊使用），避免雲端乾淨環境報錯。
+2. **Streamlit Cloud 路徑與匯入防呆（`app.py` / `mobile_chip_hub.py`）**：自動將專案根目錄納入 `sys.path`，並為 `mobile_chip_hub` 與 `ui_mobile` 加上安全降級保護，即使漏傳子資料夾也不會造成全站白屏當機。
+3. **修復多執行緒存取 `st.session_state` 錯誤（`mobile_chip_hub.py`）**：將盤中逐筆增量紀錄與快取讀取移回主執行緒執行，消除背景執行緒缺少 `ScriptRunContext` 的潛在異常。
+4. **修復自訂切換標的延遲、上櫃 `.TWO` 備援與搜尋欄同步（`mobile_chip_hub.py`）**：切換自訂代碼時立即刷新不卡 `★待核對`、點擊自選股卡片同步更新頂部輸入框、查無 `.TW` 自動嘗試 `.TWO`。
+5. **修復一般診斷頁艾略特波浪卡片字色隱形問題（`ui_mobile/elliott_wave.py` / `ui_mobile/styles.py`）**：強制自動載入 `.mc-*` 樣式，避免淺色主題下文字與底色衝突；同時收斂 `44px` 觸控高度範圍避免影響內建小元件。
+6. **修正跨年度日期重複碰撞與重複常數（`app.py` / `mobile_chip_hub.py` / `ui_mobile/elliott_wave.py`）**：K 線日期改採 `%y/%m/%d` 唯一格式並加強 NaN／零值防呆，移除重複的 `FUTURES_MARGIN_UPDATED_AT` 舊定義。
+
+---
+
 ## V10.29（2026/12/11）— 艾略特波浪理論（Elliott Wave Theory）結構分析 × 三指標交叉校驗
 
 > ⚠️ **安全與防呆原則**：艾略特波浪之起點與子浪劃分主觀性較高，本系統強制搭配均線（MA）、量能（Volume）與 MACD 交叉驗證，純供量化結構研究參考，非投資建議。

@@ -10,7 +10,13 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import sys
 from typing import Any, Callable
+
+_REPO_ROOT = str(Path(__file__).resolve().parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
 import numpy as np
 import pandas as pd
@@ -127,21 +133,43 @@ def _fetch_twse_t86_latest_map() -> tuple[dict[str, dict[str, int]], str]:
     return {}, "★待核對"
 
 
-@st.cache_data(ttl=240, show_spinner=False)
-def _load_symbol_history_pack(yf_ticker: str) -> dict[str, Any]:
-    """載入單一個股歷史日線，計算防守線（MA20 / 2.0x ATR 下緣）與副圖量價指標."""
+def _download_symbol_history_raw(yf_ticker: str) -> tuple[str, pd.DataFrame | None]:
+    """純執行緒安全下載單一標的 6 個月日線（若台股 .TW 查無自動備援嘗試 .TWO 上櫃）."""
+    candidates = [yf_ticker]
+    if yf_ticker.upper().endswith(".TW"):
+        candidates.append(yf_ticker[:-3] + ".TWO")
+    for sym in candidates:
+        try:
+            hist = yf.Ticker(sym).history(period="6mo")
+            if hist is not None and not hist.empty and len(hist) >= 10:
+                return sym, hist
+        except Exception:
+            continue
+    return yf_ticker, None
+
+
+def _compute_history_pack_from_df(hist: pd.DataFrame | None, resolved_ticker: str) -> dict[str, Any]:
+    """純確定性計算日線指標、防守線（20MA / 2.0x ATR）與副圖量價欄位（不觸及 Streamlit 狀態）."""
+    empty_pack = {
+        "df": None,
+        "defense_price": None,
+        "target_price": None,
+        "spark": [],
+        "prev_close": None,
+        "last_close": None,
+        "resolved_ticker": resolved_ticker,
+    }
+    if hist is None or hist.empty or len(hist) < 10:
+        return empty_pack
     try:
-        hist = yf.Ticker(yf_ticker).history(period="6mo")
-        if hist is None or hist.empty or len(hist) < 10:
-            return {"df": None, "defense_price": None, "target_price": None, "spark": [], "prev_close": None}
+        h = hist.copy()
+        if isinstance(h.columns, pd.MultiIndex):
+            h.columns = h.columns.get_level_values(0)
 
-        if isinstance(hist.columns, pd.MultiIndex):
-            hist.columns = hist.columns.get_level_values(0)
-
-        df = hist[["Open", "High", "Low", "Close", "Volume"]].dropna().copy()
+        df = h[["Open", "High", "Low", "Close", "Volume"]].dropna().copy()
         df = df[df["Close"] > 0]
         if len(df) < 10:
-            return {"df": None, "defense_price": None, "target_price": None, "spark": [], "prev_close": None}
+            return empty_pack
 
         df["ma5"] = df["Close"].rolling(5, min_periods=3).mean()
         df["ma20"] = df["Close"].rolling(20, min_periods=10).mean()
@@ -162,14 +190,13 @@ def _load_symbol_history_pack(yf_ticker: str) -> dict[str, Any]:
         df["osc"] = dif - macd
 
         df["volume_lots"] = (df["Volume"] / 1000.0).round(0)
-        # 價量淨流估計：收盤位置在當日高低區間的比例 × 成交張數（CLV * Lots）
         day_range = (df["High"] - df["Low"]).replace(0, np.nan)
         clv = (((df["Close"] - df["Low"]) - (df["High"] - df["Close"])) / day_range).fillna(0.0)
         df["signed_flow_lots"] = (clv * df["volume_lots"]).round(0)
 
         out_df = pd.DataFrame(
             {
-                "date": [idx.strftime("%m/%d") for idx in df.index],
+                "date": [idx.strftime("%y/%m/%d") for idx in df.index],
                 "open": df["Open"].values,
                 "high": df["High"].values,
                 "low": df["Low"].values,
@@ -191,7 +218,6 @@ def _load_symbol_history_pack(yf_ticker: str) -> dict[str, Any]:
         atr_val = float(df["atr14"].iloc[-1]) if pd.notna(df["atr14"].iloc[-1]) else last_close * 0.025
         atr_floor = max(0.01, last_close - 2.0 * atr_val)
 
-        # 防守線取 20MA 與 2.0x ATR 防插針底線之較貼近防守支撐（但不高於現價太多）
         defense_price = round(min(ma20_val, atr_floor) if ma20_val > last_close else max(ma20_val, atr_floor), 2)
         recent_high = float(df["High"].tail(30).max())
         target_price = round(max(recent_high, defense_price * 1.08), 2)
@@ -206,16 +232,32 @@ def _load_symbol_history_pack(yf_ticker: str) -> dict[str, Any]:
             "last_close": last_close,
             "ma5": float(df["ma5"].iloc[-1]) if pd.notna(df["ma5"].iloc[-1]) else None,
             "ma20": ma20_val,
+            "resolved_ticker": resolved_ticker,
         }
     except Exception:
-        return {"df": None, "defense_price": None, "target_price": None, "spark": [], "prev_close": None}
+        return empty_pack
+
+
+@st.cache_data(ttl=240, show_spinner=False)
+def _load_symbol_history_pack(yf_ticker: str) -> dict[str, Any]:
+    """快取載入單一個股歷史日線（主執行緒安全快取介面）."""
+    resolved, hist = _download_symbol_history_raw(yf_ticker)
+    return _compute_history_pack_from_df(hist, resolved)
 
 
 @st.cache_data(ttl=120, show_spinner=False)
 def _fetch_intraday_bar_tape(yf_ticker: str) -> list[dict]:
     """當非盤中或尚無逐筆增量時，以最近 5 分 K 真實量價做為分時量能參考."""
     try:
-        df = yf.Ticker(yf_ticker).history(period="1d", interval="5m")
+        candidates = [yf_ticker]
+        if yf_ticker.upper().endswith(".TW"):
+            candidates.append(yf_ticker[:-3] + ".TWO")
+        df = None
+        for sym in candidates:
+            tmp = yf.Ticker(sym).history(period="1d", interval="5m")
+            if tmp is not None and not tmp.empty:
+                df = tmp
+                break
         if df is None or df.empty:
             return []
         if isinstance(df.columns, pd.MultiIndex):
@@ -429,6 +471,7 @@ def render_mobile_chip_hub_mode(
                             "status_label": "",
                         },
                     )
+                st.session_state["mc_last_tick_pull_ts"] = 0.0
                 st.rerun()
 
     # 判斷是否在台股盤中（09:00-13:35）作為自動刷新預設參考
@@ -448,16 +491,28 @@ def render_mobile_chip_hub_mode(
     t86_map, t86_date = _fetch_twse_t86_latest_map()
 
     def _pull_live_watchlist(wl: list[dict]) -> list[dict]:
-        """平行刷新自選股即時價與歷史防線標籤（含時間戳守衛去重）."""
+        """平行刷新自選股即時價與歷史防線標籤（執行緒隔離：不於背景執行緒操作 st.session_state）."""
 
-        def _update_one(item: dict) -> dict:
+        # 先於主執行緒從快取取得歷史封包，避免背景執行緒缺少 ScriptRunContext 警告
+        hist_cache_map: dict[str, dict[str, Any]] = {}
+        for item in wl:
+            c = item["code"]
+            yf_tk = item.get("yf_ticker") or _to_yf_ticker(c, stock_names)
+            hist_cache_map[c] = _load_symbol_history_pack(yf_tk)
+
+        def _fetch_live_only(item: dict) -> tuple[dict, dict | None]:
             row = dict(item)
             c = row["code"]
-            yf_tk = row.get("yf_ticker") or _to_yf_ticker(c, stock_names)
+            hist_pack = hist_cache_map.get(c, {})
+            yf_tk = hist_pack.get("resolved_ticker") or row.get("yf_ticker") or _to_yf_ticker(c, stock_names)
             row["yf_ticker"] = yf_tk
 
-            hist_pack = _load_symbol_history_pack(yf_tk)
             twse_live = fetch_twse_realtime_fn(yf_tk)
+            if (not twse_live or twse_live.get("match_price", 0) <= 0) and yf_tk.upper().endswith(".TW"):
+                twse_live_otc = fetch_twse_realtime_fn(yf_tk[:-3] + ".TWO")
+                if twse_live_otc and twse_live_otc.get("match_price", 0) > 0:
+                    twse_live = twse_live_otc
+                    row["yf_ticker"] = yf_tk[:-3] + ".TWO"
 
             if twse_live and twse_live.get("match_price", 0) > 0:
                 px = float(twse_live["match_price"])
@@ -468,7 +523,6 @@ def render_mobile_chip_hub_mode(
                 row["pct_change"] = pct
                 row["status_label"] = twse_live.get("status_label", "")
                 row["twse_live"] = twse_live
-                _record_live_tick_delta(c, twse_live)
             elif hist_pack.get("last_close"):
                 px = float(hist_pack["last_close"])
                 y_close = float(hist_pack.get("prev_close") or px)
@@ -505,18 +559,28 @@ def render_mobile_chip_hub_mode(
                 tags.append("多頭排列" if hist_pack["ma5"] >= hist_pack["ma20"] else "整理偏弱")
 
             row["tags"] = tags[:2] if tags else ["資料待核對"]
-            return row
+            return row, twse_live
 
         with ThreadPoolExecutor(max_workers=5) as ex:
-            return list(ex.map(_update_one, wl))
+            results = list(ex.map(_fetch_live_only, wl))
+
+        # 回到主執行緒安全寫入 st.session_state 盤中逐筆增量
+        updated_rows: list[dict] = []
+        for row, twse_live in results:
+            if twse_live:
+                _record_live_tick_delta(row["code"], twse_live)
+            updated_rows.append(row)
+        return updated_rows
 
     if manual_refresh or st.session_state.get("mc_last_tick_pull_ts") is None:
         refresh_ticks_if_due(_pull_live_watchlist, min_interval_sec=0.0, force=True)
 
     # === 區塊 A：頂部首屏雷達卡 ＋ 主副圖對齊圖表 ＋ 三竹五檔／逐筆 ===
     def _render_top_section() -> None:
-        refresh_ticks_if_due(_pull_live_watchlist, min_interval_sec=8.0)
         sel_code = st.session_state["mc_selected_code"]
+        cur_check = next((x for x in st.session_state["mc_watchlist"] if x["code"] == sel_code), None)
+        need_force = cur_check is not None and cur_check.get("price") is None
+        refresh_ticks_if_due(_pull_live_watchlist, min_interval_sec=8.0, force=need_force)
         wl = st.session_state["mc_watchlist"]
         cur = next((x for x in wl if x["code"] == sel_code), None)
         if cur is None:
@@ -588,6 +652,7 @@ def render_mobile_chip_hub_mode(
             )
             if picked and picked != st.session_state["mc_selected_code"]:
                 st.session_state["mc_selected_code"] = picked
+                st.session_state["mc_quick_code_input"] = picked
                 st.rerun()
         with tab_sec:
             st.caption("台股 8 大核心族群代表股平均漲跌幅與領漲指標（紅漲綠跌）")
