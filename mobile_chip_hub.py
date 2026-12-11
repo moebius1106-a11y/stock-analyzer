@@ -1,22 +1,25 @@
-"""V10.28 行動即時籌碼與三竹微觀決策中心（手機單手優先・iOS/Android 雙平台・局部刷新不閃爍）.
+"""V11 行動即時籌碼 × 三竹五檔 × 艾略特波浪三維度旗艦決策中心（單檔扁平架構・零子資料夾依賴）.
 
-整合設計優勢：
-- 吸納《股市籌碼K線》優點：首屏一秒定多空防線雷達卡、主副圖垂直時間軸對齊互動圖、雙排緊湊自選股卡片（SVG Sparkline）、族群熱力格。
-- 吸納《三竹股市》優點：上下五檔掛單量能與委買賣比例條、盤中增量逐筆／分時成交明細（支援只看大單高亮）。
-- 完整保留本系統 V10.27 既有核心：TWSE/TPEx 即時報價引擎、2.0x ATR 防插針防守線、永久禁區（3443/3037/3374/5274）與風險隔離（2314/76101）攔截、00631L 禁加碼攤平提醒、資料缺失一律標註 ★待核對（絕不捏造）。
+核心升級（V11）：
+1. 單檔扁平架構：徹底根除雲端部署時遺漏 ui_mobile/ 子資料夾導致之 ModuleNotFoundError。
+2. 籌碼K線 × 三竹股市級手機 UI/UX：首屏一秒定多空防線雷達、雙模式動態 Plotly 圖表（K線籌碼雙層圖 / 波浪費波測距圖）、
+   三竹式五檔量能與委買賣比條、逐筆／分時大單高亮、雙排緊湊自選股卡片（SVG 迷你走勢）與 8 大族群熱力格。
+3. 艾略特波浪三大鐵律檢核：客觀 ZigZag 三段靈敏度（3.5% / 5.0% / 7.5%）辨識 1-2-3-4-5 推動波與 A-B-C 修正波，
+   明確檢核「浪2不破浪1起點 / 浪3非最短浪 / 浪4不重疊浪1高點」或「A浪初跌 / B浪反彈收復 / C浪延續或轉折」。
+4. 費波那契與修正波測距：自動計算 0.382 / 0.500 / 0.618 / 1.618 與 C = 0.618A / 1.0A / 1.272A 關鍵價位及距現價幅度，
+   並直接繪製於動態波浪圖表上，一眼看懂關鍵支撐與壓力。
+5. 均線 × 量能 × MACD 三維度共振校驗：整合 MA5/20/60、5D/20D 均量比與 MACD 紅綠柱＋頂底背離偵測，
+   附備選數法與主觀數浪防呆警示，避免僅憑單一波浪數法即貿然判斷。
+6. iPhone (iOS Safari) 與 Android 雙平台適配：16px 輸入框防放大、100dvh 與 Safe Area 避讓、tabular-nums 等寬數字防跳動、
+   44px 拇指熱區、Material 圖示保護與 @st.fragment 單一時間戳守衛局部即時刷新。
 """
 
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-import sys
-from typing import Any, Callable
-
-_REPO_ROOT = str(Path(__file__).resolve().parent)
-if _REPO_ROOT not in sys.path:
-    sys.path.insert(0, _REPO_ROOT)
+import time
+from typing import Any, Callable, Sequence
 
 import numpy as np
 import pandas as pd
@@ -24,21 +27,23 @@ import requests
 import streamlit as st
 import yfinance as yf
 
-from ui_mobile import (
-    init_mobile_state,
-    inject_mobile_css,
-    refresh_ticks_if_due,
-    render_aligned_chip_chart,
-    render_live_radar_header,
-    render_live_tick_tape,
-    render_orderbook_depth_card,
-    render_sector_heatmap_cards,
-    render_watchlist_cards,
-    render_elliott_wave_panel,
-    safe_segmented_control,
-)
+try:
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
 
+    HAS_PLOTLY = True
+except Exception:
+    HAS_PLOTLY = False
+
+# ----------------- 全域常數與台股紅漲綠跌色彩規範 -----------------
 TAIPEI_TZ = timezone(timedelta(hours=8))
+
+COLOR_UP = "#EF4444"       # 台股紅漲
+COLOR_DOWN = "#10B981"     # 台股綠跌
+COLOR_FLAT = "#94A3B8"     # 平盤中性
+COLOR_DEFENSE = "#F59E0B"  # 防守線／費波警示琥珀色
+COLOR_ACCENT = "#38BDF8"   # 科技藍高亮
+
 RESTRICTED_CODES = {"3443", "3037", "3374", "5274"}
 ISOLATED_CODES = {"2314", "76101"}
 
@@ -67,6 +72,1425 @@ SECTOR_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
 ]
 
 
+# ==============================================================================
+# 一、 雙平台（iPhone iOS / Android）潔淨行動樣式與狀態工具
+# ==============================================================================
+def inject_mobile_v11_css() -> None:
+    """注入 V11 籌碼K線 × 三竹股市高對比行動版面 CSS（相容全站 Light Theme 與 Material 圖示）."""
+    st.markdown(
+        """
+        <style>
+        /* 1. iOS / Android 動態視窗、Safe Area 避讓與防下拉誤觸重整 */
+        html, body, [data-testid="stAppViewContainer"] {
+            min-height: 100dvh;
+            overscroll-behavior-y: contain;
+            -webkit-text-size-adjust: 100%;
+        }
+        .block-container {
+            padding-bottom: calc(2.2rem + env(safe-area-inset-bottom, 0px)) !important;
+            padding-left: max(0.6rem, env(safe-area-inset-left, 0px)) !important;
+            padding-right: max(0.6rem, env(safe-area-inset-right, 0px)) !important;
+        }
+
+        /* 2. 防止 iPhone Safari 點擊輸入框時畫面強制放大 */
+        input, select, textarea,
+        [data-baseweb="input"] input,
+        [data-baseweb="select"] input {
+            font-size: 16px !important;
+        }
+
+        /* 3. 消除點擊延遲與高亮殘影，主按鈕與分頁維持 44px 拇指熱區 */
+        button, [role="button"], [data-baseweb="tab"] {
+            touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
+        }
+        div.stButton > button,
+        div[data-testid="stFormSubmitButton"] > button,
+        [data-baseweb="tab"] {
+            min-height: 44px;
+        }
+
+        /* 4. 嚴格保護 Streamlit 摺疊箭頭圖示字型 */
+        [data-testid="stExpanderToggleIcon"],
+        [data-testid="stExpanderToggleIcon"] * {
+            font-family: "Material Symbols Rounded", "Material Icons", sans-serif !important;
+        }
+
+        /* 5. 等寬數字防跳動（iOS SF Pro & Android Roboto 局部刷新皆穩定） */
+        .v11-num, .v11-price, .v11-pct, .v11-dist, .v11-scale,
+        .v11-fib-px, .v11-fib-gap, .v11-dom-px, .v11-dom-bid,
+        .v11-dom-ask, .v11-tick-row, .v11-sec-pct {
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* === 潔淨高對比 FinTech 卡片系統 === */
+        .v11-disclaimer {
+            background: rgba(245, 158, 11, 0.11);
+            border: 1px solid rgba(245, 158, 11, 0.36);
+            border-left: 4px solid #F59E0B;
+            border-radius: 10px;
+            padding: 8px 11px;
+            font-size: 0.78rem;
+            line-height: 1.48;
+            margin-bottom: 10px;
+        }
+        .v11-ban-alert {
+            background: rgba(239, 68, 68, 0.14);
+            border: 1px solid rgba(239, 68, 68, 0.55);
+            border-left: 5px solid #EF4444;
+            border-radius: 10px;
+            padding: 9px 12px;
+            margin-bottom: 10px;
+            font-size: 0.83rem;
+            font-weight: 700;
+            color: #B91C1C;
+        }
+
+        /* 首屏一秒定多空雷達卡 */
+        .v11-hero-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            background: linear-gradient(135deg, #0B1120 0%, #111C33 100%);
+            border: 1px solid #1E293B;
+            border-radius: 14px 14px 0 0;
+            padding: 12px 14px;
+            color: #F8FAFC;
+        }
+        .v11-hero-name { font-size: 1.05rem; font-weight: 800; color: #F8FAFC; letter-spacing: -0.01em; }
+        .v11-hero-sub { font-size: 0.73rem; color: #94A3B8; margin-top: 3px; }
+        .v11-hero-right { text-align: right; flex-shrink: 0; }
+        .v11-price { font-size: 1.18rem; font-weight: 800; color: #FFFFFF; }
+        .v11-pct {
+            display: inline-block;
+            margin-left: 4px;
+            font-size: 0.76rem;
+            font-weight: 700;
+            padding: 2px 7px;
+            border-radius: 7px;
+            color: #FFFFFF;
+        }
+        .v11-up { background: #EF4444; }
+        .v11-dn { background: #10B981; }
+        .v11-fl { background: #4B5563; }
+
+        .v11-hero-body {
+            background: #0F172A;
+            border: 1px solid #1E293B;
+            border-top: none;
+            border-radius: 0 0 14px 14px;
+            padding: 10px 14px 13px 14px;
+            margin-bottom: 10px;
+            color: #E5E7EB;
+        }
+        .v11-row-between {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .v11-pill {
+            font-size: 0.75rem;
+            font-weight: 700;
+            padding: 3px 9px;
+            border-radius: 999px;
+            display: inline-block;
+        }
+        .v11-pill-bull { background: rgba(239,68,68,0.2); color: #FCA5A5; border: 1px solid rgba(239,68,68,0.45); }
+        .v11-pill-bear { background: rgba(16,185,129,0.2); color: #6EE7B7; border: 1px solid rgba(16,185,129,0.45); }
+        .v11-pill-warn { background: rgba(245,158,11,0.2); color: #FCD34D; border: 1px solid rgba(245,158,11,0.45); }
+        .v11-pill-info { background: rgba(56,189,248,0.16); color: #7DD3FC; border: 1px solid rgba(56,189,248,0.38); }
+
+        .v11-dist { font-size: 0.8rem; font-weight: 700; color: #F3F4F6; }
+        .v11-track {
+            width: 100%; height: 8px; background: #1E293B;
+            border-radius: 999px; overflow: hidden; margin: 7px 0 5px 0;
+        }
+        .v11-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
+        .v11-scale {
+            display: flex; justify-content: space-between;
+            font-size: 0.7rem; color: #94A3B8; margin-bottom: 8px;
+        }
+        .v11-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+        .v11-tag {
+            font-size: 0.71rem; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+            background: rgba(56,189,248,0.14); color: #7DD3FC; border: 1px solid rgba(56,189,248,0.32);
+        }
+        .v11-tag.bull { background: rgba(239,68,68,0.16); color: #FCA5A5; border-color: rgba(239,68,68,0.36); }
+        .v11-tag.warn { background: rgba(245,158,11,0.18); color: #FCD34D; border-color: rgba(245,158,11,0.38); }
+        .v11-tag.bear { background: rgba(16,185,129,0.18); color: #6EE7B7; border-color: rgba(16,185,129,0.38); }
+
+        /* 通用深色資訊卡片（確保手機閱讀潔淨分明） */
+        .v11-card {
+            background: #0F172A;
+            border: 1px solid #1E293B;
+            border-radius: 13px;
+            padding: 11px 13px;
+            margin-top: 8px;
+            color: #E5E7EB;
+        }
+        .v11-card-hdr {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.82rem;
+            font-weight: 800;
+            color: #F8FAFC;
+            margin-bottom: 8px;
+            padding-bottom: 6px;
+            border-bottom: 1px solid rgba(51, 65, 85, 0.65);
+        }
+        .v11-sub-badge {
+            font-size: 0.7rem;
+            font-weight: 700;
+            color: #94A3B8;
+        }
+
+        /* 艾略特波浪三大鐵律清單 */
+        .v11-rule-item {
+            display: flex;
+            align-items: flex-start;
+            gap: 7px;
+            background: rgba(15, 23, 42, 0.9);
+            border: 1px solid #1E293B;
+            border-radius: 9px;
+            padding: 7px 9px;
+            margin-bottom: 6px;
+            font-size: 0.77rem;
+            line-height: 1.45;
+            color: #E2E8F0;
+        }
+        .v11-rule-item:last-child { margin-bottom: 0; }
+        .v11-rule-ok { border-left: 3px solid #EF4444; }
+        .v11-rule-warn { border-left: 3px solid #F59E0B; }
+
+        /* 費波那契與修正波測距 2 欄卡片網格 */
+        .v11-fib-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 7px;
+            margin-top: 4px;
+        }
+        .v11-fib-cell {
+            background: #111C33;
+            border: 1px solid #1E293B;
+            border-radius: 9px;
+            padding: 8px 9px;
+        }
+        .v11-fib-lbl { font-size: 0.71rem; color: #94A3B8; font-weight: 600; }
+        .v11-fib-px { font-size: 0.95rem; font-weight: 800; color: #F8FAFC; margin-top: 2px; }
+        .v11-fib-gap { font-size: 0.7rem; margin-top: 2px; font-weight: 600; }
+
+        /* 均線 × 量能 × MACD 三維度共振儀表 */
+        .v11-3d-banner {
+            background: rgba(56, 189, 248, 0.12);
+            border: 1px solid rgba(56, 189, 248, 0.32);
+            border-radius: 9px;
+            padding: 8px 10px;
+            font-size: 0.79rem;
+            font-weight: 700;
+            color: #FDE68A;
+            margin-bottom: 8px;
+            line-height: 1.45;
+        }
+        .v11-3d-row {
+            background: #111C33;
+            border: 1px solid #1E293B;
+            border-radius: 9px;
+            padding: 8px 10px;
+            margin-bottom: 6px;
+        }
+        .v11-3d-row:last-child { margin-bottom: 0; }
+        .v11-3d-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 6px;
+            margin-bottom: 4px;
+        }
+        .v11-3d-name { font-size: 0.76rem; font-weight: 700; color: #CBD5E1; }
+        .v11-3d-desc { font-size: 0.74rem; color: #94A3B8; line-height: 1.45; }
+
+        .v11-ew-note {
+            background: rgba(245, 158, 11, 0.10);
+            border: 1px solid rgba(245, 158, 11, 0.32);
+            border-left: 3px solid #F59E0B;
+            border-radius: 9px;
+            padding: 8px 10px;
+            margin-top: 8px;
+            font-size: 0.73rem;
+            color: #E2E8F0;
+            line-height: 1.5;
+        }
+
+        /* 三竹風格：五檔量能與內外盤比 */
+        .v11-io-bar {
+            display: flex; height: 9px; border-radius: 999px; overflow: hidden;
+            background: #1E293B; margin-bottom: 6px;
+        }
+        .v11-io-out { background: #EF4444; height: 100%; }
+        .v11-io-in { background: #10B981; height: 100%; }
+        .v11-io-legend {
+            display: flex; justify-content: space-between;
+            font-size: 0.71rem; color: #94A3B8; margin-bottom: 8px;
+        }
+        .v11-dom-row {
+            display: grid; grid-template-columns: 1fr 70px 1fr; align-items: center; gap: 6px;
+            font-size: 0.76rem; padding: 4px 0; border-bottom: 1px solid rgba(30,41,59,0.8);
+        }
+        .v11-dom-row:last-child { border-bottom: none; }
+        .v11-dom-bid { display: flex; align-items: center; justify-content: flex-end; gap: 5px; color: #FCA5A5; }
+        .v11-dom-ask { display: flex; align-items: center; justify-content: flex-start; gap: 5px; color: #6EE7B7; }
+        .v11-dom-px { text-align: center; font-weight: 800; color: #F8FAFC; font-size: 0.8rem; }
+        .v11-bar-bg { width: 46px; height: 6px; background: #1E293B; border-radius: 4px; overflow: hidden; }
+        .v11-bar-bid { height: 100%; background: rgba(239,68,68,0.75); margin-left: auto; }
+        .v11-bar-ask { height: 100%; background: rgba(16,185,129,0.75); }
+
+        /* 三竹風格：逐筆／分時成交明細 */
+        .v11-tick-row {
+            display: flex; justify-content: space-between; align-items: center;
+            font-size: 0.75rem; padding: 5px 4px; border-bottom: 1px solid rgba(30,41,59,0.65);
+        }
+        .v11-tick-row:last-child { border-bottom: none; }
+        .v11-tick-big {
+            background: rgba(245,158,11,0.16);
+            border-left: 3px solid #F59E0B;
+            padding-left: 7px;
+            border-radius: 5px;
+        }
+
+        /* 籌碼K線風格：自選股雙排緊湊卡片 */
+        .v11-wl-card {
+            display: flex; align-items: center; justify-content: space-between; gap: 8px;
+            background: #0F172A; border: 1px solid #1E293B; border-radius: 12px;
+            padding: 10px 12px; margin-top: 8px; margin-bottom: 4px;
+            touch-action: manipulation;
+        }
+        .v11-wl-card.active {
+            border-color: #38BDF8;
+            box-shadow: 0 0 0 1px rgba(56,189,248,0.45);
+        }
+        .v11-wl-left { min-width: 0; flex: 1.2; }
+        .v11-wl-title {
+            display: flex; align-items: baseline; gap: 6px;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .v11-wl-name { font-size: 0.94rem; font-weight: 800; color: #F8FAFC; }
+        .v11-wl-code { font-size: 0.75rem; color: #94A3B8; }
+        .v11-wl-spark { width: 74px; height: 30px; flex-shrink: 0; }
+        .v11-wl-right { text-align: right; flex-shrink: 0; min-width: 78px; }
+        .v11-wl-px { font-size: 0.96rem; font-weight: 800; color: #F8FAFC; }
+
+        /* 族群資金熱力格 */
+        .v11-sec-grid {
+            display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px;
+        }
+        .v11-sec-tile {
+            border-radius: 11px; padding: 10px 11px; border: 1px solid rgba(255,255,255,0.1);
+            background: #0F172A;
+        }
+        .v11-sec-name { font-size: 0.84rem; font-weight: 800; color: #F8FAFC; }
+        .v11-sec-pct { font-size: 0.98rem; font-weight: 800; color: #FFFFFF; margin-top: 2px; }
+        .v11-sec-meta { font-size: 0.7rem; color: rgba(255,255,255,0.88); margin-top: 3px; }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def _safe_segmented_control(
+    label: str,
+    options: Sequence[str],
+    default: str,
+    key: str,
+) -> str:
+    opts = list(options)
+    if default not in opts and opts:
+        default = opts[0]
+    if hasattr(st, "segmented_control"):
+        val = st.segmented_control(
+            label,
+            options=opts,
+            default=default,
+            key=key,
+            label_visibility="collapsed",
+        )
+        return val if val in opts else default
+    idx = opts.index(default) if default in opts else 0
+    return st.radio(
+        label,
+        options=opts,
+        index=idx,
+        horizontal=True,
+        key=key,
+        label_visibility="collapsed",
+    )
+
+
+def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None:
+    if "mc_selected_code" not in st.session_state:
+        st.session_state["mc_selected_code"] = default_code
+    if "mc_watchlist" not in st.session_state or not st.session_state["mc_watchlist"]:
+        st.session_state["mc_watchlist"] = initial_watchlist
+    if "mc_last_tick_str" not in st.session_state:
+        st.session_state["mc_last_tick_str"] = datetime.now(TAIPEI_TZ).strftime("%H:%M:%S")
+    if "mc_tick_tape" not in st.session_state:
+        st.session_state["mc_tick_tape"] = {}
+    if "mc_prev_lots" not in st.session_state:
+        st.session_state["mc_prev_lots"] = {}
+
+
+def _refresh_ticks_if_due(
+    fetch_fn: Callable[[list[dict]], list[dict]],
+    min_interval_sec: float = 8.0,
+    force: bool = False,
+) -> bool:
+    now_ts = time.monotonic()
+    last_ts = float(st.session_state.get("mc_last_tick_pull_ts", 0.0))
+    if force or (now_ts - last_ts >= min_interval_sec):
+        st.session_state["mc_watchlist"] = fetch_fn(st.session_state.get("mc_watchlist", []))
+        st.session_state["mc_last_tick_pull_ts"] = now_ts
+        st.session_state["mc_last_tick_str"] = datetime.now(TAIPEI_TZ).strftime("%H:%M:%S")
+        return True
+    return False
+
+
+# ==============================================================================
+# 二、 V11 核心演算法：艾略特波浪三大鐵律 × 費波那契與修正波測距 × 三維度校驗
+# ==============================================================================
+def _detect_zigzag_pivots(df: pd.DataFrame, reversal_pct: float = 5.0) -> list[dict[str, Any]]:
+    """以客觀百分比轉折演算法（ZigZag）提取波段高低轉折點."""
+    if df is None or len(df) < 12:
+        return []
+
+    highs = pd.to_numeric(df["high"], errors="coerce").values
+    lows = pd.to_numeric(df["low"], errors="coerce").values
+    closes = pd.to_numeric(df["close"], errors="coerce").values
+    dates = df["date"].astype(str).values
+    n = len(df)
+    thresh = max(1.0, float(reversal_pct)) / 100.0
+
+    pivots: list[dict[str, Any]] = []
+    trend = 0
+    ext_idx = 0
+    ext_price = float(closes[0])
+
+    for i in range(1, n):
+        hi = float(highs[i]) if np.isfinite(highs[i]) else float(closes[i])
+        lo = float(lows[i]) if np.isfinite(lows[i]) else float(closes[i])
+        if hi <= 0 or lo <= 0:
+            continue
+
+        if trend == 0:
+            if hi >= ext_price * (1.0 + thresh):
+                pivots.append({"idx": ext_idx, "date": dates[ext_idx], "price": float(lows[ext_idx]), "kind": "L"})
+                trend = 1
+                ext_idx, ext_price = i, hi
+            elif lo <= ext_price * (1.0 - thresh):
+                pivots.append({"idx": ext_idx, "date": dates[ext_idx], "price": float(highs[ext_idx]), "kind": "H"})
+                trend = -1
+                ext_idx, ext_price = i, lo
+        elif trend == 1:
+            if hi > ext_price:
+                ext_idx, ext_price = i, hi
+            elif lo <= ext_price * (1.0 - thresh):
+                pivots.append({"idx": ext_idx, "date": dates[ext_idx], "price": ext_price, "kind": "H"})
+                trend = -1
+                ext_idx, ext_price = i, lo
+        else:
+            if lo < ext_price:
+                ext_idx, ext_price = i, lo
+            elif hi >= ext_price * (1.0 + thresh):
+                pivots.append({"idx": ext_idx, "date": dates[ext_idx], "price": ext_price, "kind": "L"})
+                trend = 1
+                ext_idx, ext_price = i, hi
+
+    if trend != 0:
+        pivots.append(
+            {
+                "idx": ext_idx,
+                "date": dates[ext_idx],
+                "price": ext_price,
+                "kind": "H" if trend == 1 else "L",
+                "is_provisional": True,
+            }
+        )
+
+    if pivots and pivots[-1]["idx"] < n - 1:
+        last_kind = pivots[-1]["kind"]
+        pivots.append(
+            {
+                "idx": n - 1,
+                "date": dates[-1],
+                "price": float(closes[-1]),
+                "kind": "L" if last_kind == "H" else "H",
+                "is_provisional": True,
+            }
+        )
+
+    return pivots
+
+
+def _evaluate_3d_indicators(df: pd.DataFrame) -> dict[str, Any]:
+    """均線（MA）× 量能（Volume）× MACD 三維度交叉校驗引擎."""
+    last = df.iloc[-1]
+    close = float(last["close"])
+
+    # 1. 均線結構 (MA5 / MA20 / MA60)
+    ma5 = float(last["ma5"]) if ("ma5" in df.columns and pd.notna(last["ma5"])) else None
+    ma20 = float(last["ma20"]) if ("ma20" in df.columns and pd.notna(last["ma20"])) else None
+    ma60 = float(last["ma60"]) if ("ma60" in df.columns and pd.notna(last["ma60"])) else None
+
+    if ma5 is not None and ma20 is not None and ma60 is not None:
+        if close > ma5 > ma20 > ma60:
+            ma_state, ma_tone, ma_detail = "完美多頭排列", "bull", f"價 {close:.1f} > 5MA({ma5:.1f}) > 20MA({ma20:.1f}) > 60MA({ma60:.1f})"
+        elif close >= ma20:
+            ma_state, ma_tone, ma_detail = "站穩月線偏多", "bull", f"現價站於 20MA({ma20:.1f}) 上方，短中線防守穩健"
+        elif close < ma5 < ma20 < ma60:
+            ma_state, ma_tone, ma_detail = "空頭蓋頭壓抑", "bear", f"價 {close:.1f} < 5MA({ma5:.1f}) < 20MA({ma20:.1f}) < 60MA({ma60:.1f})"
+        else:
+            ma_state, ma_tone, ma_detail = "均線反壓整理", "warn", f"位於 20MA({ma20:.1f}) 下方整理，待帶量站回"
+    elif ma20 is not None:
+        if close >= ma20:
+            ma_state, ma_tone, ma_detail = "站上月線", "bull", f"現價高於 20MA({ma20:.1f})，季線暖機中"
+        else:
+            ma_state, ma_tone, ma_detail = "月線下方", "bear", f"現價低於 20MA({ma20:.1f})，提防修正延續"
+    else:
+        ma_state, ma_tone, ma_detail = "★待核對", "warn", "均線歷史樣本不足"
+
+    # 2. 量能結構 (5D / 20D 均量比)
+    vol_col = "volume_lots" if "volume_lots" in df.columns else ("volume" if "volume" in df.columns else None)
+    if vol_col and len(df) >= 20:
+        vols = pd.to_numeric(df[vol_col], errors="coerce").fillna(0.0)
+        v5 = float(vols.tail(5).mean())
+        v20 = float(vols.tail(20).mean())
+        v_ratio = (v5 / v20) if v20 > 0 else 1.0
+        if v_ratio >= 1.2:
+            vol_state, vol_tone, vol_detail = f"量能增溫 {v_ratio:.2f}x", "bull", "近 5 日均量高於 20 日均量 20% 以上，資金活絡"
+        elif v_ratio <= 0.78:
+            vol_state, vol_tone, vol_detail = f"量縮整理 {v_ratio:.2f}x", "warn", "量能萎縮：若為回測屬籌碼惜售，若為反彈防無量誘多"
+        else:
+            vol_state, vol_tone, vol_detail = f"量能溫和 {v_ratio:.2f}x", "info", "5 日與 20 日均量平衡，籌碼換手穩定"
+    else:
+        vol_state, vol_tone, vol_detail = "★待核對", "warn", "成交量序列不足"
+
+    # 3. MACD 動能與頂底背離偵測
+    if "osc" in df.columns and df["osc"].notna().sum() >= 15:
+        osc_s = pd.to_numeric(df["osc"], errors="coerce").dropna()
+        osc_now = float(osc_s.iloc[-1])
+        osc_prev = float(osc_s.iloc[-2]) if len(osc_s) >= 2 else osc_now
+        dif_now = float(df["dif"].iloc[-1]) if ("dif" in df.columns and pd.notna(df["dif"].iloc[-1])) else None
+
+        div_note = ""
+        if len(df) >= 25:
+            rec_hi = float(df["high"].tail(10).max())
+            prev_hi = float(df["high"].iloc[-25:-10].max())
+            rec_osc_hi = float(df["osc"].tail(10).max())
+            prev_osc_hi = float(df["osc"].iloc[-25:-10].max())
+            rec_lo = float(df["low"].tail(10).min())
+            prev_lo = float(df["low"].iloc[-25:-10].min())
+            rec_osc_lo = float(df["osc"].tail(10).min())
+            prev_osc_lo = float(df["osc"].iloc[-25:-10].min())
+
+            if rec_hi > prev_hi * 1.005 and rec_osc_hi < prev_osc_hi * 0.85:
+                div_note = "｜⚠️ 偵測高檔頂背離（第 5 浪末段警訊）"
+            elif rec_lo < prev_lo * 0.995 and rec_osc_lo > prev_osc_lo * 0.85 and prev_osc_lo < 0:
+                div_note = "｜💡 偵測低檔底背離（修正 C 浪尾聲特徵）"
+
+        dif_txt = f"DIF {dif_now:+.2f}、" if dif_now is not None else ""
+        if osc_now > 0 and osc_now >= osc_prev:
+            macd_state, macd_tone = "紅柱擴大", "bull"
+            macd_detail = f"{dif_txt}OSC {osc_now:+.2f} 翻揚，攻擊動能順勢{div_note}"
+        elif osc_now > 0:
+            macd_state, macd_tone = "紅柱收斂", "warn"
+            macd_detail = f"{dif_txt}OSC {osc_now:+.2f} 動能趨緩，防第 4 浪或高檔震盪{div_note}"
+        elif osc_now < 0 and osc_now > osc_prev:
+            macd_state, macd_tone = "綠柱收斂", "warn"
+            macd_detail = f"{dif_txt}OSC {osc_now:+.2f} 跌勢收斂，觀察止跌轉折{div_note}"
+        else:
+            macd_state, macd_tone = "綠柱擴大", "bear"
+            macd_detail = f"{dif_txt}OSC {osc_now:+.2f} 空方動能延續，嚴禁接刀{div_note}"
+    else:
+        macd_state, macd_tone, macd_detail = "★待核對", "warn", "MACD 資料不足"
+
+    return {
+        "ma": {"state": ma_state, "tone": ma_tone, "detail": ma_detail},
+        "volume": {"state": vol_state, "tone": vol_tone, "detail": vol_detail},
+        "macd": {"state": macd_state, "tone": macd_tone, "detail": macd_detail},
+    }
+
+
+def analyze_elliott_wave_v11(
+    history_df: pd.DataFrame | None,
+    reversal_pct: float = 5.0,
+) -> dict[str, Any]:
+    """V11 艾略特波浪三大鐵律 × 費波那契與修正波測距 × 三維度共振分析引擎."""
+    if history_df is None or history_df.empty or len(history_df) < 25:
+        return {
+            "has_data": False,
+            "reason": "★待核對：歷史日線未滿 25 根，不足以建立有效艾略特波浪與費波測距結構。",
+        }
+
+    df = history_df.copy()
+    df["close"] = pd.to_numeric(df["close"], errors="coerce")
+    df["high"] = pd.to_numeric(df["high"], errors="coerce").fillna(df["close"])
+    df["low"] = pd.to_numeric(df["low"], errors="coerce").fillna(df["close"])
+    df["open"] = pd.to_numeric(df["open"], errors="coerce").fillna(df["close"])
+    df = df.dropna(subset=["close"])
+    df = df[df["close"] > 0].tail(120).reset_index(drop=True)
+    if len(df) < 25:
+        return {
+            "has_data": False,
+            "reason": "★待核對：有效歷史日線未滿 25 根，暫停波浪劃分。",
+        }
+
+    pivots = _detect_zigzag_pivots(df, reversal_pct=reversal_pct)
+    cross = _evaluate_3d_indicators(df)
+    last_close = float(df["close"].iloc[-1])
+
+    if len(pivots) < 4:
+        return {
+            "has_data": False,
+            "reason": f"★待核對：在 {reversal_pct:.1f}% 轉折門檻下僅偵測到 {len(pivots)} 個轉折點，建議切換較低靈敏度（3.5%）觀察。",
+            "cross_check": cross,
+        }
+
+    labeled_pivots: list[dict[str, Any]] = []
+    cardinal_rules: list[tuple[str, bool]] = []
+    fib_targets: list[dict[str, Any]] = []
+
+    def _mk_fib(label: str, price: float, role: str) -> dict[str, Any]:
+        px = round(max(0.01, float(price)), 2)
+        gap_pct = round(((px - last_close) / max(last_close, 0.01)) * 100.0, 2)
+        return {"label": label, "price": px, "gap_pct": gap_pct, "role": role}
+
+    # 1. 優先檢核最近 6 轉折是否符合「推動波 0-1-2-3-4-5」
+    impulse_matched = False
+    if len(pivots) >= 6:
+        w = pivots[-6:]
+        if [p["kind"] for p in w] == ["L", "H", "L", "H", "L", "H"]:
+            p0, p1, p2, p3, p4, p5 = [p["price"] for p in w]
+            len1 = p1 - p0
+            len3 = p3 - p2
+            len5 = p5 - p4
+            r1 = p2 > p0
+            r2 = len3 >= min(len1, len5) and len3 > 0
+            r3 = p4 > p1
+            if r1 and r2 and len1 > 0:
+                impulse_matched = True
+                for pt, lb in zip(w, ["0", "1", "2", "3", "4", "5"]):
+                    labeled_pivots.append({**pt, "wave_label": lb})
+
+                w2_ret = ((p1 - p2) / len1) * 100.0
+                w3_ext = len3 / len1
+                total_span = max(p5 - p0, 0.01)
+
+                cardinal_rules = [
+                    (f"鐵律 1（浪 2 不破起點）：浪 2 回撤 {w2_ret:.1f}%，低點 {p2:.1f} > 起點 {p0:.1f}", r1),
+                    (f"鐵律 2（浪 3 非最短浪）：浪 3 幅度為浪 1 之 {w3_ext:.2f} 倍（主升動能達標）", r2),
+                    (
+                        f"鐵律 3（浪 4 不重疊浪 1）：浪 4 低點 {p4:.1f} {'高於' if r3 else '微幅重疊'} 浪 1 高點 {p1:.1f}",
+                        r3,
+                    ),
+                ]
+                fib_targets = [
+                    _mk_fib("0.382 淺回檔支撐", p5 - total_span * 0.382, "支撐"),
+                    _mk_fib("0.500 中軸強支撐", p5 - total_span * 0.500, "支撐"),
+                    _mk_fib("0.618 黃金分割底線", p5 - total_span * 0.618, "防守"),
+                    _mk_fib("1.618 延伸測距目標", p4 + len1 * 1.618, "壓力"),
+                ]
+                wave_type = "推動波 1-2-3-4-5"
+                wave_stage = "第 5 浪末段（高檔防修正 A 浪）"
+                wave_tone = "bull" if cross["macd"]["tone"] != "bear" else "warn"
+                primary_read = (
+                    f"走勢形成 5 波推動輪廓（{p0:.1f} → {p5:.1f}）。"
+                    f"推動末段宜觀察量能續航與 MACD 頂背離訊號，切忌高檔追價。"
+                )
+                alt_read = (
+                    "若後續帶量再創新高且均線發散，當前可能屬第 3 浪延長子浪；"
+                    "若有效跌破第 4 浪低點，則轉入 A-B-C 修正循環。"
+                )
+
+    # 2. 若非完整 5 波，檢核最近 4 轉折（修正波 A-B-C 或 推動初段 1-2-3）
+    if not impulse_matched:
+        w4 = pivots[-4:]
+        kinds4 = [p["kind"] for p in w4]
+
+        if kinds4 == ["H", "L", "H", "L"]:
+            p0, pA, pB, pC = [p["price"] for p in w4]
+            a_drop = max(p0 - pA, 0.01)
+            b_ret_pct = ((pB - pA) / a_drop) * 100.0
+            c_mult = (pB - pC) / a_drop
+            c_below_a = pC < pA
+            for pt, lb in zip(w4, ["0", "A", "B", "C"]):
+                labeled_pivots.append({**pt, "wave_label": lb})
+
+            cardinal_rules = [
+                (f"修正律 1（A 浪初跌確認）：高點 {p0:.1f} 修正至 {pA:.1f}（幅 {-(a_drop/max(p0,0.01))*100:.1f}%）", True),
+                (f"修正律 2（B 浪反彈測距）：反彈至 {pB:.1f}，收復 A 浪 {b_ret_pct:.1f}%（常態 38.2%～61.8%）", 25.0 <= b_ret_pct <= 85.0),
+                (f"修正律 3（C 浪延續／轉折）：C 浪達 A 浪 {c_mult:.2f}x（{'已破 A 浪低點' if c_below_a else '暫守 A 浪前低'}）", not c_below_a),
+            ]
+            fib_targets = [
+                _mk_fib("B 浪反彈頸線（翻多確認）", pB, "壓力"),
+                _mk_fib("A 浪前低（破底防線）", pA, "防守"),
+                _mk_fib("C = 0.618×A 淺測距", pB - a_drop * 0.618, "測距"),
+                _mk_fib("C = 1.000×A 等幅測距", pB - a_drop * 1.000, "測距"),
+            ]
+            wave_type = "修正波 A-B-C"
+            wave_stage = "C 浪測底段（等待止跌轉折）" if c_below_a else "A-B 後整理（觀察延續或築底）"
+            wave_tone = "bear" if cross["ma"]["tone"] == "bear" else "warn"
+            primary_read = (
+                f"呈現「A 浪初跌（{p0:.1f}→{pA:.1f}）→ B 浪反彈（{pB:.1f}）→ C 浪測驗（{pC:.1f}）」三波修正結構；"
+                f"未帶量站回月線與 B 浪頸線前，嚴守現金防禦、不猜底接刀。"
+            )
+            alt_read = (
+                f"若放量站穩 B 浪高點 {pB:.1f} 且 MACD 翻紅，修正可能提前結束轉入第 1 浪；"
+                f"若帶量跌破 A 浪低點 {pA:.1f}，則留意往 C = 1.0×A 等幅測距延伸。"
+            )
+        else:
+            p0, p1, p2, p3 = [p["price"] for p in w4]
+            leg1 = max(abs(p1 - p0), 0.01)
+            ret2_pct = ((p1 - p2) / leg1) * 100.0 if p1 > p0 else 0.0
+            higher_high = p3 > p1
+            higher_low = p2 > p0
+
+            if higher_low and higher_high:
+                for pt, lb in zip(w4, ["0", "1", "2", "3"]):
+                    labeled_pivots.append({**pt, "wave_label": lb})
+                w3_ext = (p3 - p2) / leg1
+                cardinal_rules = [
+                    (f"鐵律 1（浪 2 守起點）：浪 2 回撤 {ret2_pct:.1f}%，低點 {p2:.1f} > 起點 {p0:.1f}", True),
+                    (f"鐵律 2（浪 3 動能推進）：突破浪 1 高點 {p1:.1f}，目前延伸 {w3_ext:.2f} 倍", w3_ext >= 1.0),
+                    (f"鐵律 3（浪 4 預警線）：未來若回檔，不應有效跌破浪 1 高點 {p1:.1f}", last_close >= p1),
+                ]
+                fib_targets = [
+                    _mk_fib("浪 1 頸線（關鍵不可破）", p1, "防守"),
+                    _mk_fib("0.382 強勢回測位", p3 - (p3 - p2) * 0.382, "支撐"),
+                    _mk_fib("1.272 浪 3 目標測距", p2 + leg1 * 1.272, "目標"),
+                    _mk_fib("1.618 主升黃金目標", p2 + leg1 * 1.618, "目標"),
+                ]
+                wave_type = "推動波進行中 1-2-3"
+                wave_stage = "第 3 浪主升段（順勢追蹤量價）"
+                wave_tone = "bull"
+                primary_read = (
+                    f"底底高且突破前高（{p0:.1f}→{p1:.1f}→{p2:.1f}→{p3:.1f}），具備第 3 浪推進雛形；"
+                    f"後續緊盯成交量能否放大配合，並以 {p1:.1f} 為波段結構防線。"
+                )
+                alt_read = (
+                    "若突破前高後隨即量縮跌破頸線，需防範其實是大型平台整理中的不規則 B 浪反彈。"
+                )
+            else:
+                for pt, lb in zip(w4, ["0", "A", "B", "B'"]):
+                    labeled_pivots.append({**pt, "wave_label": lb})
+                hi_box = max(p1, p3)
+                lo_box = min(p0, p2)
+                mid_box = (hi_box + lo_box) / 2.0
+                cardinal_rules = [
+                    (f"結構檢核 1（前高壓力）：反彈高點 {p3:.1f} 受制於前高 {p1:.1f}", not higher_high),
+                    (f"結構檢核 2（下檔測驗）：回檔低點 {p2:.1f} 對照前低 {p0:.1f}", higher_low),
+                    ("結構檢核 3（方向確認）：待放量突破箱頂或跌破箱底再定調", cross["ma"]["tone"] == "bull"),
+                ]
+                fib_targets = [
+                    _mk_fib("箱型上緣（突破轉強）", hi_box, "壓力"),
+                    _mk_fib("0.500 區間中軸", mid_box, "支撐"),
+                    _mk_fib("0.618 偏弱警戒位", hi_box - (hi_box - lo_box) * 0.618, "防守"),
+                    _mk_fib("箱型下緣（破底防線）", lo_box, "防守"),
+                ]
+                wave_type = "區間修正／反彈波"
+                wave_stage = "箱型收斂整理（等待方向表態）"
+                wave_tone = "warn"
+                primary_read = (
+                    f"高低點尚未展開明確 5 波單邊推進，偏向修正後反彈與區間拉鋸；"
+                    f"以箱頂 {hi_box:.1f} 與箱底 {lo_box:.1f} 作為後續延續或轉折分水嶺。"
+                )
+                alt_read = (
+                    "不同級別下可視為大第 4 浪收斂三角形或下跌中繼 B 浪，切忌在區間中段追高殺低。"
+                )
+
+    # 三維度共振計分（0~3）
+    bull_votes = sum(1 for k in ("ma", "volume", "macd") if cross[k]["tone"] == "bull")
+    bear_votes = sum(1 for k in ("ma", "volume", "macd") if cross[k]["tone"] == "bear")
+    if wave_tone == "bull" and bull_votes >= 2:
+        resonance_score = f"{bull_votes}/3 偏多共振"
+        resonance_text = f"✅ 三維度確認（{bull_votes}/3 偏多）：波浪推動與均線／量能／MACD 同向共振，仍須嚴守防守線。"
+    elif wave_tone == "bear" and bear_votes >= 2:
+        resonance_score = f"{bear_votes}/3 偏空共振"
+        resonance_text = f"🔻 三維度警示（{bear_votes}/3 偏空）：修正波與均線／MACD 同步偏弱，維持防禦現金、嚴禁接刀。"
+    else:
+        resonance_score = f"多 {bull_votes} / 空 {bear_votes} 分歧"
+        resonance_text = "⚖️ 波浪與客觀三指標出現分歧或整理訊號：以均線位階與 2.0×ATR 防守線為最高紀律依據。"
+
+    return {
+        "has_data": True,
+        "reversal_pct": reversal_pct,
+        "df": df,
+        "last_close": last_close,
+        "pivots": pivots,
+        "labeled_pivots": labeled_pivots,
+        "wave_type": wave_type,
+        "wave_stage": wave_stage,
+        "wave_tone": wave_tone,
+        "primary_read": primary_read,
+        "alt_read": alt_read,
+        "cardinal_rules": cardinal_rules,
+        "fib_targets": fib_targets,
+        "cross_check": cross,
+        "resonance_score": resonance_score,
+        "resonance_text": resonance_text,
+    }
+
+
+def _render_elliott_wave_chart(ew_res: dict[str, Any]) -> None:
+    """繪製動態艾略特波浪＋費波那契與修正波測距互動圖表（手機觸控優化）."""
+    if not ew_res.get("has_data"):
+        return
+
+    df = ew_res["df"]
+    lp = ew_res["labeled_pivots"]
+    tone = ew_res["wave_tone"]
+
+    if not HAS_PLOTLY:
+        st.line_chart(df.set_index("date")[["close"]], height=240)
+        return
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Candlestick(
+            x=df["date"],
+            open=df["open"],
+            high=df["high"],
+            low=df["low"],
+            close=df["close"],
+            name="日K",
+            increasing_line_color=COLOR_UP,
+            increasing_fillcolor=COLOR_UP,
+            decreasing_line_color=COLOR_DOWN,
+            decreasing_fillcolor=COLOR_DOWN,
+            opacity=0.72,
+            showlegend=False,
+        )
+    )
+
+    # 全段 ZigZag 淡色背景輪廓
+    all_piv = ew_res["pivots"]
+    fig.add_trace(
+        go.Scatter(
+            x=[p["date"] for p in all_piv],
+            y=[p["price"] for p in all_piv],
+            mode="lines",
+            line=dict(color="rgba(148,163,184,0.38)", width=1.2, dash="dot"),
+            hoverinfo="skip",
+            showlegend=False,
+        )
+    )
+
+    # 疊加關鍵費波那契／修正波測距水平線（精選前 3 條保持手機畫面清爽不雜亂）
+    fib_palette = ["#F59E0B", "#38BDF8", "#A78BFA"]
+    for idx, f_item in enumerate(ew_res["fib_targets"][:3]):
+        c_hex = fib_palette[idx % len(fib_palette)]
+        fig.add_hline(
+            y=f_item["price"],
+            line_dash="dot",
+            line_color=c_hex,
+            line_width=1.1,
+            annotation_text=f"{f_item['label'].split('（')[0]} {f_item['price']:.1f}",
+            annotation_position="top left" if idx % 2 == 0 else "bottom left",
+            annotation_font_color=c_hex,
+            annotation_font_size=10,
+        )
+
+    # 主候選波浪折線與浪號標籤
+    wave_color = "#F59E0B" if tone == "warn" else ("#38BDF8" if tone == "bull" else "#C084FC")
+    fig.add_trace(
+        go.Scatter(
+            x=[p["date"] for p in lp],
+            y=[p["price"] for p in lp],
+            mode="lines+markers+text",
+            line=dict(color=wave_color, width=2.6),
+            marker=dict(size=9, color="#0B1120", line=dict(color=wave_color, width=2.2)),
+            text=[f"<b>{p['wave_label']}</b>" for p in lp],
+            textposition=["top center" if p["kind"] == "H" else "bottom center" for p in lp],
+            textfont=dict(color="#FEF08A", size=12),
+            name="艾略特波浪",
+            showlegend=False,
+        )
+    )
+
+    fig.update_layout(
+        height=315,
+        margin=dict(l=4, r=4, t=12, b=8),
+        paper_bgcolor="#0B1120",
+        plot_bgcolor="#0B1120",
+        font=dict(color="#E5E7EB", size=11),
+        xaxis_rangeslider_visible=False,
+        hovermode="x unified",
+    )
+    fig.update_xaxes(type="category", nticks=5, showgrid=True, gridcolor="#1E293B")
+    fig.update_yaxes(showgrid=True, gridcolor="#1E293B", side="right")
+
+    st.plotly_chart(
+        fig,
+        use_container_width=True,
+        config={"displayModeBar": False, "scrollZoom": False},
+    )
+
+
+def _render_elliott_wave_cards(ew_res: dict[str, Any]) -> None:
+    """渲染潔淨三卡版面：三大鐵律 ＋ 費波與修正波測距 ＋ 均線×量能×MACD 三維度."""
+    tone = ew_res["wave_tone"]
+    pill_cls = "v11-pill-bull" if tone == "bull" else ("v11-pill-bear" if tone == "bear" else "v11-pill-warn")
+
+    # 卡片 A：艾略特波浪三大鐵律檢核
+    rules_html = "".join(
+        f'<div class="v11-rule-item {"v11-rule-ok" if ok else "v11-rule-warn"}">'
+        f'  <span>{"✅" if ok else "⚠️"}</span>'
+        f'  <span>{txt}</span>'
+        f'</div>'
+        for txt, ok in ew_res["cardinal_rules"]
+    )
+    st.markdown(
+        f'<div class="v11-card">'
+        f'  <div class="v11-card-hdr">'
+        f'    <span>🌊 艾略特波浪三大鐵律檢核</span>'
+        f'    <span class="v11-pill {pill_cls}">{ew_res["wave_type"]}</span>'
+        f'  </div>'
+        f'  <div style="font-size:0.82rem; font-weight:700; color:#F8FAFC; margin-bottom:4px;">位階：{ew_res["wave_stage"]}</div>'
+        f'  <div style="font-size:0.75rem; color:#CBD5E1; line-height:1.5; margin-bottom:8px;">{ew_res["primary_read"]}</div>'
+        f'  {rules_html}'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+    # 卡片 B：費波那契與修正波測距
+    fib_cells = []
+    for f_it in ew_res["fib_targets"]:
+        gp = float(f_it["gap_pct"])
+        g_color = "#FCA5A5" if gp > 0 else ("#6EE7B7" if gp < 0 else "#94A3B8")
+        g_sign = "+" if gp > 0 else ""
+        fib_cells.append(
+            f'<div class="v11-fib-cell">'
+            f'  <div class="v11-fib-lbl">{f_it["label"]}</div>'
+            f'  <div class="v11-fib-px">{f_it["price"]:,.2f}</div>'
+            f'  <div class="v11-fib-gap" style="color:{g_color};">距現價 {g_sign}{gp:.2f}% · {f_it["role"]}</div>'
+            f'</div>'
+        )
+    st.markdown(
+        f'<div class="v11-card">'
+        f'  <div class="v11-card-hdr">'
+        f'    <span>📐 費波那契與修正波測距</span>'
+        f'    <span class="v11-sub-badge">基準價 {ew_res["last_close"]:,.2f}</span>'
+        f'  </div>'
+        f'  <div class="v11-fib-grid">{"".join(fib_cells)}</div>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+    # 卡片 C：均線 × 量能 × MACD 三維度共振校驗
+    cross = ew_res["cross_check"]
+
+    def _pcls(t: str) -> str:
+        if t == "bull":
+            return "v11-pill-bull"
+        if t == "bear":
+            return "v11-pill-bear"
+        if t == "warn":
+            return "v11-pill-warn"
+        return "v11-pill-info"
+
+    st.markdown(
+        f'<div class="v11-card">'
+        f'  <div class="v11-card-hdr">'
+        f'    <span>🎯 均線 × 量能 × MACD 三維度</span>'
+        f'    <span class="v11-pill v11-pill-info">{ew_res["resonance_score"]}</span>'
+        f'  </div>'
+        f'  <div class="v11-3d-banner">{ew_res["resonance_text"]}</div>'
+        f'  <div class="v11-3d-row">'
+        f'    <div class="v11-3d-top">'
+        f'      <span class="v11-3d-name">1. 均線結構 (5 / 20 / 60MA)</span>'
+        f'      <span class="v11-pill {_pcls(cross["ma"]["tone"])}">{cross["ma"]["state"]}</span>'
+        f'    </div>'
+        f'    <div class="v11-3d-desc">{cross["ma"]["detail"]}</div>'
+        f'  </div>'
+        f'  <div class="v11-3d-row">'
+        f'    <div class="v11-3d-top">'
+        f'      <span class="v11-3d-name">2. 成交量能 (5D / 20D 均量比)</span>'
+        f'      <span class="v11-pill {_pcls(cross["volume"]["tone"])}">{cross["volume"]["state"]}</span>'
+        f'    </div>'
+        f'    <div class="v11-3d-desc">{cross["volume"]["detail"]}</div>'
+        f'  </div>'
+        f'  <div class="v11-3d-row">'
+        f'    <div class="v11-3d-top">'
+        f'      <span class="v11-3d-name">3. MACD 動能與頂底背離</span>'
+        f'      <span class="v11-pill {_pcls(cross["macd"]["tone"])}">{cross["macd"]["state"]}</span>'
+        f'    </div>'
+        f'    <div class="v11-3d-desc">{cross["macd"]["detail"]}</div>'
+        f'  </div>'
+        f'  <div class="v11-ew-note">'
+        f'    <b>🧭 備選數法</b>：{ew_res["alt_read"]}<br>'
+        f'    <b>⚠️ 主觀數浪防呆</b>：波浪起點與子浪劃分具主觀性，請切換靈敏度對照，並務必以均線、量能、MACD 與防守線交叉確認。'
+        f'  </div>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def render_elliott_wave_panel(
+    history_df: pd.DataFrame | None,
+    key_prefix: str = "v11_ew",
+    include_chart: bool = True,
+) -> None:
+    """對外獨立元件：供標準台美股／期貨診斷頁與行動決策室共用之 V11 波浪三維度分析面板."""
+    inject_mobile_v11_css()
+    sens_label = _safe_segmented_control(
+        "波浪轉折靈敏度",
+        options=["短波 3.5%", "標準 5.0%", "大波 7.5%"],
+        default="標準 5.0%",
+        key=f"{key_prefix}_sens",
+    )
+    rev_pct = {"短波 3.5%": 3.5, "標準 5.0%": 5.0, "大波 7.5%": 7.5}.get(sens_label, 5.0)
+
+    ew_res = analyze_elliott_wave_v11(history_df, reversal_pct=rev_pct)
+    if not ew_res.get("has_data"):
+        st.info(ew_res.get("reason", "★待核對：歷史日線資料不足。"))
+        return
+
+    if include_chart:
+        _render_elliott_wave_chart(ew_res)
+    _render_elliott_wave_cards(ew_res)
+
+
+# ==============================================================================
+# 三、 籌碼K線 × 三竹股市 行動視覺元件（雷達卡 / 主副圖 / 五檔 / 逐筆 / 自選 / 族群）
+# ==============================================================================
+def _render_hero_radar_card(
+    symbol_info: dict,
+    defense_price: float | None,
+    target_price: float | None,
+    updated_at: str,
+    status_label: str = "",
+) -> None:
+    code = str(symbol_info.get("code", "")).replace(".TW", "").replace(".TWO", "").strip()
+    name = str(symbol_info.get("name", code))
+    live_price = symbol_info.get("price")
+    pct = symbol_info.get("pct_change")
+    tags = list(symbol_info.get("tags", []))
+
+    if code in RESTRICTED_CODES:
+        st.markdown(
+            f'<div class="v11-ban-alert">⛔ 永久禁區攔截：{code} {name}（3443 / 3037 / 3374 / 5274），僅供數據觀察，嚴禁任何進場操作。</div>',
+            unsafe_allow_html=True,
+        )
+    elif code in ISOLATED_CODES:
+        st.markdown(
+            f'<div class="v11-ban-alert">⚠️ 風險隔離警示：{code} {name}（2314 / 76101），請嚴格隔離風險、切勿追價接刀。</div>',
+            unsafe_allow_html=True,
+        )
+    elif code == "00631L":
+        tags = ["💎★禁加碼攤平"] + [t for t in tags if "00631L" not in t]
+
+    if live_price is None or float(live_price) <= 0:
+        px_str, pct_cls, pct_str = "★待核對", "v11-fl", "★待核對"
+    else:
+        px_str = f"{float(live_price):,.2f}"
+        if pct is None:
+            pct_cls, pct_str = "v11-fl", "★待核對"
+        else:
+            pf = float(pct)
+            pct_cls = "v11-up" if pf > 0 else ("v11-dn" if pf < 0 else "v11-fl")
+            pct_str = f"+{pf:.2f}%" if pf > 0 else f"{pf:.2f}%"
+
+    def_str = f"{defense_price:,.1f}" if defense_price and defense_price > 0 else "★待核對"
+    tgt_str = f"{target_price:,.1f}" if target_price and target_price > 0 else "★待核對"
+
+    if live_price and float(live_price) > 0 and defense_price and defense_price > 0:
+        lp = float(live_price)
+        dp = float(defense_price)
+        tp = float(target_price) if (target_price and target_price > dp) else round(dp * 1.12, 1)
+        dist_pct = ((lp - dp) / dp) * 100.0
+        prog = max(0.0, min(100.0, ((lp - dp) / max(tp - dp, 0.01)) * 100.0))
+
+        if lp < dp:
+            bias_txt, bias_cls, bar_col = "跌破防線·偏空警戒", "v11-pill-bear", COLOR_DOWN
+            dist_txt, lead_tag = f"低於防線 {dist_pct:.2f}%", ("跌破防線警戒", "bear")
+        elif dist_pct <= 1.8:
+            bias_txt, bias_cls, bar_col = "貼近防線·觀察守穩", "v11-pill-warn", COLOR_DEFENSE
+            dist_txt, lead_tag = f"距防線 +{dist_pct:.2f}%", ("逼近防守支撐", "warn")
+        else:
+            bias_txt, bias_cls, bar_col = "防線之上·偏多結構", "v11-pill-bull", COLOR_UP
+            dist_txt, lead_tag = f"距防線 +{dist_pct:.2f}%", ("站穩防線上方", "bull")
+        pos_txt = f"區間位階 {prog:.0f}%"
+    else:
+        bias_txt, bias_cls, bar_col = "防線計算中", "v11-pill-warn", COLOR_DEFENSE
+        dist_txt, prog, lead_tag, pos_txt = "★待核對", 0.0, ("資料待核對", "warn"), "區間位階 ★待核對"
+
+    tag_pairs: list[tuple[str, str]] = [lead_tag]
+    for tg in tags[:3]:
+        if any(k in tg for k in ("連買", "買超", "大戶", "站穩", "多頭", "溢價", "+")):
+            tag_pairs.append((tg, "bull"))
+        elif any(k in tg for k in ("防守", "警戒", "禁加碼", "整理")):
+            tag_pairs.append((tg, "warn"))
+        elif any(k in tg for k in ("賣超", "調節", "破")):
+            tag_pairs.append((tg, "bear"))
+        else:
+            tag_pairs.append((tg, ""))
+
+    tags_html = "".join(f'<span class="v11-tag {c}">{t}</span>' for t, c in tag_pairs[:4])
+    sub_st = f" · {status_label}" if status_label else ""
+
+    st.markdown(
+        f'<div class="v11-hero-top">'
+        f'  <div>'
+        f'    <div class="v11-hero-name">{name} ({code})</div>'
+        f'    <div class="v11-hero-sub">更新 {updated_at}{sub_st}</div>'
+        f'  </div>'
+        f'  <div class="v11-hero-right">'
+        f'    <span class="v11-price">{px_str}</span>'
+        f'    <span class="v11-pct {pct_cls}">{pct_str}</span>'
+        f'  </div>'
+        f'</div>'
+        f'<div class="v11-hero-body">'
+        f'  <div class="v11-row-between">'
+        f'    <span class="v11-pill {bias_cls}">{bias_txt}</span>'
+        f'    <span class="v11-dist">{dist_txt}</span>'
+        f'  </div>'
+        f'  <div class="v11-track"><div class="v11-fill" style="width:{prog:.1f}%; background:{bar_col};"></div></div>'
+        f'  <div class="v11-scale">'
+        f'    <span>防線 {def_str}</span>'
+        f'    <span>{pos_txt}</span>'
+        f'    <span>上緣 {tgt_str}</span>'
+        f'  </div>'
+        f'  <div class="v11-tags">{tags_html}</div>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _render_aligned_chip_chart(
+    history_df: pd.DataFrame | None,
+    defense_price: float | None,
+    live_price: float | None,
+    key_prefix: str = "v11_chart",
+) -> None:
+    if history_df is None or history_df.empty:
+        st.info("★待核對：暫無足夠歷史日線資料可供繪製主副圖。")
+        return
+
+    metric_options = {
+        "成交張數動能": "volume_lots",
+        "價量淨流估計": "signed_flow_lots",
+        "MACD 動能柱": "osc",
+    }
+    valid_metrics = {k: v for k, v in metric_options.items() if v in history_df.columns}
+    if not valid_metrics:
+        st.info("★待核對：副圖欄位尚未就緒。")
+        return
+
+    sub_metric = _safe_segmented_control(
+        "副圖指標",
+        options=list(valid_metrics.keys()),
+        default=list(valid_metrics.keys())[0],
+        key=f"{key_prefix}_sub",
+    )
+
+    plot_df = history_df.tail(45).copy()
+    if live_price is not None and float(live_price) > 0 and len(plot_df) > 0:
+        lp = float(live_price)
+        plot_df.iloc[-1, plot_df.columns.get_loc("close")] = lp
+        plot_df.iloc[-1, plot_df.columns.get_loc("high")] = max(float(plot_df.iloc[-1]["high"]), lp)
+        plot_df.iloc[-1, plot_df.columns.get_loc("low")] = min(float(plot_df.iloc[-1]["low"]), lp)
+
+    col_name = valid_metrics[sub_metric]
+
+    if not HAS_PLOTLY:
+        st.line_chart(plot_df.set_index("date")[["close"]], height=200)
+        st.bar_chart(plot_df.set_index("date")[[col_name]], height=130)
+        return
+
+    fig = make_subplots(
+        rows=2,
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.05,
+        row_heights=[0.64, 0.36],
+    )
+
+    fig.add_trace(
+        go.Candlestick(
+            x=plot_df["date"],
+            open=plot_df["open"],
+            high=plot_df["high"],
+            low=plot_df["low"],
+            close=plot_df["close"],
+            name="日K",
+            increasing_line_color=COLOR_UP,
+            increasing_fillcolor=COLOR_UP,
+            decreasing_line_color=COLOR_DOWN,
+            decreasing_fillcolor=COLOR_DOWN,
+            showlegend=False,
+        ),
+        row=1,
+        col=1,
+    )
+
+    if "ma5" in plot_df.columns and plot_df["ma5"].notna().sum() >= 3:
+        fig.add_trace(
+            go.Scatter(
+                x=plot_df["date"], y=plot_df["ma5"], mode="lines", name="5MA",
+                line=dict(color="#38BDF8", width=1.25), showlegend=False,
+            ),
+            row=1, col=1,
+        )
+    if "ma20" in plot_df.columns and plot_df["ma20"].notna().sum() >= 3:
+        fig.add_trace(
+            go.Scatter(
+                x=plot_df["date"], y=plot_df["ma20"], mode="lines", name="20MA",
+                line=dict(color="#C084FC", width=1.35), showlegend=False,
+            ),
+            row=1, col=1,
+        )
+    if defense_price and defense_price > 0:
+        fig.add_hline(
+            y=float(defense_price),
+            line_dash="dash",
+            line_color=COLOR_DEFENSE,
+            line_width=1.4,
+            annotation_text=f"防守線 {float(defense_price):.1f}",
+            annotation_position="top left",
+            annotation_font_color=COLOR_DEFENSE,
+            annotation_font_size=10,
+            row=1,
+            col=1,
+        )
+
+    vals = plot_df[col_name].fillna(0.0)
+    if col_name == "volume_lots":
+        colors = [
+            COLOR_UP if float(c) >= float(o) else COLOR_DOWN
+            for o, c in zip(plot_df["open"], plot_df["close"])
+        ]
+    else:
+        colors = [COLOR_UP if v >= 0 else COLOR_DOWN for v in vals]
+
+    fig.add_trace(
+        go.Bar(x=plot_df["date"], y=vals, name=sub_metric, marker_color=colors, showlegend=False),
+        row=2,
+        col=1,
+    )
+
+    fig.update_layout(
+        height=355,
+        margin=dict(l=4, r=4, t=10, b=8),
+        paper_bgcolor="#0B1120",
+        plot_bgcolor="#0B1120",
+        font=dict(color="#E5E7EB", size=11),
+        xaxis_rangeslider_visible=False,
+        hovermode="x unified",
+    )
+    fig.update_xaxes(type="category", nticks=5, showgrid=True, gridcolor="#1E293B", row=1, col=1)
+    fig.update_xaxes(type="category", nticks=5, showgrid=True, gridcolor="#1E293B", row=2, col=1)
+    fig.update_yaxes(showgrid=True, gridcolor="#1E293B", side="right", row=1, col=1)
+    fig.update_yaxes(showgrid=True, gridcolor="#1E293B", side="right", row=2, col=1)
+
+    st.plotly_chart(
+        fig,
+        use_container_width=True,
+        config={"displayModeBar": False, "scrollZoom": False},
+    )
+
+
+def _render_orderbook_depth(bids: list[tuple[float, int]], asks: list[tuple[float, int]]) -> None:
+    clean_b = [(float(px), int(v)) for px, v in (bids or []) if px and float(px) > 0]
+    clean_a = [(float(px), int(v)) for px, v in (asks or []) if px and float(px) > 0]
+    if not clean_b and not clean_a:
+        st.markdown(
+            '<div class="v11-card">'
+            '  <div class="v11-card-hdr"><span>📊 三竹五檔量能與委買賣比</span><span class="v11-sub-badge">★待核對</span></div>'
+            '  <div style="font-size:0.77rem; color:#94A3B8;">目前非盤中撮合時段或交易所尚未揭露五檔掛單（不捏造虛擬盤口）。</div>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
+        return
+
+    b_sum = sum(v for _, v in clean_b)
+    a_sum = sum(v for _, v in clean_a)
+    tot = max(b_sum + a_sum, 1)
+    b_pct = round((b_sum / tot) * 100.0, 1)
+    a_pct = round(100.0 - b_pct, 1)
+    max_v = max([v for _, v in clean_b] + [v for _, v in clean_a] + [1])
+
+    rows = []
+    for px, vol in reversed(clean_a[:5]):
+        wp = max(5.0, (vol / max_v) * 100.0)
+        rows.append(
+            f'<div class="v11-dom-row">'
+            f'  <div class="v11-dom-bid"></div>'
+            f'  <div class="v11-dom-px" style="color:#6EE7B7;">{px:.2f}</div>'
+            f'  <div class="v11-dom-ask"><div class="v11-bar-bg"><div class="v11-bar-ask" style="width:{wp:.0f}%;"></div></div><span>{vol:,}</span></div>'
+            f'</div>'
+        )
+    for px, vol in clean_b[:5]:
+        wp = max(5.0, (vol / max_v) * 100.0)
+        rows.append(
+            f'<div class="v11-dom-row">'
+            f'  <div class="v11-dom-bid"><span>{vol:,}</span><div class="v11-bar-bg"><div class="v11-bar-bid" style="width:{wp:.0f}%;"></div></div></div>'
+            f'  <div class="v11-dom-px" style="color:#FCA5A5;">{px:.2f}</div>'
+            f'  <div class="v11-dom-ask"></div>'
+            f'</div>'
+        )
+
+    st.markdown(
+        f'<div class="v11-card">'
+        f'  <div class="v11-card-hdr"><span>📊 三竹五檔量能與委買賣比</span><span class="v11-sub-badge">買 {b_pct:.1f}% / 賣 {a_pct:.1f}%</span></div>'
+        f'  <div class="v11-io-bar"><div class="v11-io-out" style="width:{b_pct:.1f}%;"></div><div class="v11-io-in" style="width:{a_pct:.1f}%;"></div></div>'
+        f'  <div class="v11-io-legend"><span>委買合計 {b_sum:,} 張</span><span>委賣合計 {a_sum:,} 張</span></div>'
+        f'  {"".join(rows)}'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _render_tick_tape(ticks: list[dict], big_lot_threshold: int = 50, key_prefix: str = "v11_tape") -> None:
+    only_big = st.toggle(f"只看大單（單筆 >= {big_lot_threshold} 張）", value=False, key=f"{key_prefix}_big")
+    filtered = [t for t in (ticks or []) if (not only_big) or int(t.get("vol", 0)) >= big_lot_threshold]
+
+    rows = []
+    for t in filtered[:15]:
+        vol = int(t.get("vol", 0))
+        px = float(t.get("price", 0.0))
+        side = str(t.get("side", "中性"))
+        tm = str(t.get("time", "--:--"))
+        is_big = vol >= big_lot_threshold
+        col = "#FCA5A5" if ("外" in side or "買" in side) else ("#6EE7B7" if ("內" in side or "賣" in side) else "#E2E8F0")
+        rows.append(
+            f'<div class="v11-tick-row {"v11-tick-big" if is_big else ""}">'
+            f'  <span style="color:#94A3B8;">{tm}</span>'
+            f'  <span style="color:{col}; font-weight:700;">{px:.2f} ({side}{" · 大單" if is_big else ""})</span>'
+            f'  <span style="color:#F8FAFC; font-weight:800;">{vol:,} 張</span>'
+            f'</div>'
+        )
+
+    body = "".join(rows) if rows else '<div style="font-size:0.77rem; color:#94A3B8;">尚無符合門檻的盤中增量／分時大單紀錄。</div>'
+    st.markdown(
+        f'<div class="v11-card">'
+        f'  <div class="v11-card-hdr"><span>⚡ 盤中增量／分時成交明細</span><span class="v11-sub-badge">大單 ≥ {big_lot_threshold} 張</span></div>'
+        f'  {body}'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _build_sparkline_svg(prices: list[float], pct_change: float | None) -> str:
+    clean = [float(p) for p in (prices or []) if p is not None and float(p) > 0]
+    if len(clean) < 2:
+        return '<div class="v11-wl-spark" style="display:flex;align-items:center;justify-content:center;color:#64748B;font-size:0.66rem;">★待核對</div>'
+    pf = float(pct_change) if pct_change is not None else 0.0
+    stroke = COLOR_UP if pf > 0 else (COLOR_DOWN if pf < 0 else COLOR_FLAT)
+    w, h, pad = 74, 30, 3
+    lo, hi = min(clean), max(clean)
+    span = hi - lo if hi > lo else 1.0
+    pts = [
+        f"{pad + (i / (len(clean) - 1)) * (w - 2 * pad):.1f},"
+        f"{h - pad - ((v - lo) / span) * (h - 2 * pad):.1f}"
+        for i, v in enumerate(clean)
+    ]
+    return (
+        f'<svg class="v11-wl-spark" viewBox="0 0 {w} {h}" fill="none" xmlns="http://www.w3.org/2000/svg">'
+        f'<polyline points="{" ".join(pts)}" stroke="{stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />'
+        f"</svg>"
+    )
+
+
+def _render_watchlist_cards(watchlist: list[dict], selected_code: str, key_prefix: str = "v11_wl") -> str | None:
+    flt = _safe_segmented_control("篩選", ["全部", "偏多結構", "防守警戒"], "全部", f"{key_prefix}_flt")
+    rows = list(watchlist)
+    if flt == "偏多結構":
+        rows = [r for r in rows if any(k in t for t in r.get("tags", []) for k in ("站穩", "偏多", "多頭", "+"))]
+    elif flt == "防守警戒":
+        rows = [r for r in rows if any(k in t for t in r.get("tags", []) for k in ("防守", "警戒", "破"))]
+
+    if not rows:
+        st.caption("目前篩選條件下無符合之標的。")
+        return None
+
+    picked = None
+    for r in rows:
+        c = str(r.get("code", ""))
+        nm = str(r.get("name", c))
+        px = r.get("price")
+        pct = r.get("pct_change")
+        if px is None or float(px) <= 0:
+            px_s, pc_cls, pc_s = "★待核對", "v11-fl", "★待核對"
+        else:
+            px_s = f"{float(px):,.2f}"
+            if pct is None:
+                pc_cls, pc_s = "v11-fl", "★待核對"
+            else:
+                pf = float(pct)
+                pc_cls = "v11-up" if pf > 0 else ("v11-dn" if pf < 0 else "v11-fl")
+                pc_s = f"+{pf:.2f}%" if pf > 0 else f"{pf:.2f}%"
+
+        tags_html = ""
+        for tg in r.get("tags", [])[:2]:
+            tcls = "warn" if any(k in tg for k in ("防守", "警戒", "禁加碼")) else ("bull" if any(k in tg for k in ("站穩", "多頭", "+")) else "")
+            tags_html += f'<span class="v11-tag {tcls}">{tg}</span>'
+
+        st.markdown(
+            f'<div class="v11-wl-card {"active" if c == selected_code else ""}">'
+            f'  <div class="v11-wl-left">'
+            f'    <div class="v11-wl-title"><span class="v11-wl-name">{nm}</span><span class="v11-wl-code">{c}</span></div>'
+            f'    <div class="v11-tags" style="margin-top:4px;">{tags_html}</div>'
+            f'  </div>'
+            f'  {_build_sparkline_svg(r.get("spark_prices", []), pct)}'
+            f'  <div class="v11-wl-right">'
+            f'    <div class="v11-wl-px">{px_s}</div>'
+            f'    <span class="v11-pct {pc_cls}" style="margin-top:3px; margin-left:0;">{pc_s}</span>'
+            f'  </div>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+        btn_lbl = f"{'✅ 檢視中：' if c == selected_code else '📲 切換查看 '}{c} {nm}"
+        if st.button(btn_lbl, key=f"{key_prefix}_pick_{c}", use_container_width=True):
+            picked = c
+    return picked
+
+
+def _render_sector_heatmap(sectors: list[dict]) -> None:
+    if not sectors:
+        st.info("★待核對：暫無族群熱力資料。")
+        return
+    tiles = []
+    for s in sectors:
+        pct = s.get("pct_change")
+        if pct is None:
+            bg, ps = "rgba(51,65,85,0.65)", "★待核對"
+        else:
+            pf = float(pct)
+            if pf >= 1.5:
+                bg = "rgba(220,38,38,0.75)"
+            elif pf > 0:
+                bg = "rgba(239,68,68,0.44)"
+            elif pf <= -1.5:
+                bg = "rgba(5,150,105,0.75)"
+            elif pf < 0:
+                bg = "rgba(16,185,129,0.44)"
+            else:
+                bg = "rgba(71,85,105,0.55)"
+            ps = f"+{pf:.2f}%" if pf > 0 else f"{pf:.2f}%"
+        tiles.append(
+            f'<div class="v11-sec-tile" style="background:{bg};">'
+            f'  <div class="v11-sec-name">{s.get("name", "")}</div>'
+            f'  <div class="v11-sec-pct">{ps}</div>'
+            f'  <div class="v11-sec-meta">{s.get("flow_tag", "")} · {s.get("leader", "")}</div>'
+            f'</div>'
+        )
+    st.markdown(f'<div class="v11-sec-grid">{"".join(tiles)}</div>', unsafe_allow_html=True)
+
+
+# ==============================================================================
+# 四、 即時與盤後真實資料管線（TWSE T86 / yfinance 日線與 .TWO 備援）
+# ==============================================================================
 def _clean_code(ticker: str) -> str:
     return str(ticker or "").strip().upper().replace(".TW", "").replace(".TWO", "")
 
@@ -84,7 +1508,6 @@ def _to_yf_ticker(code: str, stock_names: dict[str, str]) -> str:
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def _fetch_twse_t86_latest_map() -> tuple[dict[str, dict[str, int]], str]:
-    """抓取證交所最新一個交易日三大法人買賣超彙總（T86），失敗或查無回傳空字典."""
     now_tw = datetime.now(TAIPEI_TZ)
     headers = {"User-Agent": "Mozilla/5.0"}
     for offset in range(0, 7):
@@ -103,38 +1526,35 @@ def _fetch_twse_t86_latest_map() -> tuple[dict[str, dict[str, int]], str]:
             fields = payload.get("fields", [])
             rows = payload.get("data", [])
 
-            def _to_lots(val: Any) -> int:
-                s = str(val or "0").replace(",", "").strip()
+            def _to_lots(v: Any) -> int:
                 try:
-                    return int(round(float(s) / 1000.0))
+                    return int(round(float(str(v or "0").replace(",", "").strip()) / 1000.0))
                 except Exception:
                     return 0
 
-            # 欄位定位（容錯）
-            idx_code = 0
-            idx_foreign = next((i for i, f in enumerate(fields) if "外陸資買賣超" in f), 4)
-            idx_trust = next((i for i, f in enumerate(fields) if "投信買賣超" in f), 10)
-            idx_total = next((i for i, f in enumerate(fields) if "三大法人買賣超" in f), len(fields) - 1)
+            i_code = 0
+            i_fgn = next((i for i, f in enumerate(fields) if "外陸資買賣超" in f), 4)
+            i_tr = next((i for i, f in enumerate(fields) if "投信買賣超" in f), 10)
+            i_tot = next((i for i, f in enumerate(fields) if "三大法人買賣超" in f), len(fields) - 1)
 
-            result: dict[str, dict[str, int]] = {}
+            out: dict[str, dict[str, int]] = {}
             for r in rows:
-                if len(r) <= max(idx_code, idx_foreign, idx_trust, idx_total):
+                if len(r) <= max(i_code, i_fgn, i_tr, i_tot):
                     continue
-                c = str(r[idx_code]).strip()
-                result[c] = {
-                    "foreign_lots": _to_lots(r[idx_foreign]),
-                    "trust_lots": _to_lots(r[idx_trust]),
-                    "total_lots": _to_lots(r[idx_total]),
+                c = str(r[i_code]).strip()
+                out[c] = {
+                    "foreign_lots": _to_lots(r[i_fgn]),
+                    "trust_lots": _to_lots(r[i_tr]),
+                    "total_lots": _to_lots(r[i_tot]),
                 }
-            if result:
-                return result, f"{date_str[:4]}/{date_str[4:6]}/{date_str[6:]}"
+            if out:
+                return out, f"{date_str[:4]}/{date_str[4:6]}/{date_str[6:]}"
         except Exception:
             continue
     return {}, "★待核對"
 
 
 def _download_symbol_history_raw(yf_ticker: str) -> tuple[str, pd.DataFrame | None]:
-    """純執行緒安全下載單一標的 6 個月日線（若台股 .TW 查無自動備援嘗試 .TWO 上櫃）."""
     candidates = [yf_ticker]
     if yf_ticker.upper().endswith(".TW"):
         candidates.append(yf_ticker[:-3] + ".TWO")
@@ -148,28 +1568,23 @@ def _download_symbol_history_raw(yf_ticker: str) -> tuple[str, pd.DataFrame | No
     return yf_ticker, None
 
 
-def _compute_history_pack_from_df(hist: pd.DataFrame | None, resolved_ticker: str) -> dict[str, Any]:
-    """純確定性計算日線指標、防守線（20MA / 2.0x ATR）與副圖量價欄位（不觸及 Streamlit 狀態）."""
-    empty_pack = {
-        "df": None,
-        "defense_price": None,
-        "target_price": None,
-        "spark": [],
-        "prev_close": None,
-        "last_close": None,
-        "resolved_ticker": resolved_ticker,
+@st.cache_data(ttl=240, show_spinner=False)
+def _load_symbol_history_pack(yf_ticker: str) -> dict[str, Any]:
+    resolved, hist = _download_symbol_history_raw(yf_ticker)
+    empty = {
+        "df": None, "defense_price": None, "target_price": None,
+        "spark": [], "prev_close": None, "last_close": None, "resolved_ticker": resolved,
     }
     if hist is None or hist.empty or len(hist) < 10:
-        return empty_pack
+        return empty
     try:
         h = hist.copy()
         if isinstance(h.columns, pd.MultiIndex):
             h.columns = h.columns.get_level_values(0)
-
         df = h[["Open", "High", "Low", "Close", "Volume"]].dropna().copy()
         df = df[df["Close"] > 0]
         if len(df) < 10:
-            return empty_pack
+            return empty
 
         df["ma5"] = df["Close"].rolling(5, min_periods=3).mean()
         df["ma20"] = df["Close"].rolling(20, min_periods=10).mean()
@@ -178,8 +1593,7 @@ def _compute_history_pack_from_df(hist: pd.DataFrame | None, resolved_ticker: st
         hl = df["High"] - df["Low"]
         hc = (df["High"] - df["Close"].shift()).abs()
         lc = (df["Low"] - df["Close"].shift()).abs()
-        tr = pd.concat([hl, hc, lc], axis=1).max(axis=1)
-        df["atr14"] = tr.rolling(14, min_periods=7).mean()
+        df["atr14"] = pd.concat([hl, hc, lc], axis=1).max(axis=1).rolling(14, min_periods=7).mean()
 
         ema12 = df["Close"].ewm(span=12, adjust=False).mean()
         ema26 = df["Close"].ewm(span=26, adjust=False).mean()
@@ -232,22 +1646,14 @@ def _compute_history_pack_from_df(hist: pd.DataFrame | None, resolved_ticker: st
             "last_close": last_close,
             "ma5": float(df["ma5"].iloc[-1]) if pd.notna(df["ma5"].iloc[-1]) else None,
             "ma20": ma20_val,
-            "resolved_ticker": resolved_ticker,
+            "resolved_ticker": resolved,
         }
     except Exception:
-        return empty_pack
-
-
-@st.cache_data(ttl=240, show_spinner=False)
-def _load_symbol_history_pack(yf_ticker: str) -> dict[str, Any]:
-    """快取載入單一個股歷史日線（主執行緒安全快取介面）."""
-    resolved, hist = _download_symbol_history_raw(yf_ticker)
-    return _compute_history_pack_from_df(hist, resolved)
+        return empty
 
 
 @st.cache_data(ttl=120, show_spinner=False)
 def _fetch_intraday_bar_tape(yf_ticker: str) -> list[dict]:
-    """當非盤中或尚無逐筆增量時，以最近 5 分 K 真實量價做為分時量能參考."""
     try:
         candidates = [yf_ticker]
         if yf_ticker.upper().endswith(".TW"):
@@ -269,12 +1675,11 @@ def _fetch_intraday_bar_tape(yf_ticker: str) -> list[dict]:
                 continue
             c = float(r.get("Close", 0))
             o = float(r.get("Open", c))
-            side = "外盤偏多" if c >= o else "內盤偏空"
             rows.append(
                 {
                     "time": idx.strftime("%H:%M"),
                     "price": c,
-                    "side": side,
+                    "side": "外盤偏多" if c >= o else "內盤偏空",
                     "vol": vol_lots,
                 }
             )
@@ -285,7 +1690,6 @@ def _fetch_intraday_bar_tape(yf_ticker: str) -> list[dict]:
 
 @st.cache_data(ttl=120, show_spinner=False)
 def _fetch_sector_heatmap_snapshot() -> list[dict]:
-    """平行抓取台股 8 大核心族群代表股近 2 日報酬，產出族群熱力格."""
     all_tickers = [t for _, members in SECTOR_GROUPS for t, _ in members]
 
     def _one_pct(tk: str) -> tuple[str, float | None]:
@@ -295,11 +1699,8 @@ def _fetch_sector_heatmap_snapshot() -> list[dict]:
                 return tk, None
             if isinstance(h.columns, pd.MultiIndex):
                 h.columns = h.columns.get_level_values(0)
-            c0 = float(h["Close"].iloc[-2])
-            c1 = float(h["Close"].iloc[-1])
-            if c0 <= 0:
-                return tk, None
-            return tk, round(((c1 - c0) / c0) * 100.0, 2)
+            c0, c1 = float(h["Close"].iloc[-2]), float(h["Close"].iloc[-1])
+            return (tk, round(((c1 - c0) / c0) * 100.0, 2)) if c0 > 0 else (tk, None)
         except Exception:
             return tk, None
 
@@ -308,49 +1709,29 @@ def _fetch_sector_heatmap_snapshot() -> list[dict]:
         for tk, val in ex.map(_one_pct, all_tickers):
             pct_map[tk] = val
 
-    sectors_out = []
+    out = []
     for sec_name, members in SECTOR_GROUPS:
         valid = [(lbl, pct_map.get(tk)) for tk, lbl in members if pct_map.get(tk) is not None]
         if not valid:
-            sectors_out.append(
-                {
-                    "name": sec_name,
-                    "pct_change": None,
-                    "flow_tag": "★待核對",
-                    "leader": members[0][1],
-                }
-            )
+            out.append({"name": sec_name, "pct_change": None, "flow_tag": "★待核對", "leader": members[0][1]})
             continue
         avg_pct = round(sum(p for _, p in valid) / len(valid), 2)
         best_leader, _ = max(valid, key=lambda x: x[1])
         flow_tag = "資金流入" if avg_pct >= 0.8 else ("相對抗跌" if avg_pct >= 0 else ("短線整理" if avg_pct > -1.0 else "資金流出"))
-        sectors_out.append(
-            {
-                "name": sec_name,
-                "pct_change": avg_pct,
-                "flow_tag": flow_tag,
-                "leader": best_leader,
-            }
-        )
-    return sectors_out
+        out.append({"name": sec_name, "pct_change": avg_pct, "flow_tag": flow_tag, "leader": best_leader})
+    return out
 
 
-def _build_initial_watchlist(
-    favorites: list[str],
-    stock_names: dict[str, str],
-) -> list[dict]:
-    """整合使用者既有自選股與預設權值清單（自動排除永久禁區）."""
+def _build_initial_watchlist(favorites: list[str], stock_names: dict[str, str]) -> list[dict]:
     seen: set[str] = set()
     ordered: list[tuple[str, str]] = []
-
     for fav in favorites or []:
         c = _clean_code(fav)
         if not c or not c[0].isdigit() or c in RESTRICTED_CODES or c in seen:
             continue
         seen.add(c)
         yf_tk = _to_yf_ticker(fav, stock_names)
-        name = stock_names.get(yf_tk, stock_names.get(c, c))
-        ordered.append((yf_tk, name))
+        ordered.append((yf_tk, stock_names.get(yf_tk, stock_names.get(c, c))))
 
     for yf_tk, name in DEFAULT_MOBILE_UNIVERSE:
         c = _clean_code(yf_tk)
@@ -359,26 +1740,22 @@ def _build_initial_watchlist(
         seen.add(c)
         ordered.append((yf_tk, name))
 
-    items: list[dict] = []
-    for yf_tk, name in ordered[:10]:
-        c = _clean_code(yf_tk)
-        items.append(
-            {
-                "code": c,
-                "yf_ticker": yf_tk,
-                "name": name,
-                "price": None,
-                "pct_change": None,
-                "tags": ["載入中"],
-                "spark_prices": [],
-                "status_label": "",
-            }
-        )
-    return items
+    return [
+        {
+            "code": _clean_code(yf_tk),
+            "yf_ticker": yf_tk,
+            "name": name,
+            "price": None,
+            "pct_change": None,
+            "tags": ["載入中"],
+            "spark_prices": [],
+            "status_label": "",
+        }
+        for yf_tk, name in ordered[:10]
+    ]
 
 
 def _record_live_tick_delta(code: str, twse_live: dict | None) -> None:
-    """於盤中即時刷新時記錄真實增量成交張數與內外盤研判."""
     if not twse_live or not twse_live.get("is_trading"):
         return
     lots = int(twse_live.get("lots", 0))
@@ -390,19 +1767,15 @@ def _record_live_tick_delta(code: str, twse_live: dict | None) -> None:
     tape_map = st.session_state.setdefault("mc_tick_tape", {})
     prev_lots = prev_map.get(code)
     prev_map[code] = lots
-
     if prev_lots is None or lots <= prev_lots:
         return
 
     delta = lots - prev_lots
-    ask_prices = twse_live.get("ask_prices") or []
-    bid_prices = twse_live.get("bid_prices") or []
-    best_ask = ask_prices[0] if ask_prices else 0.0
-    best_bid = bid_prices[0] if bid_prices else 0.0
-
-    if best_ask > 0 and px >= best_ask:
+    ask_p = (twse_live.get("ask_prices") or [0.0])[0]
+    bid_p = (twse_live.get("bid_prices") or [0.0])[0]
+    if ask_p > 0 and px >= ask_p:
         side = "外盤"
-    elif best_bid > 0 and px <= best_bid:
+    elif bid_p > 0 and px <= bid_p:
         side = "內盤"
     else:
         side = "外盤" if px >= float(twse_live.get("yesterday_close", px)) else "內盤"
@@ -420,42 +1793,44 @@ def _record_live_tick_delta(code: str, twse_live: dict | None) -> None:
     tape_map[code] = tape[:25]
 
 
+# ==============================================================================
+# 五、 V11 主控介面：第 14 大主導覽模式（手機潔淨版面・籌碼K線 × 三竹 × 波浪）
+# ==============================================================================
 def render_mobile_chip_hub_mode(
     fetch_twse_realtime_fn: Callable[[str], dict | None],
     stock_names: dict[str, str],
     tw_favorites: list[str] | None = None,
 ) -> None:
-    """第 14 大主導覽介面：📱 行動即時籌碼決策室（籌碼K線 × 三竹五檔 × 局部刷新）."""
-    inject_mobile_css()
+    """渲染 V11 行動即時籌碼決策室（籌碼K線×三竹五檔×艾略特波浪三維度・iOS/Android）."""
+    inject_mobile_v11_css()
 
     st.markdown(
-        '<div class="mc-disclaimer">'
+        '<div class="v11-disclaimer">'
         '⚠️ <b>僅供量化研究參考，非投資建議，最終決策由使用者自行負責。</b>'
-        '全面嚴守「不建議做空、不建議放空、不建議當沖、零槓桿」底線，缺失數據一律標註 ★待核對。'
+        '全面嚴守「不建議做空、不建議放空、不建議當沖、零槓桿」底線，缺失資料一律標註 ★待核對。'
         '</div>',
         unsafe_allow_html=True,
     )
 
     initial_wl = _build_initial_watchlist(tw_favorites or [], stock_names)
     default_code = initial_wl[0]["code"] if initial_wl else "2330"
-    init_mobile_state(default_code=default_code, initial_watchlist=initial_wl)
+    _init_mobile_state(default_code=default_code, initial_watchlist=initial_wl)
 
-    # 頂部快速代號切換與局部刷新開關（手機雙欄緊湊列）
-    c_in, c_ctl = st.columns([1.35, 1.0])
+    # 頂部精簡操作列：輸入代號 ＋ 切換
+    c_in, c_btn = st.columns([1.4, 1.0])
     with c_in:
         custom_in = st.text_input(
-            "輸入台股代號（如 2330 / 0050）",
+            "台股代號",
             value=st.session_state["mc_selected_code"],
             key="mc_quick_code_input",
             label_visibility="collapsed",
             placeholder="輸入台股代號如 2330",
         )
-    with c_ctl:
-        if st.button("🔎 切換標的", use_container_width=True, key="mc_btn_switch_code"):
+    with c_btn:
+        if st.button("🔎 切換標的", use_container_width=True, key="v11_btn_switch"):
             new_c = _clean_code(custom_in)
             if new_c:
                 st.session_state["mc_selected_code"] = new_c
-                # 若尚未在清單內則加入自訂檢視列（禁區股仍會於雷達頂部紅框攔截）
                 if not any(x["code"] == new_c for x in st.session_state["mc_watchlist"]):
                     yf_tk = _to_yf_ticker(new_c, stock_names)
                     st.session_state["mc_watchlist"].insert(
@@ -474,113 +1849,96 @@ def render_mobile_chip_hub_mode(
                 st.session_state["mc_last_tick_pull_ts"] = 0.0
                 st.rerun()
 
-    # 判斷是否在台股盤中（09:00-13:35）作為自動刷新預設參考
     now_tw = datetime.now(TAIPEI_TZ)
     in_market_hours = (now_tw.weekday() < 5) and ("08:55" <= now_tw.strftime("%H:%M") <= "13:40")
 
-    r_ctl1, r_ctl2 = st.columns([1.25, 1.0])
-    with r_ctl1:
-        live_auto = st.toggle(
-            "⏱️ 局部即時自動刷新 (10秒)",
-            value=in_market_hours,
-            key="mc_live_auto_toggle",
-        )
-    with r_ctl2:
-        manual_refresh = st.button("🔄 立即局部刷新", use_container_width=True, key="mc_btn_manual_refresh")
+    r_c1, r_c2 = st.columns([1.25, 1.0])
+    with r_c1:
+        live_auto = st.toggle("⏱️ 局部即時刷新 (10秒)", value=in_market_hours, key="v11_live_auto")
+    with r_c2:
+        manual_refresh = st.button("🔄 立即局部刷新", use_container_width=True, key="v11_manual_ref")
 
     t86_map, t86_date = _fetch_twse_t86_latest_map()
 
     def _pull_live_watchlist(wl: list[dict]) -> list[dict]:
-        """平行刷新自選股即時價與歷史防線標籤（執行緒隔離：不於背景執行緒操作 st.session_state）."""
-
-        # 先於主執行緒從快取取得歷史封包，避免背景執行緒缺少 ScriptRunContext 警告
-        hist_cache_map: dict[str, dict[str, Any]] = {}
+        # 主執行緒預取快取歷史封包，嚴禁於背景執行緒操作 st.session_state
+        hist_map: dict[str, dict[str, Any]] = {}
         for item in wl:
             c = item["code"]
             yf_tk = item.get("yf_ticker") or _to_yf_ticker(c, stock_names)
-            hist_cache_map[c] = _load_symbol_history_pack(yf_tk)
+            hist_map[c] = _load_symbol_history_pack(yf_tk)
 
-        def _fetch_live_only(item: dict) -> tuple[dict, dict | None]:
+        def _fetch_one(item: dict) -> tuple[dict, dict | None]:
             row = dict(item)
             c = row["code"]
-            hist_pack = hist_cache_map.get(c, {})
-            yf_tk = hist_pack.get("resolved_ticker") or row.get("yf_ticker") or _to_yf_ticker(c, stock_names)
+            hp = hist_map.get(c, {})
+            yf_tk = hp.get("resolved_ticker") or row.get("yf_ticker") or _to_yf_ticker(c, stock_names)
             row["yf_ticker"] = yf_tk
 
             twse_live = fetch_twse_realtime_fn(yf_tk)
             if (not twse_live or twse_live.get("match_price", 0) <= 0) and yf_tk.upper().endswith(".TW"):
-                twse_live_otc = fetch_twse_realtime_fn(yf_tk[:-3] + ".TWO")
-                if twse_live_otc and twse_live_otc.get("match_price", 0) > 0:
-                    twse_live = twse_live_otc
+                otc_live = fetch_twse_realtime_fn(yf_tk[:-3] + ".TWO")
+                if otc_live and otc_live.get("match_price", 0) > 0:
+                    twse_live = otc_live
                     row["yf_ticker"] = yf_tk[:-3] + ".TWO"
 
             if twse_live and twse_live.get("match_price", 0) > 0:
                 px = float(twse_live["match_price"])
-                y_close = float(twse_live.get("yesterday_close") or hist_pack.get("prev_close") or px)
-                pct = round(((px - y_close) / y_close) * 100.0, 2) if y_close > 0 else 0.0
+                yc = float(twse_live.get("yesterday_close") or hp.get("prev_close") or px)
+                pct = round(((px - yc) / yc) * 100.0, 2) if yc > 0 else 0.0
                 row["name"] = twse_live.get("name") or row["name"]
                 row["price"] = px
                 row["pct_change"] = pct
                 row["status_label"] = twse_live.get("status_label", "")
                 row["twse_live"] = twse_live
-            elif hist_pack.get("last_close"):
-                px = float(hist_pack["last_close"])
-                y_close = float(hist_pack.get("prev_close") or px)
-                pct = round(((px - y_close) / y_close) * 100.0, 2) if y_close > 0 else 0.0
+            elif hp.get("last_close"):
+                px = float(hp["last_close"])
+                yc = float(hp.get("prev_close") or px)
+                pct = round(((px - yc) / yc) * 100.0, 2) if yc > 0 else 0.0
                 row["price"] = px
                 row["pct_change"] = pct
                 row["status_label"] = "⚪ 日線收盤參考"
                 row["twse_live"] = None
 
-            spark = list(hist_pack.get("spark") or [])
+            spark = list(hp.get("spark") or [])
             if row.get("price") and spark:
                 spark = spark[:-1] + [float(row["price"])]
             row["spark_prices"] = spark
 
             tags: list[str] = []
-            def_px = hist_pack.get("defense_price")
-            if row.get("price") and def_px:
-                dist = ((float(row["price"]) - float(def_px)) / float(def_px)) * 100.0
-                if dist < 0:
-                    tags.append("破防守警戒")
-                elif dist <= 1.8:
-                    tags.append("近防守線")
-                else:
-                    tags.append("站穩防線")
-
+            dp = hp.get("defense_price")
+            if row.get("price") and dp:
+                dist = ((float(row["price"]) - float(dp)) / float(dp)) * 100.0
+                tags.append("破防守警戒" if dist < 0 else ("近防守線" if dist <= 1.8 else "站穩防線"))
             inst_rec = t86_map.get(c)
-            if inst_rec:
-                tot = inst_rec["total_lots"]
-                if tot > 0:
-                    tags.append(f"法人+{tot:,}張")
-                elif tot < 0:
-                    tags.append(f"法人{tot:,}張")
-            elif hist_pack.get("ma5") and hist_pack.get("ma20"):
-                tags.append("多頭排列" if hist_pack["ma5"] >= hist_pack["ma20"] else "整理偏弱")
+            if inst_rec and inst_rec["total_lots"] != 0:
+                tags.append(f"法人{inst_rec['total_lots']:+,}張")
+            elif hp.get("ma5") and hp.get("ma20"):
+                tags.append("多頭排列" if hp["ma5"] >= hp["ma20"] else "整理偏弱")
 
             row["tags"] = tags[:2] if tags else ["資料待核對"]
             return row, twse_live
 
         with ThreadPoolExecutor(max_workers=5) as ex:
-            results = list(ex.map(_fetch_live_only, wl))
+            results = list(ex.map(_fetch_one, wl))
 
-        # 回到主執行緒安全寫入 st.session_state 盤中逐筆增量
-        updated_rows: list[dict] = []
+        updated = []
         for row, twse_live in results:
             if twse_live:
                 _record_live_tick_delta(row["code"], twse_live)
-            updated_rows.append(row)
-        return updated_rows
+            updated.append(row)
+        return updated
 
     if manual_refresh or st.session_state.get("mc_last_tick_pull_ts") is None:
-        refresh_ticks_if_due(_pull_live_watchlist, min_interval_sec=0.0, force=True)
+        _refresh_ticks_if_due(_pull_live_watchlist, min_interval_sec=0.0, force=True)
 
-    # === 區塊 A：頂部首屏雷達卡 ＋ 主副圖對齊圖表 ＋ 三竹五檔／逐筆 ===
-    def _render_top_section() -> None:
+    # === 局部刷新區：首屏雷達 ＋ 動態圖表 ＋ 四大潔淨行動分頁 ===
+    def _render_live_cockpit() -> None:
         sel_code = st.session_state["mc_selected_code"]
-        cur_check = next((x for x in st.session_state["mc_watchlist"] if x["code"] == sel_code), None)
-        need_force = cur_check is not None and cur_check.get("price") is None
-        refresh_ticks_if_due(_pull_live_watchlist, min_interval_sec=8.0, force=need_force)
+        cur_chk = next((x for x in st.session_state["mc_watchlist"] if x["code"] == sel_code), None)
+        need_force = cur_chk is not None and cur_chk.get("price") is None
+        _refresh_ticks_if_due(_pull_live_watchlist, min_interval_sec=8.0, force=need_force)
+
         wl = st.session_state["mc_watchlist"]
         cur = next((x for x in wl if x["code"] == sel_code), None)
         if cur is None:
@@ -597,20 +1955,21 @@ def render_mobile_chip_hub_mode(
             }
 
         yf_tk = cur.get("yf_ticker") or _to_yf_ticker(sel_code, stock_names)
-        hist_pack = _load_symbol_history_pack(yf_tk)
+        hp = _load_symbol_history_pack(yf_tk)
         twse_live = cur.get("twse_live") or fetch_twse_realtime_fn(yf_tk)
         if twse_live:
             _record_live_tick_delta(sel_code, twse_live)
 
-        render_live_radar_header(
+        # 1. 首屏一秒定多空防線雷達卡
+        _render_hero_radar_card(
             symbol_info=cur,
-            defense_price=hist_pack.get("defense_price"),
-            target_price=hist_pack.get("target_price"),
+            defense_price=hp.get("defense_price"),
+            target_price=hp.get("target_price"),
             updated_at=st.session_state["mc_last_tick_str"],
             status_label=cur.get("status_label", ""),
         )
 
-        # 顯示官方三大法人（T86）摘要
+        # 官方三大法人簡潔列
         inst_rec = t86_map.get(sel_code)
         if inst_rec:
             st.caption(
@@ -620,58 +1979,82 @@ def render_mobile_chip_hub_mode(
         else:
             st.caption(f"🏦 證交所三大法人（{t86_date}）：★待核對（上櫃／ETF 或非營業日）")
 
-        render_aligned_chip_chart(
-            history_df=hist_pack.get("df"),
-            defense_price=hist_pack.get("defense_price"),
-            live_price=cur.get("price"),
-            key_prefix=f"mc_chart_{sel_code}",
+        # 2. 動態互動圖表區（單手切換：K線籌碼雙層圖 / 波浪與費波測距圖）
+        chart_mode = _safe_segmented_control(
+            "圖表模式",
+            options=["📈 K線籌碼雙層圖", "🌊 波浪費波測距圖"],
+            default="📈 K線籌碼雙層圖",
+            key=f"v11_chart_mode_{sel_code}",
         )
 
-        # 三竹股市微觀區：五檔掛單 ＋ 逐筆明細（折疊不佔首屏）
-        bids = list(zip(twse_live.get("bid_prices", []), twse_live.get("bid_vols", []))) if twse_live else []
-        asks = list(zip(twse_live.get("ask_prices", []), twse_live.get("ask_vols", []))) if twse_live else []
+        # 共用波浪靈敏度設定，讓圖表與下方分析卡同步一致
+        ew_sens_key = f"v11_ew_sens_{sel_code}"
+        sens_label = st.session_state.get(ew_sens_key, "標準 5.0%")
+        rev_pct = {"短波 3.5%": 3.5, "標準 5.0%": 5.0, "大波 7.5%": 7.5}.get(sens_label, 5.0)
+        ew_res = analyze_elliott_wave_v11(hp.get("df"), reversal_pct=rev_pct)
 
-        tab_depth, tab_tape, tab_ew = st.tabs(["📊 三竹五檔量能", "⚡ 逐筆／分時大單", "🌊 艾略特波浪結構"])
-        with tab_depth:
-            render_orderbook_depth_card(bids=bids, asks=asks)
-        with tab_tape:
-            live_tape = st.session_state.get("mc_tick_tape", {}).get(sel_code, [])
-            tape_to_show = live_tape if live_tape else _fetch_intraday_bar_tape(yf_tk)
-            render_live_tick_tape(ticks=tape_to_show, big_lot_threshold=50, key_prefix=f"mc_tape_{sel_code}")
-        with tab_ew:
-            render_elliott_wave_panel(history_df=hist_pack.get("df"), key_prefix=f"mc_ew_{sel_code}")
-
-    # === 區塊 B：底部拇指分頁（自選股雙排卡片 ＋ 族群熱力格） ===
-    def _render_bottom_section() -> None:
-        tab_wl, tab_sec = st.tabs(["📱 自選股緊湊卡片", "🔥 族群資金熱力格"])
-        with tab_wl:
-            picked = render_watchlist_cards(
-                watchlist=st.session_state["mc_watchlist"],
-                selected_code=st.session_state["mc_selected_code"],
-                key_prefix="mc_wl_main",
+        if chart_mode == "📈 K線籌碼雙層圖":
+            _render_aligned_chip_chart(
+                history_df=hp.get("df"),
+                defense_price=hp.get("defense_price"),
+                live_price=cur.get("price"),
+                key_prefix=f"v11_cc_{sel_code}",
             )
-            if picked and picked != st.session_state["mc_selected_code"]:
+        else:
+            if ew_res.get("has_data"):
+                _render_elliott_wave_chart(ew_res)
+            else:
+                st.info(ew_res.get("reason", "★待核對：歷史日線資料不足。"))
+
+        # 3. 四大潔淨行動分頁（避免長頁面雜亂，手機單手秒切換）
+        tab_ew, tab_micro, tab_wl, tab_sec = st.tabs(
+            ["🌊 波浪鐵律×三維度", "📊 三竹五檔與大單", "📱 自選籌碼卡", "🔥 族群熱力"]
+        )
+
+        with tab_ew:
+            chosen_sens = _safe_segmented_control(
+                "波浪轉折靈敏度",
+                options=["短波 3.5%", "標準 5.0%", "大波 7.5%"],
+                default=sens_label,
+                key=ew_sens_key,
+            )
+            chosen_rev = {"短波 3.5%": 3.5, "標準 5.0%": 5.0, "大波 7.5%": 7.5}.get(chosen_sens, 5.0)
+            if chosen_rev != rev_pct:
+                ew_res = analyze_elliott_wave_v11(hp.get("df"), reversal_pct=chosen_rev)
+            if ew_res.get("has_data"):
+                _render_elliott_wave_cards(ew_res)
+            else:
+                st.info(ew_res.get("reason", "★待核對：歷史資料不足。"))
+
+        with tab_micro:
+            bids = list(zip(twse_live.get("bid_prices", []), twse_live.get("bid_vols", []))) if twse_live else []
+            asks = list(zip(twse_live.get("ask_prices", []), twse_live.get("ask_vols", []))) if twse_live else []
+            _render_orderbook_depth(bids=bids, asks=asks)
+            with st.expander("⚡ 展開逐筆／分時成交明細（支援只看大單）", expanded=False):
+                live_tape = st.session_state.get("mc_tick_tape", {}).get(sel_code, [])
+                tape_show = live_tape if live_tape else _fetch_intraday_bar_tape(yf_tk)
+                _render_tick_tape(ticks=tape_show, big_lot_threshold=50, key_prefix=f"v11_tp_{sel_code}")
+
+        with tab_wl:
+            picked = _render_watchlist_cards(
+                watchlist=st.session_state["mc_watchlist"],
+                selected_code=sel_code,
+                key_prefix="v11_wl",
+            )
+            if picked and picked != sel_code:
                 st.session_state["mc_selected_code"] = picked
                 st.session_state["mc_quick_code_input"] = picked
                 st.rerun()
+
         with tab_sec:
             st.caption("台股 8 大核心族群代表股平均漲跌幅與領漲指標（紅漲綠跌）")
-            sectors = _fetch_sector_heatmap_snapshot()
-            render_sector_heatmap_cards(sectors)
+            _render_sector_heatmap(_fetch_sector_heatmap_snapshot())
 
     if hasattr(st, "fragment") and live_auto:
         @st.fragment(run_every=10)
-        def _live_top_fragment() -> None:
-            _render_top_section()
+        def _v11_live_fragment() -> None:
+            _render_live_cockpit()
 
-        @st.fragment(run_every=15)
-        def _live_bottom_fragment() -> None:
-            _render_bottom_section()
-
-        _live_top_fragment()
-        st.write("")
-        _live_bottom_fragment()
+        _v11_live_fragment()
     else:
-        _render_top_section()
-        st.write("")
-        _render_bottom_section()
+        _render_live_cockpit()

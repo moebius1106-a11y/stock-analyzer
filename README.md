@@ -1,24 +1,24 @@
-# 股期決策旗艦站 V10.25（八大核心量化與全天候防休眠強化版）
+# 股期決策旗艦站 V11（籌碼K線 × 三竹五檔 × 艾略特波浪三維度・iOS/Android 行動旗艦版）
 
-跨市場量化研究與看盤輔助平台（完整整合台股、美股、期貨、ETF、外匯、八大 AI 研究員總部與 **V10.25 八大核心量化與熔斷風控中心**）。
+跨市場全維度量化研究與行動看盤平台，全面搭載 **14 大主導覽戰情介面** 與 **38 大底層核心模組**，整合台股、美股、期貨、ETF、外匯、八大 AI 研究員總部、V10.25 八大核心量化與熔斷風控、V10.26 彭博平替 9 頁研究台、V10.27 tradermonty 交易員工具鏈，以及 **V11 行動即時籌碼與艾略特波浪三維度決策室**。
 
-## ✨ V10.25 新增整合亮點
-1. **⚡ 八大核心量化選股、DCF 估值與熔斷風控中心（`quant_enhancer.py`）**：
-   - **`dcf-valuation`**：單一公司 5 年自由現金流（FCF）折現估值、Gordon Growth 終端價值、WACC × 終端成長率 `3×3` 敏感度矩陣，以及預先掃描之 **59 檔核心觀察清單 DCF 財務估值總表**（`data/dcf_58_cache.json`）。
-   - **`vcp-screener`**：Minervini Stage 2 多頭排列與波動收縮型態（振幅收縮比 `<= 0.85`）平行掃描器（自動排除禁區股）。
-   - **`canslim-screener`**：整合均線強弱、距半年高點距離、60 日相對報酬與營收成長率之 `0～100` 分領頭羊排行榜。
-   - **`macro-regime-detector`**：平行抓取 9 檔美股跨資產 ETF（`RSP, SPY, SHY, TLT, HYG, LQD, IWM, XLY, XLP`），以 6 大結構指標判定 5 種全球宏觀體制。
-   - **`finrl-stock-trading`**：台股大盤（`^TWII` / `0050.TW`）與美股（`SPY`）之市場亂流指數（Turbulence Index）與波動率分級。
-   - **`drawdown-circuit-breaker`**：支援單日（`-2%`）、單週（`-5%`）、單月（`-8%`）回撤與連虧 2 筆冷卻之帳戶熔斷風控閘門（`TRADING_ALLOWED` / `COOLDOWN` / `HALTED`）。
-   - **`position-sizer`**：核心標的 `14 日 ATR` 與 `2.0x ATR` 防插針警示下緣，並附選用式單筆固定風險（Fixed Fractional）零股／股數試算工具。
-   - **`backtest-expert`**：2 年期無前視偏誤、樣本內（前 60%）／樣本外（後 40%）切分、真實稅費＋`1.5x` 滑價壓測回測，完整輸出 Sharpe、Sortino、Calmar、Wilson 95% 信賴區間與過擬合警示。
-2. **🔥 雙重防休眠隨時秒開機制**：
-   - **雲端排程保活（`.github/workflows/keep_alive.yml`）**：每 **25 分鐘**透過無頭 Chromium 自動連線（採用 `domcontentloaded` 避免長連線逾時）、自動偵測並點擊所有版本之休眠喚醒按鈕（含 `iframe` 內部），確認 `/_stcore/health` 與主畫面就緒後維持 WebSocket 活躍連線。
-   - **前端無感心跳（`app.py` 內建 `@st.fragment` + `/_stcore/health` 背景 Ping）**：開啟網頁期間每 3～4 分鐘自動維持連線，不重整畫面、不打斷輸入。
-   - **獨立守護腳本（`keep_alive_daemon.py`）**：可選用於本機或外部 Cron 進行額外 HTTP 健康度巡檢。
+> ⚠️ **免責與安全紅線**：本系統純粹提供量化分析與結構研究參考，非投資建議；全面遵守「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」底線，查無即時數據一律標註 `★待核對`，絕不捏造。
 
-## 🚀 部署至 Streamlit Community Cloud 步驟
-1. 將本資料夾所有檔案（包含隱藏資料夾 `.github/`、`.streamlit/` 及 `data/`、`state/`）推送至您的 GitHub 儲存庫主分支（`main`）。
-2. 於 GitHub 儲存庫點選 **Actions** 頁籤，確認 **`Keep Streamlit App Always Awake (24/7 Warm)`** 已啟用（Enable workflow），並可點選 **Run workflow** 立即測試一次。
-3. 於 Streamlit Community Cloud 確認 Python 版本為 **3.12**，主程式入口為 `app.py`（若已在線上運行，推送 GitHub 後即會自動熱更新）。
-4. （選填）亦可將 `https://stock-analyzer-iapxysxpvkk5veomzu4vcu.streamlit.app/~/+/_stcore/health` 加入免費 UptimeRobot（每 5 分鐘 HTTP(s) 關鍵字監控 `ok`），達成三重永不休眠保障。
+## ✨ V11 核心升級亮點（`mobile_chip_hub.py` 單檔扁平架構）
+1. **徹底解決雲端部署子資料夾遺漏問題**：V11 將所有行動籌碼、三竹五檔與波浪分析元件整併為單一頂層模組 `mobile_chip_hub.py`（與 `quant_enhancer.py`、`research_desk.py`、`tradermonty_suite.py` 一致），不再依賴 `ui_mobile/` 子資料夾，上傳 GitHub 與 Streamlit Cloud 零路徑錯誤。
+2. **籌碼K線 × 三竹股市 行動潔淨版面**：
+   - 首屏一秒定多空防線雷達卡（即時價、防線距離 %、區間位階進度條、T86 三大法人、禁區／00631L 自動提醒）。
+   - 雙模式動態 Plotly 互動圖表（單手切換「K 線籌碼雙層圖」與「波浪費波測距圖」）。
+   - 三竹式上下五檔掛單量能與委買賣比條、逐筆／分時成交明細（支援只看大單高亮）。
+   - 雙排緊湊自選股卡片（SVG 迷你走勢圖）與台股 8 大核心族群資金熱力格。
+3. **艾略特波浪三大鐵律 × 費波那契與修正波測距 × 三維度共振**：
+   - 支援短波 `3.5%` / 標準 `5.0%` / 大波 `7.5%` 三段靈敏度，明確檢核推動波三大鐵律（浪 2 不破起點、浪 3 非最短、浪 4 不重疊浪 1）與修正波 A-B-C 測距（`0.382 / 0.500 / 0.618 / 1.618`、`C = 0.618A / 1.0A`）。
+   - 強制搭配 **均線（MA5/20/60）× 量能（5D/20D 均量比）× MACD（動能＋頂底背離）** 三維度交叉校驗與主觀防呆警示。
+4. **iPhone (iOS) 與 Android 雙平台優化**：`16px` 輸入框防放大、`100dvh` ＋ Safe Area 避讓、`tabular-nums` 等寬數字、`44px` 拇指熱區、`@st.fragment` 單一時間戳局部刷新與 24/7 防休眠保活。
+
+## 🚀 本地與雲端部署步驟
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
+推送至 GitHub 時，只需將 `stock-analyzer-main/` 內所有檔案直接上傳至儲存庫根目錄並於 Streamlit Cloud 點選 **Reboot app** 即可完成 V11 升級。
