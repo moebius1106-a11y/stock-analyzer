@@ -33,8 +33,9 @@ logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 BASE_DIR = Path(__file__).resolve().parent
 TAIPEI_TZ = timezone(timedelta(hours=8))
 
-# 嚴格排除禁區標的 (3443, 3037, 3374, 5274) 與高下市風險隔離股 (2314)
-RESTRICTED_CODES = {"3443", "3037", "3374", "5274", "2314"}
+# 嚴格排除永久禁區 (3443, 3037, 3374, 5274) 與風險隔離股 (2314, 76101)
+RESTRICTED_CODES = {"3443", "3037", "3374", "5274", "2314", "76101"}
+ISOLATED_WATCH_CODES = {"2314", "76101"}
 
 DEFAULT_CORE_UNIVERSE: list[tuple[str, str]] = [
     ("2330.TW", "2330 台積電"),
@@ -55,7 +56,95 @@ DEFAULT_CORE_UNIVERSE: list[tuple[str, str]] = [
     ("3163.TWO", "3163 波若威"),
     ("7765.TW", "7765 中華資安"),
     ("6690.TWO", "6690 安碁資訊"),
+    ("8039.TW", "8039 台虹"),
+    ("2404.TW", "2404 漢唐"),
+    ("6196.TW", "6196 帆宣"),
+    ("6488.TWO", "6488 環球晶"),
+    ("5434.TW", "5434 崇越"),
+    ("3680.TWO", "3680 家登"),
+    ("1560.TW", "1560 中砂"),
 ]
+
+# V11.1 全存檔 67 檔核心觀察清單（自動連動 DCF 即時平行估值引擎，免外部 JSON 快取檔即可運行）
+# 格式：(code, yf_symbol, name, category_group, asset_type)
+FULL_WATCHLIST_67: list[tuple[str, str, str, str, str]] = [
+    # 1. 新增重點星號 (1 檔)
+    ("8039", "8039.TW", "★台虹", "⭐重點星號", "個股"),
+    # 2. 五大重點關注 (5 檔)
+    ("00631L", "00631L.TW", "💎★元大台灣50正2(禁加碼攤平)", "💎五大重點", "ETF"),
+    ("2466", "2466.TW", "冠西電", "💎五大重點", "個股"),
+    ("3163", "3163.TWO", "波若威", "💎五大重點", "個股"),
+    ("7765", "7765.TW", "中華資安", "💎五大重點", "個股"),
+    ("6690", "6690.TWO", "安碁資訊", "💎五大重點", "個股"),
+    # 3. 台積電擴廠重要供應鏈模組 (6 檔)
+    ("2404", "2404.TW", "漢唐", "🏭台積電擴廠", "個股"),
+    ("6196", "6196.TW", "帆宣", "🏭台積電擴廠", "個股"),
+    ("6488", "6488.TWO", "環球晶", "🏭台積電擴廠", "個股"),
+    ("5434", "5434.TW", "崇越", "🏭台積電擴廠", "個股"),
+    ("3680", "3680.TWO", "家登", "🏭台積電擴廠", "個股"),
+    ("1560", "1560.TW", "中砂", "🏭台積電擴廠", "個股"),
+    # 4. 核心原型與大型權值 (8 檔)
+    ("2330", "2330.TW", "台積電", "🏛️核心權值", "個股"),
+    ("0050", "0050.TW", "元大台灣50", "🏛️核心權值", "ETF"),
+    ("2317", "2317.TW", "鴻海", "🏛️核心權值", "個股"),
+    ("2454", "2454.TW", "聯發科", "🏛️核心權值", "個股"),
+    ("3711", "3711.TW", "日月光投控", "🏛️核心權值", "個股"),
+    ("2382", "2382.TW", "廣達", "🏛️核心權值", "個股"),
+    ("2308", "2308.TW", "台達電", "🏛️核心權值", "個股"),
+    ("3008", "3008.TW", "大立光", "🏛️核心權值", "個股"),
+    # 5. AI／PCB／光通訊／散熱與設備 (24 檔)
+    ("2379", "2379.TW", "瑞昱", "⚡AI科技供應鏈", "個股"),
+    ("2345", "2345.TW", "智邦", "⚡AI科技供應鏈", "個股"),
+    ("2301", "2301.TW", "光寶科", "⚡AI科技供應鏈", "個股"),
+    ("1815", "1815.TWO", "富喬", "⚡AI科技供應鏈", "個股"),
+    ("6213", "6213.TW", "聯茂", "⚡AI科技供應鏈", "個股"),
+    ("3105", "3105.TWO", "穩懋", "⚡AI科技供應鏈", "個股"),
+    ("2368", "2368.TW", "金像電", "⚡AI科技供應鏈", "個股"),
+    ("2449", "2449.TW", "京元電子", "⚡AI科技供應鏈", "個股"),
+    ("6257", "6257.TW", "矽格", "⚡AI科技供應鏈", "個股"),
+    ("3653", "3653.TW", "健策", "⚡AI科技供應鏈", "個股"),
+    ("3017", "3017.TW", "奇鋐", "⚡AI科技供應鏈", "個股"),
+    ("2455", "2455.TW", "全新", "⚡AI科技供應鏈", "個股"),
+    ("2327", "2327.TW", "國巨*", "⚡AI科技供應鏈", "個股"),
+    ("3034", "3034.TW", "聯詠", "⚡AI科技供應鏈", "個股"),
+    ("8358", "8358.TWO", "金居", "⚡AI科技供應鏈", "個股"),
+    ("6672", "6672.TW", "騰輝電子-KY", "⚡AI科技供應鏈", "個股"),
+    ("2357", "2357.TW", "華碩", "⚡AI科技供應鏈", "個股"),
+    ("2377", "2377.TW", "微星", "⚡AI科技供應鏈", "個股"),
+    ("2376", "2376.TW", "技嘉", "⚡AI科技供應鏈", "個股"),
+    ("3231", "3231.TW", "緯創", "⚡AI科技供應鏈", "個股"),
+    ("6669", "6669.TW", "緯穎", "⚡AI科技供應鏈", "個股"),
+    ("3706", "3706.TW", "神達", "⚡AI科技供應鏈", "個股"),
+    ("2353", "2353.TW", "宏碁", "⚡AI科技供應鏈", "個股"),
+    ("3532", "3532.TW", "台勝科", "⚡AI科技供應鏈", "個股"),
+    # 6. 傳產／航運／軍工／記憶體／主動 ETF (19 檔)
+    ("2603", "2603.TW", "長榮", "🚢傳產記憶體ETF", "個股"),
+    ("2609", "2609.TW", "陽明", "🚢傳產記憶體ETF", "個股"),
+    ("2211", "2211.TW", "長榮鋼", "🚢傳產記憶體ETF", "個股"),
+    ("1101", "1101.TW", "台泥", "🚢傳產記憶體ETF", "個股"),
+    ("2002", "2002.TW", "中鋼", "🚢傳產記憶體ETF", "個股"),
+    ("2027", "2027.TW", "大成鋼", "🚢傳產記憶體ETF", "個股"),
+    ("2634", "2634.TW", "漢翔", "🚢傳產記憶體ETF", "個股"),
+    ("8033", "8033.TW", "雷虎", "🚢傳產記憶體ETF", "個股"),
+    ("2645", "2645.TW", "長榮航太", "🚢傳產記憶體ETF", "個股"),
+    ("2618", "2618.TW", "長榮航", "🚢傳產記憶體ETF", "個股"),
+    ("2646", "2646.TW", "星宇航空", "🚢傳產記憶體ETF", "個股"),
+    ("1303", "1303.TW", "南亞", "🚢傳產記憶體ETF", "個股"),
+    ("1802", "1802.TW", "台玻", "🚢傳產記憶體ETF", "個股"),
+    ("2409", "2409.TW", "友達", "🚢傳產記憶體ETF", "個股"),
+    ("1506", "1506.TW", "正道", "🚢傳產記憶體ETF", "個股"),
+    ("2408", "2408.TW", "南亞科", "🚢傳產記憶體ETF", "個股"),
+    ("3260", "3260.TWO", "威剛", "🚢傳產記憶體ETF", "個股"),
+    ("2344", "2344.TW", "華邦電", "🚢傳產記憶體ETF", "個股"),
+    ("00981A", "00981A.TW", "主動統一台股增長", "🚢傳產記憶體ETF", "ETF"),
+    # 7. 高波動警戒與隔離 (4 檔)
+    ("2305", "2305.TW", "全友", "⚠️高波動警戒", "個股"),
+    ("7610", "7610.TW", "聯友金屬-創", "⚠️高波動警戒", "個股"),
+    ("8042", "8042.TW", "金山電", "⚠️高波動警戒", "個股"),
+    ("76101", "76101.TW", "聯友金屬一創(隔離)", "⛔風險隔離", "隔離"),
+]
+
+_WATCHLIST_SYMBOL_MAP: dict[str, str] = {c: sym for c, sym, _, _, _ in FULL_WATCHLIST_67}
 
 
 def _safe_float(val: Any, default: float | None = None) -> float | None:
@@ -85,10 +174,14 @@ def _normalize_yf_df(df: pd.DataFrame | None) -> pd.DataFrame | None:
 
 
 def _get_dcf_cache_path() -> Path:
-    p1 = BASE_DIR / "data" / "dcf_58_cache.json"
-    if p1.exists():
-        return p1
-    return BASE_DIR / "prompts" / "dcf_58_cache.json"
+    for cand in (
+        BASE_DIR / "dcf_58_cache.json",
+        BASE_DIR / "data" / "dcf_58_cache.json",
+        BASE_DIR / "prompts" / "dcf_58_cache.json",
+    ):
+        if cand.exists():
+            return cand
+    return BASE_DIR / "dcf_58_cache.json"
 
 
 def _get_circuit_breaker_path() -> Path:
@@ -107,12 +200,14 @@ def load_dcf_58_raw() -> dict[str, Any]:
 
 
 def resolve_quant_symbol(raw_ticker: str) -> str:
-    """將純數字台股代碼或一般代碼轉為標準 yfinance 代碼."""
+    """將純數字台股代碼或一般代碼轉為標準 yfinance 代碼（優先查詢內建 67 檔清單映射）."""
     t = str(raw_ticker or "").strip().upper()
     if not t:
         return "2330.TW"
     if "." in t or t.startswith("^") or "=" in t:
         return t
+    if t in _WATCHLIST_SYMBOL_MAP:
+        return _WATCHLIST_SYMBOL_MAP[t]
     raw_cache = load_dcf_58_raw()
     for it in raw_cache.get("items", []):
         if str(it.get("code", "")).upper() == t and it.get("yf_symbol"):
@@ -122,22 +217,52 @@ def resolve_quant_symbol(raw_ticker: str) -> str:
     return t
 
 
+def _fetch_yf_history_raw(ticker: str, period: str = "6mo", auto_adjust: bool = False) -> pd.DataFrame | None:
+    """純執行緒安全歷史日線抓取（自動支援 .TW -> .TWO 上櫃備援）."""
+    cands = [ticker]
+    if ticker.upper().endswith(".TW"):
+        cands.append(ticker[:-3] + ".TWO")
+    elif ticker.upper().endswith(".TWO"):
+        cands.append(ticker[:-4] + ".TW")
+    for sym in cands:
+        try:
+            df = yf.Ticker(sym).history(period=period, interval="1d", auto_adjust=auto_adjust)
+            norm = _normalize_yf_df(df)
+            if norm is not None:
+                return norm
+        except Exception:
+            continue
+    return None
+
+
 @st.cache_data(ttl=600, show_spinner=False)
 def _fetch_yf_history_cached(ticker: str, period: str = "6mo", auto_adjust: bool = False) -> pd.DataFrame | None:
-    try:
-        df = yf.Ticker(ticker).history(period=period, interval="1d", auto_adjust=auto_adjust)
-        return _normalize_yf_df(df)
-    except Exception:
-        return None
+    return _fetch_yf_history_raw(ticker, period=period, auto_adjust=auto_adjust)
+
+
+def _fetch_yf_info_raw(ticker: str) -> tuple[str, dict[str, Any]]:
+    """純執行緒安全基本面 info 抓取（自動支援 .TW <-> .TWO 上櫃備援）."""
+    cands = [ticker]
+    if ticker.upper().endswith(".TW"):
+        cands.append(ticker[:-3] + ".TWO")
+    elif ticker.upper().endswith(".TWO"):
+        cands.append(ticker[:-4] + ".TW")
+    for sym in cands:
+        try:
+            info = yf.Ticker(sym).info
+            if isinstance(info, dict) and (
+                info.get("currentPrice") or info.get("regularMarketPrice") or info.get("previousClose")
+            ):
+                return sym, dict(info)
+        except Exception:
+            continue
+    return ticker, {}
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def _fetch_yf_info_cached(ticker: str) -> dict[str, Any]:
-    try:
-        info = yf.Ticker(ticker).info
-        return dict(info) if isinstance(info, dict) else {}
-    except Exception:
-        return {}
+    _, info = _fetch_yf_info_raw(ticker)
+    return info
 
 
 # ==============================================================================
@@ -513,18 +638,150 @@ def compute_dcf_valuation(
         return {"has_dcf": False, "ticker": ticker, "status": "★待核對"}
 
 
-def load_dcf_58_summary() -> dict[str, Any]:
-    """載入預先掃描之 58/59 檔觀察股 DCF 估值快取總表."""
-    data = load_dcf_58_raw()
+def _compute_single_watchlist_dcf_row(spec: tuple[str, str, str, str, str]) -> dict[str, Any]:
+    """純執行緒安全計算單一清單標的之 DCF（基準 9%/2.5%、樂觀 8%/3%、保守 10%/2%）."""
+    code, yf_sym, name, group_lbl, asset_type = spec
+    if code in RESTRICTED_CODES:
+        return {
+            "code": code,
+            "yf_symbol": yf_sym,
+            "name": name,
+            "group": group_lbl,
+            "type": asset_type,
+            "current_price": None,
+            "fair_value_base": None,
+            "fair_value_bull_w8_tg3": None,
+            "fair_value_bear_w10_tg2": None,
+            "upside_pct": None,
+            "forward_pe": None,
+            "price_to_book": None,
+            "revenue_growth_pct": None,
+            "dcf_status": "⛔ 隔離/禁區攔截",
+        }
+
+    resolved_sym, info = _fetch_yf_info_raw(yf_sym)
+    price = (
+        _safe_float(info.get("currentPrice"))
+        or _safe_float(info.get("regularMarketPrice"))
+        or _safe_float(info.get("previousClose"))
+    )
+    fwd_pe = _safe_float(info.get("forwardPE"))
+    pb = _safe_float(info.get("priceToBook"))
+    rev_g = _safe_float(info.get("revenueGrowth"))
+    rev_g_pct = round(rev_g * 100.0, 2) if rev_g is not None else None
+
+    is_etf = asset_type == "ETF" or info.get("quoteType") == "ETF" or code.startswith(("00", "01"))
+    if is_etf:
+        return {
+            "code": code,
+            "yf_symbol": resolved_sym,
+            "name": name,
+            "group": group_lbl,
+            "type": "ETF",
+            "current_price": round(price, 2) if price else None,
+            "fair_value_base": None,
+            "fair_value_bull_w8_tg3": None,
+            "fair_value_bear_w10_tg2": None,
+            "upside_pct": None,
+            "forward_pe": round(fwd_pe, 2) if fwd_pe else None,
+            "price_to_book": round(pb, 2) if pb else None,
+            "revenue_growth_pct": rev_g_pct,
+            "dcf_status": "ETF (參考NAV與殖利率)",
+        }
+
+    fcf = _safe_float(info.get("freeCashflow"))
+    shares = _safe_float(info.get("sharesOutstanding"))
+    total_cash = _safe_float(info.get("totalCash"), 0.0) or 0.0
+    total_debt = _safe_float(info.get("totalDebt"), 0.0) or 0.0
+
+    if not price or price <= 0 or not shares or shares <= 0 or fcf is None or fcf <= 0:
+        reason_tag = "★待核對（無公開報價）" if (not price or price <= 0) else "★待核對（高CapEx/負FCF）"
+        return {
+            "code": code,
+            "yf_symbol": resolved_sym,
+            "name": name,
+            "group": group_lbl,
+            "type": "個股",
+            "current_price": round(price, 2) if price else None,
+            "fair_value_base": None,
+            "fair_value_bull_w8_tg3": None,
+            "fair_value_bear_w10_tg2": None,
+            "upside_pct": None,
+            "forward_pe": round(fwd_pe, 2) if fwd_pe else None,
+            "price_to_book": round(pb, 2) if pb else None,
+            "revenue_growth_pct": rev_g_pct,
+            "dcf_status": reason_tag,
+        }
+
+    base_g = max(0.02, min(0.15, float(rev_g) if rev_g is not None else 0.08))
+
+    def _fv(r_wacc: float, g_term: float) -> float:
+        pv_fcf = 0.0
+        proj = float(fcf)
+        for yr in range(1, 6):
+            yr_g = base_g - (base_g - g_term) * (yr - 1) / 5.0
+            proj *= 1.0 + yr_g
+            pv_fcf += proj / ((1.0 + r_wacc) ** yr)
+        tv = (proj * (1.0 + g_term)) / max(r_wacc - g_term, 0.005)
+        pv_tv = tv / ((1.0 + r_wacc) ** 5)
+        eq_val = (pv_fcf + pv_tv) + total_cash - total_debt
+        return round(max(0.0, eq_val / float(shares)), 2)
+
+    fv_base = _fv(0.09, 0.025)
+    fv_bull = _fv(0.08, 0.030)
+    fv_bear = _fv(0.10, 0.020)
+    upside = round(((fv_base - float(price)) / float(price)) * 100.0, 2)
+
+    return {
+        "code": code,
+        "yf_symbol": resolved_sym,
+        "name": name,
+        "group": group_lbl,
+        "type": "個股",
+        "current_price": round(float(price), 2),
+        "fair_value_base": fv_base,
+        "fair_value_bull_w8_tg3": fv_bull,
+        "fair_value_bear_w10_tg2": fv_bear,
+        "upside_pct": upside,
+        "forward_pe": round(fwd_pe, 2) if fwd_pe else None,
+        "price_to_book": round(pb, 2) if pb else None,
+        "revenue_growth_pct": rev_g_pct,
+        "dcf_status": "OK",
+    }
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def compute_live_dcf_watchlist_raw() -> dict[str, Any]:
+    """免本地 JSON 檔！平行即時計算全 67 檔核心觀察清單之 DCF 估值（快取 1 小時）."""
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        items = list(ex.map(_compute_single_watchlist_dcf_row, FULL_WATCHLIST_67))
+    return {
+        "updated_at": datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M CST（即時平行計算）"),
+        "source_mode": "live_parallel",
+        "count": len(items),
+        "items": items,
+    }
+
+
+def load_dcf_58_summary(force_live: bool = False) -> dict[str, Any]:
+    """優先載入本地快取檔，若無快取檔或要求即時刷新則自動執行全 67 檔平行 DCF 估值."""
+    data = {"updated_at": None, "count": 0, "items": []}
+    if not force_live:
+        data = load_dcf_58_raw()
     items = data.get("items", [])
+    source_mode = "local_cache"
     if not items:
-        return {"has_data": False, "status": "★待核對（尚未載入 dcf_58_cache.json）"}
+        data = compute_live_dcf_watchlist_raw()
+        items = data.get("items", [])
+        source_mode = data.get("source_mode", "live_parallel")
+
     valued = [it for it in items if it.get("dcf_status") == "OK"]
     etfs = [it for it in items if it.get("type") == "ETF"]
     pending = [it for it in items if it.get("dcf_status") != "OK" and it.get("type") != "ETF"]
     return {
-        "has_data": True,
-        "updated_at": data.get("updated_at"),
+        "has_data": bool(items),
+        "source_mode": source_mode,
+        "updated_at": data.get("updated_at") or datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M CST"),
         "total_screened": len(items),
         "dcf_computed_count": len(valued),
         "etf_count": len(etfs),
@@ -712,7 +969,7 @@ def analyze_single_vcp_canslim(
     if code in RESTRICTED_CODES:
         return None
 
-    df = _normalize_yf_df(df_override) if df_override is not None else _fetch_yf_history_cached(sym, "6mo", False)
+    df = _normalize_yf_df(df_override) if df_override is not None else _fetch_yf_history_raw(sym, "6mo", False)
     if df is None or not {"Close", "High", "Low"}.issubset(set(df.columns)):
         return None
     df = df.dropna(subset=["Close", "High", "Low"]).copy()
@@ -939,9 +1196,9 @@ def render_single_stock_quant_expander(
 # ==============================================================================
 def render_quant_enhancer_hub_mode() -> None:
     """渲染整合八大核心 SKILL 的獨立戰情與選股風控中心."""
-    st.subheader("⚡ 八大核心量化選股、DCF 估值與熔斷風控中心 (V10.25)")
+    st.subheader("⚡ 八大核心量化選股、67 檔 DCF 估值與熔斷風控中心 (V11.1)")
     st.caption(
-        "完整同步本地量化引擎之 8 大核心模組：DCF 58/59 檔估值模型、VCP 波動收縮選股、CANSLIM 動能排行、"
+        "完整整合 8 大核心量化模組：全 67 檔即時平行 DCF 估值總表（免外掛 JSON 檔）、VCP 波動收縮選股、CANSLIM 動能排行、"
         "跨資產宏觀體制、FinRL 亂流指數、回撤熔斷閘門、14 日 ATR 防插針緩衝與 IS/OOS 樣本外壓測回測。"
     )
 
@@ -955,7 +1212,7 @@ def render_quant_enhancer_hub_mode() -> None:
         st.success(f"{cb_now['badge']}（可於第 4 頁籤設定個人帳戶回撤紀錄即時測試熔斷保護）")
 
     q_tabs = st.tabs([
-        "💰 DCF 估值 & 58檔總表",
+        "💰 DCF 估值 & 67檔總表",
         "🎯 VCP & CANSLIM 選股",
         "🌍 宏觀體制 & 亂流指數",
         "🛡️ 熔斷閘門 & ATR 部位",
@@ -989,46 +1246,72 @@ def render_quant_enhancer_hub_mode() -> None:
             st.info(f"**{dcf_out.get('ticker', dcf_tk)}**：{dcf_out.get('status', '★待核對')}")
 
         st.write("---")
-        st.markdown("#### 📋 2. 核心觀察清單（58＋1 檔）DCF 財務估值模型全表")
-        dcf_58 = load_dcf_58_summary()
+        hdr_dcf1, hdr_dcf2 = st.columns([2.2, 1.0])
+        with hdr_dcf1:
+            st.markdown("#### 📋 2. 核心觀察清單（67 檔自選股）DCF 財務估值模型全表")
+        with hdr_dcf2:
+            if st.button("🔄 重算全表 DCF", use_container_width=True, key="hub_dcf67_refresh"):
+                load_dcf_58_raw.clear()
+                compute_live_dcf_watchlist_raw.clear()
+                st.rerun()
+
+        with st.spinner("正在平行同步全 67 檔核心觀察清單之即時報價與 DCF 估值（快取 1 小時，首次載入約需數秒）..."):
+            dcf_58 = load_dcf_58_summary()
+
         if dcf_58.get("has_data"):
+            tot_n = dcf_58["total_screened"]
+            ok_n = dcf_58["dcf_computed_count"]
+            etf_n = dcf_58["etf_count"]
+            pend_n = dcf_58["pending_verify_count"]
             st.caption(
-                f"快取基準時間：`{dcf_58['updated_at']}` ｜ 共掃描 **{dcf_58['total_screened']}** 檔："
-                f"具完整正向 FCF 可折現 **{dcf_58['dcf_computed_count']}** 檔、ETF **{dcf_58['etf_count']}** 檔、"
-                f"財報欄位待核對 **{dcf_58['pending_verify_count']}** 檔（嚴禁捏造缺失數據）。"
+                f"更新時間：`{dcf_58['updated_at']}` ｜ 共掃描 **{tot_n}** 檔："
+                f"具正向 FCF 已算出 DCF **{ok_n}** 檔、ETF **{etf_n}** 檔、"
+                f"高 CapEx／無正向 FCF 或隔離待核對 **{pend_n}** 檔（嚴禁捏造缺失數據）。"
             )
-            flt_col1, flt_col2 = st.columns([1.2, 1.8])
+
+            opt_all = f"全部標的 ({tot_n}檔)"
+            opt_ok = f"已算出 DCF 合理價 ({ok_n}檔)"
+            opt_under = "折價潛在空間 > 0% 標的"
+            opt_tsmc = "🏭 台積電擴廠供應鏈 (6檔)"
+            opt_etf = f"僅顯示 ETF ({etf_n}檔)"
+
+            flt_col1, flt_col2 = st.columns([1.25, 1.75])
             view_filter = flt_col1.selectbox(
                 "篩選顯示範圍",
-                ["全部標的 (59檔)", "僅顯示已算出 DCF 合理價 (23檔)", "僅顯示折價空間 > 0% 標的", "僅顯示 ETF 標的"],
+                [opt_all, opt_ok, opt_under, opt_tsmc, opt_etf],
                 key="hub_dcf58_filter",
             )
-            kw_filter = flt_col2.text_input("搜尋代碼或公司名稱", value="", placeholder="例：台積電、2308、AI...", key="hub_dcf58_kw")
+            kw_filter = flt_col2.text_input("搜尋代碼、名稱或族群", value="", placeholder="例：台虹、8039、漢唐、台積電...", key="hub_dcf58_kw")
 
             rows_58 = dcf_58["items"]
-            if view_filter == "僅顯示已算出 DCF 合理價 (23檔)":
+            if view_filter == opt_ok:
                 rows_58 = [r for r in rows_58 if r.get("dcf_status") == "OK"]
-            elif view_filter == "僅顯示折價空間 > 0% 標的":
+            elif view_filter == opt_under:
                 rows_58 = [r for r in rows_58 if r.get("dcf_status") == "OK" and (_safe_float(r.get("upside_pct"), -999) or -999) > 0]
-            elif view_filter == "僅顯示 ETF 標的":
+            elif view_filter == opt_tsmc:
+                rows_58 = [r for r in rows_58 if "台積電擴廠" in str(r.get("group", ""))]
+            elif view_filter == opt_etf:
                 rows_58 = [r for r in rows_58 if r.get("type") == "ETF"]
 
             if kw_filter.strip():
                 kw = kw_filter.strip().upper()
                 rows_58 = [
                     r for r in rows_58
-                    if kw in str(r.get("code", "")).upper() or kw in str(r.get("name", "")).upper()
+                    if kw in str(r.get("code", "")).upper()
+                    or kw in str(r.get("name", "")).upper()
+                    or kw in str(r.get("group", "")).upper()
                 ]
 
             disp_df = pd.DataFrame([
                 {
                     "代碼": r.get("code"),
                     "名稱": r.get("name"),
+                    "族群分類": r.get("group", r.get("type")),
                     "類別": r.get("type"),
                     "基準現價": r.get("current_price"),
-                    "DCF合理價(WACC 9%)": r.get("fair_value_base"),
-                    "樂觀情境(8%/3%)": r.get("fair_value_bull_w8_tg3"),
-                    "保守情境(10%/2%)": r.get("fair_value_bear_w10_tg2"),
+                    "DCF合理價(9%)": r.get("fair_value_base"),
+                    "樂觀(8%/3%)": r.get("fair_value_bull_w8_tg3"),
+                    "保守(10%/2%)": r.get("fair_value_bear_w10_tg2"),
                     "潛在空間(%)": r.get("upside_pct"),
                     "預估PE": r.get("forward_pe"),
                     "P/B": r.get("price_to_book"),
@@ -1039,7 +1322,7 @@ def render_quant_enhancer_hub_mode() -> None:
             ])
             st.dataframe(disp_df, use_container_width=True, hide_index=True)
         else:
-            st.warning(dcf_58.get("status", "尚未載入 58 檔 DCF 快取。"))
+            st.warning("★待核對：暫時無法連線取得即時財務數據，請點擊上方「🔄 重算全表 DCF」重試。")
 
     # --------------------------------------------------------------------------
     # Tab 2: VCP + CANSLIM 雙引擎選股掃描器

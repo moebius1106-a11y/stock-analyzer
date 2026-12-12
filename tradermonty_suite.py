@@ -150,8 +150,7 @@ def _inject_tm_mobile_css() -> None:
     )
 
 
-@st.cache_data(ttl=300, show_spinner=False)
-def _fetch_daily(symbol: str, period: str = "6mo") -> pd.DataFrame | None:
+def _fetch_daily_raw(symbol: str, period: str = "6mo") -> pd.DataFrame | None:
     try:
         df = yf.Ticker(symbol).history(period=period)
         if df is None or df.empty:
@@ -163,6 +162,11 @@ def _fetch_daily(symbol: str, period: str = "6mo") -> pd.DataFrame | None:
         return df if not df.empty else None
     except Exception:
         return None
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _fetch_daily(symbol: str, period: str = "6mo") -> pd.DataFrame | None:
+    return _fetch_daily_raw(symbol, period=period)
 
 
 @st.cache_data(ttl=180, show_spinner=False)
@@ -373,7 +377,7 @@ def compute_dividend_defense_ranking() -> pd.DataFrame:
     """整合 dividend-growth-ranker：平行掃描高息防禦股 0~100 評分。"""
     def _eval_one(item: tuple[str, str]) -> dict[str, Any]:
         sym, label = item
-        df = _fetch_daily(sym, "6mo")
+        df = _fetch_daily_raw(sym, "6mo")
         info: dict[str, Any] = {}
         try:
             info = yf.Ticker(sym).info or {}

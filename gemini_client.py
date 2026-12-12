@@ -37,9 +37,9 @@ def call_gemini_text(
         state["gemini_req_timestamps"] = req_log
 
     candidates = [
-        m for m in (preferred_models or ["gemini-3.8-flash"])
+        m for m in (preferred_models or ["gemini-2.5-flash", "gemini-2.0-flash"])
         if is_text_generation_model(m)
-    ] or ["gemini-3.8-flash"]
+    ] or ["gemini-2.5-flash", "gemini-2.0-flash"]
 
     headers = {
         "x-goog-api-key": str(api_key).strip(),
