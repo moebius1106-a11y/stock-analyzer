@@ -79,13 +79,13 @@ def _normalize_ticker(raw: str) -> tuple[str, bool]:
 
 
 def _load_focus_symbol() -> dict[str, Any]:
-    """讀取由一句話換股票 Skill 寫入的焦點研究標的（若有）。"""
-    focus_file = BASE_DIR / "data" / "research_desk_focus.json"
-    if focus_file.exists():
-        try:
-            return json.loads(focus_file.read_text(encoding="utf-8"))
-        except Exception:
-            pass
+    """讀取焦點研究標的設定（支援根目錄扁平路徑與 data/ 子目錄）。"""
+    for focus_file in (BASE_DIR / "research_desk_focus.json", BASE_DIR / "data" / "research_desk_focus.json"):
+        if focus_file.exists():
+            try:
+                return json.loads(focus_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
     return {"symbol": "2330.TW", "updated_at": "", "note": ""}
 
 
@@ -200,8 +200,7 @@ def _fmt_pct_html(val: float | None) -> str:
     return '<span class="rd-flat">0.00%</span>'
 
 
-@st.cache_data(ttl=300, show_spinner=False)
-def _fetch_hist(symbol: str, period: str = "1y") -> pd.DataFrame | None:
+def _fetch_hist_raw(symbol: str, period: str = "1y") -> pd.DataFrame | None:
     try:
         df = yf.Ticker(symbol).history(period=period)
         if df is None or df.empty:
@@ -213,6 +212,11 @@ def _fetch_hist(symbol: str, period: str = "1y") -> pd.DataFrame | None:
         return df if not df.empty else None
     except Exception:
         return None
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _fetch_hist(symbol: str, period: str = "1y") -> pd.DataFrame | None:
+    return _fetch_hist_raw(symbol, period=period)
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -244,7 +248,7 @@ def _fetch_market_thermometer() -> dict[str, Any]:
     ]
     results: dict[str, pd.DataFrame | None] = {}
     with ThreadPoolExecutor(max_workers=8) as ex:
-        futs = {s: ex.submit(_fetch_hist, s, "1y") for s in syms}
+        futs = {s: ex.submit(_fetch_hist_raw, s, "1y") for s in syms}
         for s, fut in futs.items():
             try:
                 results[s] = fut.result(timeout=12)

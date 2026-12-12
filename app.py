@@ -377,6 +377,27 @@ GLOBAL_STOCK_NAMES = {
     "AMD": "超微", "TSM": "台積電ADR", "AVGO": "博通", "QCOM": "高通",
     "INTC": "英特爾", "ARM": "安謀", "SMCI": "美超微", "NFLX": "網飛",
     "MU": "美光", "ASML": "艾司摩爾", "PLTR": "Palantir", "COIN": "Coinbase",
+    "8039.TW": "台虹", "8039": "台虹",
+    "00631L.TW": "元大台灣50正2", "00631L": "元大台灣50正2",
+    "2466.TW": "冠西電", "2466": "冠西電",
+    "3163.TWO": "波若威", "3163": "波若威",
+    "7765.TW": "中華資安", "7765": "中華資安",
+    "6690.TWO": "安碁資訊", "6690": "安碁資訊",
+    "2404.TW": "漢唐", "2404": "漢唐",
+    "6196.TW": "帆宣", "6196": "帆宣",
+    "5434.TW": "崇越", "5434": "崇越",
+    "3680.TWO": "家登", "3680": "家登",
+    "1560.TW": "中砂", "1560": "中砂",
+    "3653.TW": "健策", "3653": "健策",
+    "2368.TW": "金像電", "2368": "金像電",
+    "2449.TW": "京元電子", "2449": "京元電子",
+    "6213.TW": "聯茂", "6213": "聯茂",
+    "3105.TWO": "穩懋", "3105": "穩懋",
+    "8358.TWO": "金居", "8358": "金居",
+    "2408.TW": "南亞科", "2408": "南亞科",
+    "3260.TWO": "威剛", "3260": "威剛",
+    "2344.TW": "華邦電", "2344": "華邦電",
+    "00981A.TW": "主動統一台股增長", "00981A": "主動統一台股增長",
     "^TWII": "加權指數", "WTX=F": "台指期貨"
 }
 
@@ -3134,12 +3155,12 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             st.error("### 🔴 暫緩進場：評價過高或短期均線下壓，空手觀望為上")
 
 
-    # ★ 輕量按鈕觸發：Gemini 3.8 AI 質化操盤劇本解讀
+    # ★ 輕量按鈕觸發：Gemini AI 質化操盤劇本解讀
     with st.expander("🤖 【Gemini 首席操盤手・質化劇本解讀 (輕量按需觸發)】", expanded=False):
         st.caption("⚡ **零記憶體負擔・不干預確定性算術**：點擊下方按鈕後才呼叫雲端模型，針對當前技術位階、VIX 恐慌分位與外電進行質化劇本推演（內建 30 分鐘快取保護，不重複消耗 API 額度）。")
         ai_cache_key = f"ai_playbook_res_{stable_key_suffix}"
         if st.button("🚀 呼叫 Gemini 生成即時多空應變劇本", type="primary", use_container_width=True, key=f"btn_gemini_{stable_key_suffix}"):
-            with st.spinner("連線 Gemini 3.8 進行跨維度質化劇本推演中..."):
+            with st.spinner("連線 Gemini AI 進行跨維度質化劇本推演中..."):
                 vix_d = fetch_vix_percentile()
                 vix_p_val = safe_float(vix_d.get("vix_price"), 18.0) if vix_d.get("has_data") else 18.0
                 vix_pct_val = safe_float(vix_d.get("vix_pct"), 50.0) if vix_d.get("has_data") else 50.0
@@ -3598,7 +3619,7 @@ elif "115%" in curr_font_scale:
 current_briefing = get_auto_market_briefing(df_market, df_sox, global_forex)
 
 # ----------------- 頂部導航與功能設置 -----------------
-st.title("📊 股期決策旗艦站 V11 (即時籌碼×盤口五檔×艾略特波浪三維度旗艦版)")
+st.title("📊 股期決策旗艦站 V11.1 (67檔即時DCF×盤口五檔×艾略特波浪三維度旗艦版)")
 
 with st.expander("🛡️ 【量化風控與 LINE 戰情輸出模組 (模組 5 & 19)】", expanded=False):
     st.caption("依據 11/24 設定檔，動態計算紅黃綠燈可動用額度，並產生無 span 標籤之純文字 LINE 記事本內容。")
@@ -3704,11 +3725,20 @@ with st.expander("📦 匯出 / 匯入設定備份碼（防雲端休眠重置）
             logging.warning(f"還原備份碼解析失敗: {e}")
             st.error(f"備份碼格式錯誤：{str(e)}")
 
-with st.expander("📘 點此查看【系統現行版本完整功能清單、38 大模組總覽與更新日誌 (V11 旗艦終極整合版)】", expanded=False):
+with st.expander("📘 點此查看【系統現行版本完整功能清單、38 大模組總覽與更新日誌 (V11.1 旗艦終極整合版)】", expanded=False):
     st.markdown("""
     > ⚠️ **最高安全與免責宣告**：本系統**純粹提供量化分析與紀律檢核建議，非投資建議**；全面遵守**「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」**原則，僅供現股零股（ROD 限價）波段研究參考，最終決策由使用者自行負責。
 
-    ### 📝 V11 最新更新日誌（2026/12/12 旗艦行動升級版）
+    ### 📝 V11.1 最新更新公告（2026/12/12 全模組修復與 67 檔即時 DCF 強化版）
+    - **🔧 修復「核心觀察清單 DCF 估值總表」缺失 `dcf_58_cache.json` 問題（`quant_enhancer.py`）**：
+      1. 內建完整 **67 檔核心觀察清單**（涵蓋 `★8039 台虹`、五大重點關注、台積電擴廠 6 檔供應鏈、核心權值、AI／PCB／光通訊與傳產／ETF），免外掛本地 JSON 快取檔即可自動執行平行即時 DCF 折現估值（含 `WACC 9%` 基準、`8%/3%` 樂觀、`10%/2%` 保守、潛在空間 %、預估 PE 與 P/B，快取 1 小時並附「🔄 重算全表 DCF」按鈕）。
+      2. 篩選器全面改為動態計數，新增「🏭 台積電擴廠供應鏈 (6檔)」快捷篩選，並統一加入 `76101` 隔離與 `.TW / .TWO` 上櫃自動備援。
+    - **🛡️ 全專案 11 支程式深度巡檢修復**：
+      1. 修復 `gemini_client.py` 預設模型名稱失效問題（改為 `gemini-2.5-flash` / `gemini-2.0-flash`）。
+      2. 全面消除 `quant_enhancer.py`、`research_desk.py` 與 `tradermonty_suite.py` 於多執行緒內呼叫快取函式之執行緒上下文風險，確保雲端穩定不噴警告。
+      3. 全站標題與介面維持 100% 自有專業術語，同步擴充 67 檔中文名稱映射。
+
+    ### 📝 V11 更新日誌（2026/12/12 旗艦行動升級版）
     - **🆕 新增第 14 大主導覽介面「📱 V11 行動即時籌碼決策室」（`mobile_chip_hub.py` 單檔扁平架構，零子資料夾部署錯誤）**：
       1. **模組 36｜📱 V11 行動即時籌碼與盤口五檔決策室**：整合首屏一秒定多空防線雷達卡、雙模式動態 Plotly 圖表（K 線量價雙層圖／波浪費波測距圖）、盤口上下五檔量能與委買賣比條、盤中逐筆／分時大單過濾、雙排緊湊自選股卡片（SVG 迷你走勢圖）與 8 大台股族群資金熱力格，搭配 `@st.fragment` 單一時間戳局部刷新不閃爍。
       2. **模組 37｜🌊 艾略特波浪三大鐵律 × 費波那契與修正波測距引擎**：支援短波 `3.5%`／標準 `5.0%`／大波 `7.5%` 三段靈敏度，完整納入多空三大鐵律、延伸浪（`1.618×`）與末段反轉高風險警戒、擴大平台修正判讀，以及條件式費波那契回檔／滿足點與 C 浪測距（`0.382 / 0.500 / 0.618 / 1.000 / 1.382 / 1.618 / 2.618`）直繪於動態圖表。
@@ -3735,8 +3765,8 @@ with st.expander("📘 點此查看【系統現行版本完整功能清單、38 
     - **📊 同步 61 檔自選股與全量 108 項股市 SKILL 規格**：將 `7765 中華資安`、`6690 安碁資訊` 納入核心追蹤清單，並強制落實 `data-quality-checker`（查無即時資料一律標註 `★待核對`）。
 
     ---
-    ### 🌟 系統定位與 V11 核心架構
-    本系統為**跨市場全維度機構級量化決策平台（V11 旗艦終極整合版）**，全面搭載 **14 大主導覽戰情介面** 與 **38 大底層分析／AI 研究員／量化風控／彭博研究台／tradermonty 工具鏈／行動籌碼與艾略特波浪三維度核心模組**，整合臺灣證券交易所 (TWSE) 盤中即時撮合與盤後總結算、臺灣銀行官方牌告匯率、FRED 美債殖利率、全球八大外電 RSS、八位機構級 AI 研究員工作站、以及 **V10.25 八大核心量化選股與熔斷風控引擎**，並配備 **24/7 全天候雙重防休眠隨時秒開機制**。
+    ### 🌟 系統定位與 V11.1 核心架構
+    本系統為**跨市場全維度機構級量化決策平台（V11.1 旗艦終極整合版）**，全面搭載 **14 大主導覽戰情介面** 與 **38 大底層分析／AI 研究員／量化風控／彭博研究台／tradermonty 工具鏈／行動籌碼與艾略特波浪三維度核心模組**，整合臺灣證券交易所 (TWSE) 盤中即時撮合與盤後總結算、臺灣銀行官方牌告匯率、FRED 美債殖利率、全球八大外電 RSS、八位機構級 AI 研究員工作站、以及 **V10.25 八大核心量化選股與熔斷風控引擎**，並配備 **24/7 全天候雙重防休眠隨時秒開機制**。
 
     ---
     ### 🖥️ 一、前台 14 大主導覽戰情介面
@@ -3749,7 +3779,7 @@ with st.expander("📘 點此查看【系統現行版本完整功能清單、38 
     7. **💎 體質雷達**：權值與核心指標股多執行緒平行基本面（ROE / PE）＋技術面綜合評分排行。
     8. **📢 法說與戰情導入**：置頂戰情廣播管理、全球八大外電頻道關鍵字檢索與指標龍頭法說會時程。
     9. **💱 外匯大盤**：USD/TWD 臺銀牌告、美元指數 (DXY)、日圓平倉風險與 VIX 252 日歷史百分位恐慌溫度計。
-    10. **⚡ 八大核心量化選股、DCF 估值與熔斷風控中心 [V10.25]**：獨立 5 大分頁整合 DCF 估值模型、VCP 選股、CANSLIM 動能榜、跨資產宏觀體制、FinRL 亂流指數、回撤熔斷閘門、ATR 部位試算與 IS/OOS 滑價壓測回測。
+    10. **⚡ 八大核心量化選股、67 檔即時 DCF 估值與熔斷風控中心 [V11.1]**：獨立 5 大分頁整合全 67 檔即時平行 DCF 估值模型（免外掛 JSON 快取檔）、VCP 選股、CANSLIM 動能榜、跨資產宏觀體制、FinRL 亂流指數、回撤熔斷閘門、ATR 部位試算與 IS/OOS 滑價壓測回測。
     11. **🧠 八大機構級 AI 研究員工作總部**：獨立提供投組 `-20%` 壓力測試、交易日誌行為審計、新聞轉交易研究與 Devil's Advocate 反方盲點審查。
     12. **🏛️ 彭博平替 9 頁跨市場研究台 [V10.26]**：市場溫度計、FRED 10Y-2Y 美債利差、11 大類股寬度、個股大盤對比、三張紙研究卡、雙幣別匯率損益、四大 ADR 折溢價與股利稅後試算、每日晨報複製與資料來源品管頁。
     13. **🧭 交易員風控與出場工具鏈 [V10.27]**：曝險總教練與 6 項紀律閘門、系統化分批出場防守線、實現波動率目標權重、VCP 5 分 K 盤中純結構檢核、高股息防禦領息榜（嚴守不建議做空、放空、當沖原則）。
@@ -3782,7 +3812,7 @@ with st.expander("📘 點此查看【系統現行版本完整功能清單、38 
     - **模組 19｜😈 8號：投資論點反方審查員**（Devil's Advocate 壓力測試與論點失效追蹤清單）
 
     #### C. V10.25 八大核心量化選股、估值與熔斷風控 SKILL 模組（模組 20 ～ 27｜`quant_enhancer.py`）
-    - **模組 20｜💰 `dcf-valuation` 5 年自由現金流折現估值 ＆ 59 檔觀察清單總表**：含 Gordon Growth 終端價值、`3×3`（WACC × 終端成長率）敏感度矩陣、ETF 與高資本支出防呆標註。
+    - **模組 20｜💰 `dcf-valuation` 5 年自由現金流折現估值 ＆ 全 67 檔即時平行估值總表 [V11.1]**：免本地 JSON 快取檔自動連線平行計算 67 檔觀察清單（含 `★8039 台虹` 與台積電擴廠 6 檔），具 `3×3` 敏感度矩陣、ETF 與高資本支出防呆標註。
     - **模組 21｜🎯 `vcp-screener` Minervini Stage 2 波動收縮型態平行掃描器**：檢測多頭排列、近 10 日／前 30 日振幅收縮比（`<= 0.85`）與量能收斂，並自動攔截排除禁區股。
     - **模組 22｜🚀 `canslim-screener` 動能與營收成長領頭羊排行榜（0～100 分）**：整合均線強弱、距半年高點距離、60 日相對報酬與營收成長率評分。
     - **模組 23｜🌍 `macro-regime-detector` 跨資產 6 大比值與 5 種全球宏觀體制偵測器**：平行計算 `RSP/SPY`、`SHY/TLT`、`HYG/LQD`、`IWM/SPY`、`XLY/XLP` 與 `SPY/TLT` 60 日股債相關性，判定 `Broadening / Concentration / Contraction / Inflationary / Transitional` 體制。
@@ -3879,7 +3909,7 @@ with r4_c2:
         st.session_state.main_mode = "forex"
         st.rerun()
 
-if st.button("⚡ 八大核心量化選股、DCF 估值與熔斷風控中心 (V10.25 強化引擎)", type="primary" if st.session_state.main_mode == "quant_suite" else "secondary", use_container_width=True, key="m_nav_quant_suite"):
+if st.button("⚡ 八大核心量化選股、67檔即時 DCF 估值與熔斷風控中心 [V11.1 修復]", type="primary" if st.session_state.main_mode == "quant_suite" else "secondary", use_container_width=True, key="m_nav_quant_suite"):
     st.session_state.main_mode = "quant_suite"
     st.rerun()
 
@@ -3895,7 +3925,7 @@ if st.button("🧭 交易員風控與出場工具鏈 (曝險閘門 / 分批出�
     st.session_state.main_mode = "tradermonty_suite"
     st.rerun()
 
-if st.button("📱 V11 行動即時籌碼決策室 (即時量價×盤口五檔×波浪三大鐵律・iOS/Android) [V11 NEW]", type="primary" if st.session_state.main_mode == "mobile_chip_live" else "secondary", use_container_width=True, key="m_nav_mobile_chip_live"):
+if st.button("📱 V11.1 行動即時籌碼決策室 (即時量價×盤口五檔×波浪三大鐵律・iOS/Android) [V11.1]", type="primary" if st.session_state.main_mode == "mobile_chip_live" else "secondary", use_container_width=True, key="m_nav_mobile_chip_live"):
     st.session_state.main_mode = "mobile_chip_live"
     st.rerun()
 
