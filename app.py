@@ -3598,7 +3598,7 @@ elif "115%" in curr_font_scale:
 current_briefing = get_auto_market_briefing(df_market, df_sox, global_forex)
 
 # ----------------- 頂部導航與功能設置 -----------------
-st.title("📊 股期決策旗艦站 V11 (籌碼K線×三竹五檔×艾略特波浪三維度旗艦版)")
+st.title("📊 股期決策旗艦站 V11 (即時籌碼×盤口五檔×艾略特波浪三維度旗艦版)")
 
 with st.expander("🛡️ 【量化風控與 LINE 戰情輸出模組 (模組 5 & 19)】", expanded=False):
     st.caption("依據 11/24 設定檔，動態計算紅黃綠燈可動用額度，並產生無 span 標籤之純文字 LINE 記事本內容。")
@@ -3710,8 +3710,8 @@ with st.expander("📘 點此查看【系統現行版本完整功能清單、38 
 
     ### 📝 V11 最新更新日誌（2026/12/12 旗艦行動升級版）
     - **🆕 新增第 14 大主導覽介面「📱 V11 行動即時籌碼決策室」（`mobile_chip_hub.py` 單檔扁平架構，零子資料夾部署錯誤）**：
-      1. **模組 36｜📱 籌碼K線 × 三竹股市行動即時決策室**：整合首屏一秒定多空防線雷達卡、雙模式動態 Plotly 圖表（K 線籌碼雙層圖／波浪費波測距圖）、三竹式上下五檔量能與委買賣比條、盤中逐筆／分時大單過濾、雙排緊湊自選股卡片（SVG 迷你走勢圖）與 8 大台股族群資金熱力格，搭配 `@st.fragment` 單一時間戳局部刷新不閃爍。
-      2. **模組 37｜🌊 艾略特波浪三大鐵律 × 費波那契與修正波測距引擎**：支援短波 `3.5%`／標準 `5.0%`／大波 `7.5%` 三段轉折靈敏度，自動檢核推動波三大鐵律（浪 2 不破起點、浪 3 非最短、浪 4 不重疊浪 1）與修正波 A-B-C 測距（`0.382 / 0.500 / 0.618 / 1.618` 與 `C = 0.618A / 1.0A`），並直接於動態圖表標示關鍵價位。
+      1. **模組 36｜📱 V11 行動即時籌碼與盤口五檔決策室**：整合首屏一秒定多空防線雷達卡、雙模式動態 Plotly 圖表（K 線量價雙層圖／波浪費波測距圖）、盤口上下五檔量能與委買賣比條、盤中逐筆／分時大單過濾、雙排緊湊自選股卡片（SVG 迷你走勢圖）與 8 大台股族群資金熱力格，搭配 `@st.fragment` 單一時間戳局部刷新不閃爍。
+      2. **模組 37｜🌊 艾略特波浪三大鐵律 × 費波那契與修正波測距引擎**：支援短波 `3.5%`／標準 `5.0%`／大波 `7.5%` 三段靈敏度，完整納入多空三大鐵律、延伸浪（`1.618×`）與末段反轉高風險警戒、擴大平台修正判讀，以及條件式費波那契回檔／滿足點與 C 浪測距（`0.382 / 0.500 / 0.618 / 1.000 / 1.382 / 1.618 / 2.618`）直繪於動態圖表。
       3. **模組 38｜🎯 均線 × 量能 × MACD 三維度共振校驗與雙平台防呆**：將波浪結構強制與 `5/20/60MA`、5 日／20 日均量比及 `MACD OSC` 頂底背離交叉比對，附備選數法與主觀數浪防呆警示；全面強化 iPhone (iOS Safari `16px` 防放大、`100dvh`、Safe Area、`tabular-nums`) 與 Android 單手操作體驗，並同步內嵌於台股／美股／期貨診斷頁。
 
     ### 📝 V10.27 更新日誌（2026/12/10 深夜旗艦升級）
@@ -3753,7 +3753,7 @@ with st.expander("📘 點此查看【系統現行版本完整功能清單、38 
     11. **🧠 八大機構級 AI 研究員工作總部**：獨立提供投組 `-20%` 壓力測試、交易日誌行為審計、新聞轉交易研究與 Devil's Advocate 反方盲點審查。
     12. **🏛️ 彭博平替 9 頁跨市場研究台 [V10.26]**：市場溫度計、FRED 10Y-2Y 美債利差、11 大類股寬度、個股大盤對比、三張紙研究卡、雙幣別匯率損益、四大 ADR 折溢價與股利稅後試算、每日晨報複製與資料來源品管頁。
     13. **🧭 交易員風控與出場工具鏈 [V10.27]**：曝險總教練與 6 項紀律閘門、系統化分批出場防守線、實現波動率目標權重、VCP 5 分 K 盤中純結構檢核、高股息防禦領息榜（嚴守不建議做空、放空、當沖原則）。
-    14. **📱 V11 行動即時籌碼決策室 [V11 NEW]**：籌碼K線首屏防線雷達、K線籌碼雙層圖、三竹上下五檔與逐筆大單、自選股緊湊卡片、8 大族群熱力格，並內建**艾略特波浪三大鐵律 × 費波那契與修正波測距 × 均線／量能／MACD 三維度共振**（iPhone iOS / Android 雙平台優化）。
+    14. **📱 V11 行動即時籌碼決策室 [V11 NEW]**：首屏多空防線雷達、K 線量價雙層圖、盤口上下五檔與逐筆大單、自選股緊湊卡片、8 大族群熱力格，並內建**艾略特波浪三大鐵律 × 費波那契與修正波測距 × 均線／量能／MACD 三維度共振**（iPhone iOS / Android 雙平台優化）。
 
     ---
     ### 🧩 二、底層 28 大核心程式與 SKILL 模組完整清單
@@ -3895,7 +3895,7 @@ if st.button("🧭 交易員風控與出場工具鏈 (曝險閘門 / 分批出�
     st.session_state.main_mode = "tradermonty_suite"
     st.rerun()
 
-if st.button("📱 V11 行動即時籌碼決策室 (籌碼K線×三竹五檔×波浪三大鐵律・iOS/Android) [V11 NEW]", type="primary" if st.session_state.main_mode == "mobile_chip_live" else "secondary", use_container_width=True, key="m_nav_mobile_chip_live"):
+if st.button("📱 V11 行動即時籌碼決策室 (即時量價×盤口五檔×波浪三大鐵律・iOS/Android) [V11 NEW]", type="primary" if st.session_state.main_mode == "mobile_chip_live" else "secondary", use_container_width=True, key="m_nav_mobile_chip_live"):
     st.session_state.main_mode = "mobile_chip_live"
     st.rerun()
 
@@ -4756,7 +4756,7 @@ elif st.session_state.main_mode == "research_desk":
 elif st.session_state.main_mode == "tradermonty_suite":
     render_tradermonty_suite_hub_mode()
 
-# ================= 模式 13：📱 V10.28 行動即時籌碼決策室 (籌碼K線×三竹五檔×局部刷新) =================
+# ================= 模式 13：📱 V11 行動即時籌碼決策室 (即時量價×盤口五檔×艾略特波浪三維度) =================
 elif st.session_state.main_mode == "mobile_chip_live":
     render_mobile_chip_hub_mode(
         fetch_twse_realtime_fn=fetch_twse_realtime,

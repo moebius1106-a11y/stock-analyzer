@@ -1,17 +1,17 @@
-"""V11 行動即時籌碼 × 三竹五檔 × 艾略特波浪三維度旗艦決策中心（單檔扁平架構・零子資料夾依賴）.
+"""V11 行動即時籌碼 × 盤口五檔 × 艾略特波浪三維度旗艦決策中心（單檔扁平架構・零子資料夾依賴）.
 
-核心升級（V11）：
-1. 單檔扁平架構：徹底根除雲端部署時遺漏 ui_mobile/ 子資料夾導致之 ModuleNotFoundError。
-2. 籌碼K線 × 三竹股市級手機 UI/UX：首屏一秒定多空防線雷達、雙模式動態 Plotly 圖表（K線籌碼雙層圖 / 波浪費波測距圖）、
-   三竹式五檔量能與委買賣比條、逐筆／分時大單高亮、雙排緊湊自選股卡片（SVG 迷你走勢）與 8 大族群熱力格。
-3. 艾略特波浪三大鐵律檢核：客觀 ZigZag 三段靈敏度（3.5% / 5.0% / 7.5%）辨識 1-2-3-4-5 推動波與 A-B-C 修正波，
-   明確檢核「浪2不破浪1起點 / 浪3非最短浪 / 浪4不重疊浪1高點」或「A浪初跌 / B浪反彈收復 / C浪延續或轉折」。
-4. 費波那契與修正波測距：自動計算 0.382 / 0.500 / 0.618 / 1.618 與 C = 0.618A / 1.0A / 1.272A 關鍵價位及距現價幅度，
-   並直接繪製於動態波浪圖表上，一眼看懂關鍵支撐與壓力。
-5. 均線 × 量能 × MACD 三維度共振校驗：整合 MA5/20/60、5D/20D 均量比與 MACD 紅綠柱＋頂底背離偵測，
-   附備選數法與主觀數浪防呆警示，避免僅憑單一波浪數法即貿然判斷。
-6. iPhone (iOS Safari) 與 Android 雙平台適配：16px 輸入框防放大、100dvh 與 Safe Area 避讓、tabular-nums 等寬數字防跳動、
-   44px 拇指熱區、Material 圖示保護與 @st.fragment 單一時間戳守衛局部即時刷新。
+核心分析技能模組（V11 強化版）：
+1. 艾略特波浪三大鐵律（三大定律引擎）：
+   - 支援多頭 5-3 推動／修正循環（1-2-3-4-5 與 A-B-C）與空頭 5 浪下跌推動識別。
+   - 嚴格檢核多空三大鐵律、浪 2 / 浪 4 回檔比例準則、延伸浪（第 3 浪 >= 1.618×浪 1）與末段反轉高風險警戒（第 5 浪延伸／背離偵測）。
+   - 修正波自動判讀標準 A-B-C 與擴大平台修正（B 浪越過 A 浪起點之誘多風險）。
+2. 費波那契與修正波測距引擎：
+   - 依波浪位階條件式精算黃金分割回檔（0.236 / 0.382 / 0.500 / 0.618 / 0.786）與延伸滿足點（1.000 / 1.272 / 1.382 / 1.618 / 2.618）。
+   - 修正段自動計算 B 浪反彈測距與 C 浪 0.618×A / 1.000×A / 1.382×A / 1.618×A 測距並直繪於動態圖表。
+3. 均線 × 量能 × MACD 三維度共振校驗：
+   - 結合 5/20/60MA 多空排列、5D/20D 均量比（含波段量價背離檢核）與 MACD 紅綠柱／頂底背離偵測，附備選數法與主觀數浪防呆。
+4. 手機潔淨行動版面（iPhone iOS / Android 雙平台適配）：
+   - 首屏防線雷達、雙模式動態 Plotly 圖表、盤口五檔量能與委買賣比、逐筆／分時大單高亮、雙排緊湊自選股卡片（SVG 走勢）與 8 大族群熱力格。
 """
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ SECTOR_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
 # 一、 雙平台（iPhone iOS / Android）潔淨行動樣式與狀態工具
 # ==============================================================================
 def inject_mobile_v11_css() -> None:
-    """注入 V11 籌碼K線 × 三竹股市高對比行動版面 CSS（相容全站 Light Theme 與 Material 圖示）."""
+    """注入 V11 行動高對比版面 CSS（相容全站 Light Theme 與 Material 圖示）."""
     st.markdown(
         """
         <style>
@@ -123,7 +123,7 @@ def inject_mobile_v11_css() -> None:
             font-variant-numeric: tabular-nums;
         }
 
-        /* === 潔淨高對比 FinTech 卡片系統 === */
+        /* === 潔淨高對比行動金融卡片系統 === */
         .v11-disclaimer {
             background: rgba(245, 158, 11, 0.11);
             border: 1px solid rgba(245, 158, 11, 0.36);
@@ -191,7 +191,7 @@ def inject_mobile_v11_css() -> None:
             gap: 8px;
         }
         .v11-pill {
-            font-size: 0.75rem;
+            font-size: 0.74rem;
             font-weight: 700;
             padding: 3px 9px;
             border-radius: 999px;
@@ -221,7 +221,7 @@ def inject_mobile_v11_css() -> None:
         .v11-tag.warn { background: rgba(245,158,11,0.18); color: #FCD34D; border-color: rgba(245,158,11,0.38); }
         .v11-tag.bear { background: rgba(16,185,129,0.18); color: #6EE7B7; border-color: rgba(16,185,129,0.38); }
 
-        /* 通用深色資訊卡片（確保手機閱讀潔淨分明） */
+        /* 通用深色資訊卡片 */
         .v11-card {
             background: #0F172A;
             border: 1px solid #1E293B;
@@ -248,7 +248,7 @@ def inject_mobile_v11_css() -> None:
             color: #94A3B8;
         }
 
-        /* 艾略特波浪三大鐵律清單 */
+        /* 艾略特波浪三大鐵律清單與高風險警訊 */
         .v11-rule-item {
             display: flex;
             align-items: flex-start;
@@ -265,6 +265,18 @@ def inject_mobile_v11_css() -> None:
         .v11-rule-item:last-child { margin-bottom: 0; }
         .v11-rule-ok { border-left: 3px solid #EF4444; }
         .v11-rule-warn { border-left: 3px solid #F59E0B; }
+        .v11-ext-alert {
+            background: rgba(239, 68, 68, 0.16);
+            border: 1px solid rgba(239, 68, 68, 0.45);
+            border-left: 3px solid #EF4444;
+            border-radius: 9px;
+            padding: 7px 10px;
+            margin-top: 7px;
+            font-size: 0.75rem;
+            font-weight: 700;
+            color: #FCA5A5;
+            line-height: 1.45;
+        }
 
         /* 費波那契與修正波測距 2 欄卡片網格 */
         .v11-fib-grid {
@@ -325,7 +337,7 @@ def inject_mobile_v11_css() -> None:
             line-height: 1.5;
         }
 
-        /* 三竹風格：五檔量能與內外盤比 */
+        /* 盤口五檔量能與委買賣比 */
         .v11-io-bar {
             display: flex; height: 9px; border-radius: 999px; overflow: hidden;
             background: #1E293B; margin-bottom: 6px;
@@ -348,7 +360,7 @@ def inject_mobile_v11_css() -> None:
         .v11-bar-bid { height: 100%; background: rgba(239,68,68,0.75); margin-left: auto; }
         .v11-bar-ask { height: 100%; background: rgba(16,185,129,0.75); }
 
-        /* 三竹風格：逐筆／分時成交明細 */
+        /* 逐筆／分時成交明細 */
         .v11-tick-row {
             display: flex; justify-content: space-between; align-items: center;
             font-size: 0.75rem; padding: 5px 4px; border-bottom: 1px solid rgba(30,41,59,0.65);
@@ -361,7 +373,7 @@ def inject_mobile_v11_css() -> None:
             border-radius: 5px;
         }
 
-        /* 籌碼K線風格：自選股雙排緊湊卡片 */
+        /* 自選股雙排緊湊卡片 */
         .v11-wl-card {
             display: flex; align-items: center; justify-content: space-between; gap: 8px;
             background: #0F172A; border: 1px solid #1E293B; border-radius: 12px;
@@ -458,7 +470,7 @@ def _refresh_ticks_if_due(
 
 
 # ==============================================================================
-# 二、 V11 核心演算法：艾略特波浪三大鐵律 × 費波那契與修正波測距 × 三維度校驗
+# 二、 V11 強化核心引擎：三大定律（艾略特波浪）× 費波與修正測距 × 三維度共振
 # ==============================================================================
 def _detect_zigzag_pivots(df: pd.DataFrame, reversal_pct: float = 5.0) -> list[dict[str, Any]]:
     """以客觀百分比轉折演算法（ZigZag）提取波段高低轉折點."""
@@ -533,7 +545,21 @@ def _detect_zigzag_pivots(df: pd.DataFrame, reversal_pct: float = 5.0) -> list[d
     return pivots
 
 
-def _evaluate_3d_indicators(df: pd.DataFrame) -> dict[str, Any]:
+def _segment_avg_volume(df: pd.DataFrame, idx_start: int, idx_end: int) -> float | None:
+    """計算指定波段區間之平均成交量（用於檢驗第 3 浪最大量能與第 5 浪／B 浪量價背離）."""
+    vol_col = "volume_lots" if "volume_lots" in df.columns else ("volume" if "volume" in df.columns else None)
+    if not vol_col:
+        return None
+    s = max(0, min(idx_start, idx_end))
+    e = min(len(df) - 1, max(idx_start, idx_end))
+    seg = pd.to_numeric(df[vol_col].iloc[s : e + 1], errors="coerce").dropna()
+    return float(seg.mean()) if len(seg) > 0 else None
+
+
+def _evaluate_3d_indicators(
+    df: pd.DataFrame,
+    wave_vol_note: str = "",
+) -> dict[str, Any]:
     """均線（MA）× 量能（Volume）× MACD 三維度交叉校驗引擎."""
     last = df.iloc[-1]
     close = float(last["close"])
@@ -544,14 +570,19 @@ def _evaluate_3d_indicators(df: pd.DataFrame) -> dict[str, Any]:
     ma60 = float(last["ma60"]) if ("ma60" in df.columns and pd.notna(last["ma60"])) else None
 
     if ma5 is not None and ma20 is not None and ma60 is not None:
+        ma20_gap = ((close - ma20) / max(ma20, 0.01)) * 100.0
         if close > ma5 > ma20 > ma60:
-            ma_state, ma_tone, ma_detail = "完美多頭排列", "bull", f"價 {close:.1f} > 5MA({ma5:.1f}) > 20MA({ma20:.1f}) > 60MA({ma60:.1f})"
+            ma_state, ma_tone = "多頭排列", "bull"
+            ma_detail = f"價 {close:.1f} > 5MA({ma5:.1f}) > 20MA({ma20:.1f}) > 60MA({ma60:.1f})｜月線乖離 {ma20_gap:+.1f}%"
         elif close >= ma20:
-            ma_state, ma_tone, ma_detail = "站穩月線偏多", "bull", f"現價站於 20MA({ma20:.1f}) 上方，短中線防守穩健"
+            ma_state, ma_tone = "站穩月線", "bull"
+            ma_detail = f"現價站於 20MA({ma20:.1f}) 上方（乖離 {ma20_gap:+.1f}%），短中線具支撐"
         elif close < ma5 < ma20 < ma60:
-            ma_state, ma_tone, ma_detail = "空頭蓋頭壓抑", "bear", f"價 {close:.1f} < 5MA({ma5:.1f}) < 20MA({ma20:.1f}) < 60MA({ma60:.1f})"
+            ma_state, ma_tone = "空頭蓋頭", "bear"
+            ma_detail = f"價 {close:.1f} < 5MA({ma5:.1f}) < 20MA({ma20:.1f}) < 60MA({ma60:.1f})｜月線乖離 {ma20_gap:+.1f}%"
         else:
-            ma_state, ma_tone, ma_detail = "均線反壓整理", "warn", f"位於 20MA({ma20:.1f}) 下方整理，待帶量站回"
+            ma_state, ma_tone = "月線反壓", "warn"
+            ma_detail = f"位於 20MA({ma20:.1f}) 下方整理（乖離 {ma20_gap:+.1f}%），待帶量站回"
     elif ma20 is not None:
         if close >= ma20:
             ma_state, ma_tone, ma_detail = "站上月線", "bull", f"現價高於 20MA({ma20:.1f})，季線暖機中"
@@ -560,23 +591,29 @@ def _evaluate_3d_indicators(df: pd.DataFrame) -> dict[str, Any]:
     else:
         ma_state, ma_tone, ma_detail = "★待核對", "warn", "均線歷史樣本不足"
 
-    # 2. 量能結構 (5D / 20D 均量比)
+    # 2. 量能結構 (5D / 20D 均量比 + 波段量能特徵)
     vol_col = "volume_lots" if "volume_lots" in df.columns else ("volume" if "volume" in df.columns else None)
     if vol_col and len(df) >= 20:
         vols = pd.to_numeric(df[vol_col], errors="coerce").fillna(0.0)
         v5 = float(vols.tail(5).mean())
         v20 = float(vols.tail(20).mean())
         v_ratio = (v5 / v20) if v20 > 0 else 1.0
+        extra_v = f"｜{wave_vol_note}" if wave_vol_note else ""
         if v_ratio >= 1.2:
-            vol_state, vol_tone, vol_detail = f"量能增溫 {v_ratio:.2f}x", "bull", "近 5 日均量高於 20 日均量 20% 以上，資金活絡"
+            vol_state, vol_tone = f"量能增溫 {v_ratio:.2f}x", "bull"
+            vol_detail = f"5D 均量高於 20D 均量 20% 以上，資金活絡{extra_v}"
         elif v_ratio <= 0.78:
-            vol_state, vol_tone, vol_detail = f"量縮整理 {v_ratio:.2f}x", "warn", "量能萎縮：若為回測屬籌碼惜售，若為反彈防無量誘多"
+            vol_state, vol_tone = f"量縮整理 {v_ratio:.2f}x", "warn"
+            vol_detail = f"量能萎縮：回測屬惜售、反彈須防無量假反彈{extra_v}"
         else:
-            vol_state, vol_tone, vol_detail = f"量能溫和 {v_ratio:.2f}x", "info", "5 日與 20 日均量平衡，籌碼換手穩定"
+            vol_state, vol_tone = f"量能溫和 {v_ratio:.2f}x", "info"
+            vol_detail = f"5D 與 20D 均量平衡，籌碼換手穩定{extra_v}"
     else:
         vol_state, vol_tone, vol_detail = "★待核對", "warn", "成交量序列不足"
 
     # 3. MACD 動能與頂底背離偵測
+    top_div_flag = False
+    bot_div_flag = False
     if "osc" in df.columns and df["osc"].notna().sum() >= 15:
         osc_s = pd.to_numeric(df["osc"], errors="coerce").dropna()
         osc_now = float(osc_s.iloc[-1])
@@ -595,23 +632,25 @@ def _evaluate_3d_indicators(df: pd.DataFrame) -> dict[str, Any]:
             prev_osc_lo = float(df["osc"].iloc[-25:-10].min())
 
             if rec_hi > prev_hi * 1.005 and rec_osc_hi < prev_osc_hi * 0.85:
-                div_note = "｜⚠️ 偵測高檔頂背離（第 5 浪末段警訊）"
+                top_div_flag = True
+                div_note = "｜⚠️ 高檔頂背離警訊（推動末段反轉徵兆）"
             elif rec_lo < prev_lo * 0.995 and rec_osc_lo > prev_osc_lo * 0.85 and prev_osc_lo < 0:
-                div_note = "｜💡 偵測低檔底背離（修正 C 浪尾聲特徵）"
+                bot_div_flag = True
+                div_note = "｜💡 低檔底背離跡象（修正尾聲止跌訊號）"
 
         dif_txt = f"DIF {dif_now:+.2f}、" if dif_now is not None else ""
         if osc_now > 0 and osc_now >= osc_prev:
-            macd_state, macd_tone = "紅柱擴大", "bull"
-            macd_detail = f"{dif_txt}OSC {osc_now:+.2f} 翻揚，攻擊動能順勢{div_note}"
+            macd_state, macd_tone = "紅柱擴大", ("warn" if top_div_flag else "bull")
+            macd_detail = f"{dif_txt}OSC {osc_now:+.2f} 翻揚，多方動能延續{div_note}"
         elif osc_now > 0:
             macd_state, macd_tone = "紅柱收斂", "warn"
-            macd_detail = f"{dif_txt}OSC {osc_now:+.2f} 動能趨緩，防第 4 浪或高檔震盪{div_note}"
+            macd_detail = f"{dif_txt}OSC {osc_now:+.2f} 動能趨緩，防浪 4 回檔或高檔震盪{div_note}"
         elif osc_now < 0 and osc_now > osc_prev:
-            macd_state, macd_tone = "綠柱收斂", "warn"
-            macd_detail = f"{dif_txt}OSC {osc_now:+.2f} 跌勢收斂，觀察止跌轉折{div_note}"
+            macd_state, macd_tone = "綠柱收斂", ("info" if bot_div_flag else "warn")
+            macd_detail = f"{dif_txt}OSC {osc_now:+.2f} 跌勢收斂，觀察止跌確認{div_note}"
         else:
             macd_state, macd_tone = "綠柱擴大", "bear"
-            macd_detail = f"{dif_txt}OSC {osc_now:+.2f} 空方動能延續，嚴禁接刀{div_note}"
+            macd_detail = f"{dif_txt}OSC {osc_now:+.2f} 空方動能增強，嚴禁接刀{div_note}"
     else:
         macd_state, macd_tone, macd_detail = "★待核對", "warn", "MACD 資料不足"
 
@@ -619,6 +658,8 @@ def _evaluate_3d_indicators(df: pd.DataFrame) -> dict[str, Any]:
         "ma": {"state": ma_state, "tone": ma_tone, "detail": ma_detail},
         "volume": {"state": vol_state, "tone": vol_tone, "detail": vol_detail},
         "macd": {"state": macd_state, "tone": macd_tone, "detail": macd_detail},
+        "top_divergence": top_div_flag,
+        "bottom_divergence": bot_div_flag,
     }
 
 
@@ -626,7 +667,7 @@ def analyze_elliott_wave_v11(
     history_df: pd.DataFrame | None,
     reversal_pct: float = 5.0,
 ) -> dict[str, Any]:
-    """V11 艾略特波浪三大鐵律 × 費波那契與修正波測距 × 三維度共振分析引擎."""
+    """V11 強化引擎：艾略特波浪三大鐵律 × 延伸／末段警戒 × 費波與修正測距 × 三維度共振."""
     if history_df is None or history_df.empty or len(history_df) < 25:
         return {
             "has_data": False,
@@ -647,74 +688,166 @@ def analyze_elliott_wave_v11(
         }
 
     pivots = _detect_zigzag_pivots(df, reversal_pct=reversal_pct)
-    cross = _evaluate_3d_indicators(df)
     last_close = float(df["close"].iloc[-1])
 
     if len(pivots) < 4:
+        cross_pre = _evaluate_3d_indicators(df)
         return {
             "has_data": False,
-            "reason": f"★待核對：在 {reversal_pct:.1f}% 轉折門檻下僅偵測到 {len(pivots)} 個轉折點，建議切換較低靈敏度（3.5%）觀察。",
-            "cross_check": cross,
+            "reason": f"★待核對：在 {reversal_pct:.1f}% 轉折門檻下僅偵測到 {len(pivots)} 個轉折點，建議切換短波 3.5% 觀察。",
+            "cross_check": cross_pre,
         }
 
     labeled_pivots: list[dict[str, Any]] = []
     cardinal_rules: list[tuple[str, bool]] = []
     fib_targets: list[dict[str, Any]] = []
+    extension_alert: str = ""
+    wave_vol_note: str = ""
 
     def _mk_fib(label: str, price: float, role: str) -> dict[str, Any]:
         px = round(max(0.01, float(price)), 2)
         gap_pct = round(((px - last_close) / max(last_close, 0.01)) * 100.0, 2)
         return {"label": label, "price": px, "gap_pct": gap_pct, "role": role}
 
-    # 1. 優先檢核最近 6 轉折是否符合「推動波 0-1-2-3-4-5」
-    impulse_matched = False
+    matched_6 = False
     if len(pivots) >= 6:
         w = pivots[-6:]
-        if [p["kind"] for p in w] == ["L", "H", "L", "H", "L", "H"]:
+        kinds6 = [p["kind"] for p in w]
+
+        # (A) 多頭 5 浪推動波（L-H-L-H-L-H）：多頭三大鐵律 + 延伸浪 + 第 5 浪反轉警戒
+        if kinds6 == ["L", "H", "L", "H", "L", "H"]:
             p0, p1, p2, p3, p4, p5 = [p["price"] for p in w]
             len1 = p1 - p0
             len3 = p3 - p2
             len5 = p5 - p4
             r1 = p2 > p0
-            r2 = len3 >= min(len1, len5) and len3 > 0
+            r2 = len3 >= min(len1, len5) and len3 > 0 and p3 > p1
             r3 = p4 > p1
             if r1 and r2 and len1 > 0:
-                impulse_matched = True
+                matched_6 = True
                 for pt, lb in zip(w, ["0", "1", "2", "3", "4", "5"]):
                     labeled_pivots.append({**pt, "wave_label": lb})
 
                 w2_ret = ((p1 - p2) / len1) * 100.0
                 w3_ext = len3 / len1
+                w4_ret = ((p3 - p4) / max(len3, 0.01)) * 100.0
+                w5_vs_w1 = len5 / len1
+                w1_to_w3 = max(p3 - p0, 0.01)
                 total_span = max(p5 - p0, 0.01)
 
+                # 波段量能校驗：比較第 3 浪主升均量 vs 第 5 浪末段均量
+                v_w3 = _segment_avg_volume(df, w[2]["idx"], w[3]["idx"])
+                v_w5 = _segment_avg_volume(df, w[4]["idx"], w[5]["idx"])
+                if v_w3 and v_w5:
+                    if v_w5 < v_w3 * 0.85:
+                        wave_vol_note = "浪 5 均量低於浪 3（量價背離警示）"
+                    elif v_w5 > v_w3 * 1.15:
+                        wave_vol_note = "浪 5 爆量延伸（防高檔過熱反轉）"
+                    else:
+                        wave_vol_note = "浪 3～浪 5 量能維持高檔換手"
+
                 cardinal_rules = [
-                    (f"鐵律 1（浪 2 不破起點）：浪 2 回撤 {w2_ret:.1f}%，低點 {p2:.1f} > 起點 {p0:.1f}", r1),
-                    (f"鐵律 2（浪 3 非最短浪）：浪 3 幅度為浪 1 之 {w3_ext:.2f} 倍（主升動能達標）", r2),
                     (
-                        f"鐵律 3（浪 4 不重疊浪 1）：浪 4 低點 {p4:.1f} {'高於' if r3 else '微幅重疊'} 浪 1 高點 {p1:.1f}",
+                        f"多頭鐵律 1（浪 2 不破浪 1 起點）：回撤 {w2_ret:.1f}%（常態 38.2%～78.6%），低點 {p2:.1f} > 起點 {p0:.1f}",
+                        r1,
+                    ),
+                    (
+                        f"多頭鐵律 2（浪 3 非最短且過浪 1 高）：浪 3 為浪 1 之 {w3_ext:.2f}×（{'主升延伸成立' if w3_ext >= 1.618 else '標準推進'}）",
+                        r2,
+                    ),
+                    (
+                        f"多頭鐵律 3（浪 4 不重疊浪 1 頂）：浪 4 回檔浪 3 之 {w4_ret:.1f}%，低點 {p4:.1f} {'未重疊' if r3 else '微幅重疊'} {p1:.1f}",
                         r3,
                     ),
                 ]
+
+                # 條件式第 5 浪費波滿足點 + 回檔支撐（依浪 3 是否達 1.618×浪 1 分流）
+                if w3_ext >= 1.618:
+                    w5_t1_lbl, w5_t1_px = "浪 5 = 1.000×浪 1 滿足", p4 + len1 * 1.000
+                    w5_t2_lbl, w5_t2_px = "浪 5 = 1.618×浪 1 延伸", p4 + len1 * 1.618
+                else:
+                    w5_t1_lbl, w5_t1_px = "浪 5 = 0.618×(浪1~3)", p4 + w1_to_w3 * 0.618
+                    w5_t2_lbl, w5_t2_px = "浪 5 = 1.000×(浪1~3)", p4 + w1_to_w3 * 1.000
+
                 fib_targets = [
-                    _mk_fib("0.382 淺回檔支撐", p5 - total_span * 0.382, "支撐"),
-                    _mk_fib("0.500 中軸強支撐", p5 - total_span * 0.500, "支撐"),
-                    _mk_fib("0.618 黃金分割底線", p5 - total_span * 0.618, "防守"),
-                    _mk_fib("1.618 延伸測距目標", p4 + len1 * 1.618, "壓力"),
+                    _mk_fib(w5_t1_lbl, w5_t1_px, "滿足點"),
+                    _mk_fib(w5_t2_lbl, w5_t2_px, "延伸目標"),
+                    _mk_fib("0.382 回檔第一支撐", p5 - total_span * 0.382, "支撐"),
+                    _mk_fib("0.618 黃金分割防線", p5 - total_span * 0.618, "防守"),
                 ]
-                wave_type = "推動波 1-2-3-4-5"
-                wave_stage = "第 5 浪末段（高檔防修正 A 浪）"
-                wave_tone = "bull" if cross["macd"]["tone"] != "bear" else "warn"
+
+                if len5 > len3 or w5_vs_w1 >= 1.618:
+                    extension_alert = (
+                        f"⚠️ 末段延伸高檔反轉警戒：第 5 浪幅度達浪 1 之 {w5_vs_w1:.2f}×，已進入末段高乖離延伸區；"
+                        f"前段漲幅愈陡峭、後續 A-B-C 修正力道愈猛烈，嚴禁追高並應嚴守防守線。"
+                    )
+                elif w3_ext >= 1.618:
+                    extension_alert = (
+                        f"📌 主升延伸浪特徵：第 3 浪已達浪 1 之 {w3_ext:.2f}× 強勢延伸，進入第 5 浪後宜留意動能鈍化與獲利保護。"
+                    )
+
+                wave_type = "多頭推動 1-2-3-4-5"
+                wave_stage = "第 5 浪末段（高檔防 A 浪修正）"
+                wave_tone = "warn" if (len5 > len3 or w5_vs_w1 >= 1.618) else "bull"
                 primary_read = (
-                    f"走勢形成 5 波推動輪廓（{p0:.1f} → {p5:.1f}）。"
-                    f"推動末段宜觀察量能續航與 MACD 頂背離訊號，切忌高檔追價。"
+                    f"完成 5 浪多頭推進輪廓（{p0:.1f} → {p5:.1f}），浪 2 回撤 {w2_ret:.1f}%、浪 4 回撤 {w4_ret:.1f}%。"
+                    f"末段應優先檢核量能與 MACD 頂背離，切忌高檔追單。"
                 )
                 alt_read = (
-                    "若後續帶量再創新高且均線發散，當前可能屬第 3 浪延長子浪；"
-                    "若有效跌破第 4 浪低點，則轉入 A-B-C 修正循環。"
+                    f"若放量續創高且均線發散，當前可能屬第 3 浪內部延伸子浪；若帶量跌破浪 4 低點 {p4:.1f}，則確認進入 A-B-C 修正循環。"
                 )
 
-    # 2. 若非完整 5 波，檢核最近 4 轉折（修正波 A-B-C 或 推動初段 1-2-3）
-    if not impulse_matched:
+        # (B) 空頭 5 浪下跌推動波（H-L-H-L-H-L）：空頭三大鐵律
+        elif kinds6 == ["H", "L", "H", "L", "H", "L"]:
+            p0, p1, p2, p3, p4, p5 = [p["price"] for p in w]
+            d1 = p0 - p1
+            d3 = p2 - p3
+            d5 = p4 - p5
+            br1 = p2 < p0                                    # 空頭鐵律 1：浪 2 反彈不超過浪 1 起點
+            br2 = d3 >= min(d1, d5) and d3 > 0 and p3 < p1   # 空頭鐵律 2：浪 3 非最短且破浪 1 低點
+            br3 = p4 < p1                                    # 空頭鐵律 3：浪 4 反彈高點不重疊浪 1 低點
+            if br1 and br2 and d1 > 0:
+                matched_6 = True
+                for pt, lb in zip(w, ["0", "1", "2", "3", "4", "5"]):
+                    labeled_pivots.append({**pt, "wave_label": lb})
+
+                b2_ret = ((p2 - p1) / d1) * 100.0
+                b3_ext = d3 / d1
+                tot_drop = max(p0 - p5, 0.01)
+
+                v_w3 = _segment_avg_volume(df, w[2]["idx"], w[3]["idx"])
+                v_w5 = _segment_avg_volume(df, w[4]["idx"], w[5]["idx"])
+                if v_w3 and v_w5 and v_w5 < v_w3 * 0.85:
+                    wave_vol_note = "空頭浪 5 量能遞減（賣壓初見緩和跡象）"
+
+                cardinal_rules = [
+                    (f"空頭鐵律 1（浪 2 反彈小於浪 1）：反彈 {b2_ret:.1f}%，高點 {p2:.1f} < 起點 {p0:.1f}", br1),
+                    (f"空頭鐵律 2（浪 3 非最短跌浪）：浪 3 跌幅為浪 1 之 {b3_ext:.2f}× 且破前低 {p1:.1f}", br2),
+                    (f"空頭鐵律 3（浪 4 不重疊浪 1 低）：浪 4 高點 {p4:.1f} {'低於' if br3 else '重疊'} 浪 1 低點 {p1:.1f}", br3),
+                ]
+                fib_targets = [
+                    _mk_fib("浪 4 前高（反彈第一壓）", p4, "壓力"),
+                    _mk_fib("0.382 跌深反彈目標", p5 + tot_drop * 0.382, "反彈測距"),
+                    _mk_fib("0.500 中軸反壓", p5 + tot_drop * 0.500, "壓力"),
+                    _mk_fib("浪 5 低點（破底防線）", p5, "防守"),
+                ]
+                extension_alert = (
+                    "🛡️ 空頭 5 浪結構防禦提示：目前處於下跌推動結構尾段，系統嚴守不做空與不接急跌刀原則；"
+                    "須待帶量站回月線且 MACD 底背離確認，方可視為修正反彈波啟動。"
+                )
+                wave_type = "空頭推動 1-2-3-4-5"
+                wave_stage = "下跌第 5 浪末段（現金防禦・等止跌）"
+                wave_tone = "bear"
+                primary_read = (
+                    f"走勢呈現 5 浪下跌推動（{p0:.1f} → {p5:.1f}），浪 3 跌幅達浪 1 之 {b3_ext:.2f}×。"
+                    f"短線維持高現金防禦水位，觀察低檔量縮與底背離是否浮現。"
+                )
+                alt_read = (
+                    f"若止跌並帶量站回浪 4 高點 {p4:.1f}，有望展開三波反彈修正；若再帶量破低 {p5:.1f}，則跌勢延長。"
+                )
+
+    # (C) 若非 6 點完整 5 浪，檢核最近 4 轉折（修正波 A-B-C 或 推動初段 1-2-3）
+    if not matched_6:
         w4 = pivots[-4:]
         kinds4 = [p["kind"] for p in w4]
 
@@ -724,30 +857,58 @@ def analyze_elliott_wave_v11(
             b_ret_pct = ((pB - pA) / a_drop) * 100.0
             c_mult = (pB - pC) / a_drop
             c_below_a = pC < pA
+            expanded_flat = pB > p0
             for pt, lb in zip(w4, ["0", "A", "B", "C"]):
                 labeled_pivots.append({**pt, "wave_label": lb})
 
+            v_a = _segment_avg_volume(df, w4[0]["idx"], w4[1]["idx"])
+            v_b = _segment_avg_volume(df, w4[1]["idx"], w4[2]["idx"])
+            if v_a and v_b and v_b < v_a * 0.9:
+                wave_vol_note = "B 浪反彈量能小於 A 浪（提防假反彈陷阱）"
+
+            b_rule_txt = (
+                f"擴大平台修正：B 浪達 A 浪 {b_ret_pct:.1f}%（突破起點 {p0:.1f} 後反轉，常落於 127.2%～138.2%）"
+                if expanded_flat
+                else f"B 浪反彈測距：反彈至 {pB:.1f}，收復 A 浪 {b_ret_pct:.1f}%（常態 38.2%～78.6%）"
+            )
             cardinal_rules = [
-                (f"修正律 1（A 浪初跌確認）：高點 {p0:.1f} 修正至 {pA:.1f}（幅 {-(a_drop/max(p0,0.01))*100:.1f}%）", True),
-                (f"修正律 2（B 浪反彈測距）：反彈至 {pB:.1f}，收復 A 浪 {b_ret_pct:.1f}%（常態 38.2%～61.8%）", 25.0 <= b_ret_pct <= 85.0),
-                (f"修正律 3（C 浪延續／轉折）：C 浪達 A 浪 {c_mult:.2f}x（{'已破 A 浪低點' if c_below_a else '暫守 A 浪前低'}）", not c_below_a),
+                (f"修正律 1（A 浪初跌基準）：高點 {p0:.1f} 修正至 {pA:.1f}（幅 {-(a_drop/max(p0,0.01))*100:.1f}%）", True),
+                (f"修正律 2（{b_rule_txt}）", (38.2 <= b_ret_pct <= 78.6) and (not expanded_flat)),
+                (
+                    f"修正律 3（C 浪延續／轉折）：目前 C 浪達 A 浪 {c_mult:.2f}×（{'已破 A 浪低點' if c_below_a else '暫守 A 浪前低'}）",
+                    not c_below_a,
+                ),
             ]
-            fib_targets = [
-                _mk_fib("B 浪反彈頸線（翻多確認）", pB, "壓力"),
-                _mk_fib("A 浪前低（破底防線）", pA, "防守"),
-                _mk_fib("C = 0.618×A 淺測距", pB - a_drop * 0.618, "測距"),
-                _mk_fib("C = 1.000×A 等幅測距", pB - a_drop * 1.000, "測距"),
-            ]
-            wave_type = "修正波 A-B-C"
-            wave_stage = "C 浪測底段（等待止跌轉折）" if c_below_a else "A-B 後整理（觀察延續或築底）"
-            wave_tone = "bear" if cross["ma"]["tone"] == "bear" else "warn"
+            if c_mult > 1.0:
+                fib_targets = [
+                    _mk_fib("B 浪反彈頸線（翻多確認）", pB, "壓力"),
+                    _mk_fib("A 浪前低（反壓檢視）", pA, "壓力"),
+                    _mk_fib("C = 1.382×A 延伸測距", pB - a_drop * 1.382, "測距"),
+                    _mk_fib("C = 1.618×A 極限測距", pB - a_drop * 1.618, "警戒"),
+                ]
+            else:
+                fib_targets = [
+                    _mk_fib("B 浪反彈頸線（翻多確認）", pB, "壓力"),
+                    _mk_fib("A 浪前低（破底防線）", pA, "防守"),
+                    _mk_fib("C = 0.618×A 淺測距", pB - a_drop * 0.618, "測距"),
+                    _mk_fib("C = 1.000×A 等幅測距", pB - a_drop * 1.000, "測距"),
+                ]
+
+            if c_below_a or c_mult >= 0.95:
+                extension_alert = (
+                    "🛡️ C 浪修正風險提醒：波浪 C 常見等幅（1.0×A）甚至延伸至 1.382×～1.618×A；"
+                    "此時最高紀律為保留防禦現金，靜待帶量站回月線再行評估。"
+                )
+
+            wave_type = "擴大修正波 A-B-C" if expanded_flat else "修正波 A-B-C"
+            wave_stage = "C 浪測底段（保留現金・等止跌）" if c_below_a else "A-B 後整理（觀察延續或築底）"
+            wave_tone = "bear" if c_below_a else "warn"
             primary_read = (
-                f"呈現「A 浪初跌（{p0:.1f}→{pA:.1f}）→ B 浪反彈（{pB:.1f}）→ C 浪測驗（{pC:.1f}）」三波修正結構；"
-                f"未帶量站回月線與 B 浪頸線前，嚴守現金防禦、不猜底接刀。"
+                f"呈現「A 浪初跌（{p0:.1f}→{pA:.1f}）→ B 浪反彈（{pB:.1f}）→ C 浪觀察（{pC:.1f}）」三波修正結構；"
+                f"未站回月線與 B 浪頸線前不猜底接刀。"
             )
             alt_read = (
-                f"若放量站穩 B 浪高點 {pB:.1f} 且 MACD 翻紅，修正可能提前結束轉入第 1 浪；"
-                f"若帶量跌破 A 浪低點 {pA:.1f}，則留意往 C = 1.0×A 等幅測距延伸。"
+                f"若帶量站穩 B 浪高點 {pB:.1f} 且 MACD 翻紅，修正可能提前結束；若續破 {pA:.1f}，則留意 1.0×A～1.618×A 測距。"
             )
         else:
             p0, p1, p2, p3 = [p["price"] for p in w4]
@@ -760,67 +921,83 @@ def analyze_elliott_wave_v11(
                 for pt, lb in zip(w4, ["0", "1", "2", "3"]):
                     labeled_pivots.append({**pt, "wave_label": lb})
                 w3_ext = (p3 - p2) / leg1
+
+                v_w1 = _segment_avg_volume(df, w4[0]["idx"], w4[1]["idx"])
+                v_w3 = _segment_avg_volume(df, w4[2]["idx"], w4[3]["idx"])
+                if v_w1 and v_w3 and v_w3 >= v_w1 * 1.1:
+                    wave_vol_note = "浪 3 均量高於浪 1（主升量能確認）"
+
                 cardinal_rules = [
-                    (f"鐵律 1（浪 2 守起點）：浪 2 回撤 {ret2_pct:.1f}%，低點 {p2:.1f} > 起點 {p0:.1f}", True),
-                    (f"鐵律 2（浪 3 動能推進）：突破浪 1 高點 {p1:.1f}，目前延伸 {w3_ext:.2f} 倍", w3_ext >= 1.0),
-                    (f"鐵律 3（浪 4 預警線）：未來若回檔，不應有效跌破浪 1 高點 {p1:.1f}", last_close >= p1),
+                    (f"多頭鐵律 1（浪 2 守起點）：浪 2 回撤 {ret2_pct:.1f}%（常態 38.2%～78.6%），低點 {p2:.1f} > 起點 {p0:.1f}", True),
+                    (f"多頭鐵律 2（浪 3 主升推進）：突破浪 1 高點 {p1:.1f}，已達浪 1 之 {w3_ext:.2f}×", w3_ext >= 1.0),
+                    (f"多頭鐵律 3（浪 4 預警底線）：後續拉回不可有效跌破浪 1 高點 {p1:.1f}", last_close >= p1),
                 ]
                 fib_targets = [
-                    _mk_fib("浪 1 頸線（關鍵不可破）", p1, "防守"),
-                    _mk_fib("0.382 強勢回測位", p3 - (p3 - p2) * 0.382, "支撐"),
-                    _mk_fib("1.272 浪 3 目標測距", p2 + leg1 * 1.272, "目標"),
-                    _mk_fib("1.618 主升黃金目標", p2 + leg1 * 1.618, "目標"),
+                    _mk_fib("浪 1 頸線（不可重疊防線）", p1, "防守"),
+                    _mk_fib("0.382 浪 4 常見回測位", p3 - (p3 - p2) * 0.382, "支撐"),
+                    _mk_fib("1.618×浪 1 主升滿足點", p2 + leg1 * 1.618, "滿足點"),
+                    _mk_fib("2.618×浪 1 強勢延伸", p2 + leg1 * 2.618, "延伸目標"),
                 ]
-                wave_type = "推動波進行中 1-2-3"
+                if w3_ext >= 1.618:
+                    extension_alert = (
+                        f"🚀 主升延伸波偵測：第 3 浪已達浪 1 之 {w3_ext:.2f}×，趨勢動能強勁；"
+                        f"勿追高乖離，拉回測 0.236～0.382 支撐且守住 {p1:.1f} 較具風報比。"
+                    )
+                wave_type = "多頭推動中 1-2-3"
                 wave_stage = "第 3 浪主升段（順勢追蹤量價）"
                 wave_tone = "bull"
                 primary_read = (
-                    f"底底高且突破前高（{p0:.1f}→{p1:.1f}→{p2:.1f}→{p3:.1f}），具備第 3 浪推進雛形；"
-                    f"後續緊盯成交量能否放大配合，並以 {p1:.1f} 為波段結構防線。"
+                    f"低點墊高且突破前高（{p0:.1f}→{p1:.1f}→{p2:.1f}→{p3:.1f}），具備第 3 浪主升雛形；"
+                    f"以浪 1 頸線 {p1:.1f} 作為結構不可重疊防線。"
                 )
                 alt_read = (
-                    "若突破前高後隨即量縮跌破頸線，需防範其實是大型平台整理中的不規則 B 浪反彈。"
+                    "若突破前高後隨即量縮跌破頸線，須防範為大型修正中的不規則 B 浪反彈。"
                 )
             else:
                 for pt, lb in zip(w4, ["0", "A", "B", "B'"]):
                     labeled_pivots.append({**pt, "wave_label": lb})
                 hi_box = max(p1, p3)
                 lo_box = min(p0, p2)
-                mid_box = (hi_box + lo_box) / 2.0
+                span_box = max(hi_box - lo_box, 0.01)
                 cardinal_rules = [
-                    (f"結構檢核 1（前高壓力）：反彈高點 {p3:.1f} 受制於前高 {p1:.1f}", not higher_high),
-                    (f"結構檢核 2（下檔測驗）：回檔低點 {p2:.1f} 對照前低 {p0:.1f}", higher_low),
-                    ("結構檢核 3（方向確認）：待放量突破箱頂或跌破箱底再定調", cross["ma"]["tone"] == "bull"),
+                    (f"結構檢核 1（前高壓制）：反彈高點 {p3:.1f} 受制於前高 {p1:.1f}", not higher_high),
+                    (f"結構檢核 2（下檔支撐）：低點 {p2:.1f} 對照前低 {p0:.1f}", higher_low),
+                    ("結構檢核 3（區間表態）：待帶量突破箱頂或跌破箱底再定方向", False),
                 ]
                 fib_targets = [
-                    _mk_fib("箱型上緣（突破轉強）", hi_box, "壓力"),
-                    _mk_fib("0.500 區間中軸", mid_box, "支撐"),
-                    _mk_fib("0.618 偏弱警戒位", hi_box - (hi_box - lo_box) * 0.618, "防守"),
+                    _mk_fib("箱型上緣（轉強確認）", hi_box, "壓力"),
+                    _mk_fib("0.382 區間上軸", hi_box - span_box * 0.382, "壓力"),
+                    _mk_fib("0.618 偏弱警戒位", hi_box - span_box * 0.618, "防守"),
                     _mk_fib("箱型下緣（破底防線）", lo_box, "防守"),
                 ]
                 wave_type = "區間修正／反彈波"
-                wave_stage = "箱型收斂整理（等待方向表態）"
+                wave_stage = "箱型收斂整理（等待表態）"
                 wave_tone = "warn"
                 primary_read = (
-                    f"高低點尚未展開明確 5 波單邊推進，偏向修正後反彈與區間拉鋸；"
-                    f"以箱頂 {hi_box:.1f} 與箱底 {lo_box:.1f} 作為後續延續或轉折分水嶺。"
+                    f"高低點尚未展開明確 5 波單邊推進，偏向修正反彈與區間拉鋸；"
+                    f"以箱頂 {hi_box:.1f} 與箱底 {lo_box:.1f} 為後續延續或轉折分水嶺。"
                 )
                 alt_read = (
-                    "不同級別下可視為大第 4 浪收斂三角形或下跌中繼 B 浪，切忌在區間中段追高殺低。"
+                    "不同級別下可視為第 4 浪收斂整理或下跌中繼 B 浪，區間中段宜減少動作。"
                 )
 
-    # 三維度共振計分（0~3）
+    # 三維度交叉校驗（納入波段量能備註）
+    cross = _evaluate_3d_indicators(df, wave_vol_note=wave_vol_note)
     bull_votes = sum(1 for k in ("ma", "volume", "macd") if cross[k]["tone"] == "bull")
     bear_votes = sum(1 for k in ("ma", "volume", "macd") if cross[k]["tone"] == "bear")
-    if wave_tone == "bull" and bull_votes >= 2:
+
+    if cross["top_divergence"] and wave_tone in ("bull", "warn"):
+        resonance_score = "⚠️ 高檔背離警戒"
+        resonance_text = "⚠️ 波浪高檔且 MACD 出現頂背離警訊：嚴禁追高，優先執行移動防守保護。"
+    elif wave_tone == "bull" and bull_votes >= 2:
         resonance_score = f"{bull_votes}/3 偏多共振"
-        resonance_text = f"✅ 三維度確認（{bull_votes}/3 偏多）：波浪推動與均線／量能／MACD 同向共振，仍須嚴守防守線。"
+        resonance_text = f"✅ 三維度確認（{bull_votes}/3 偏多）：波浪推動與均線／量能／MACD 同向共振，嚴守防守線操作。"
     elif wave_tone == "bear" and bear_votes >= 2:
         resonance_score = f"{bear_votes}/3 偏空共振"
-        resonance_text = f"🔻 三維度警示（{bear_votes}/3 偏空）：修正波與均線／MACD 同步偏弱，維持防禦現金、嚴禁接刀。"
+        resonance_text = f"🔻 三維度警示（{bear_votes}/3 偏空）：修正／空頭浪與均線 MACD 同步偏弱，保留防禦現金、嚴禁接刀。"
     else:
         resonance_score = f"多 {bull_votes} / 空 {bear_votes} 分歧"
-        resonance_text = "⚖️ 波浪與客觀三指標出現分歧或整理訊號：以均線位階與 2.0×ATR 防守線為最高紀律依據。"
+        resonance_text = "⚖️ 波浪型態與客觀三指標出現分歧或整理：以月線位階與 2.0×ATR 防守線為最高依據。"
 
     return {
         "has_data": True,
@@ -834,6 +1011,7 @@ def analyze_elliott_wave_v11(
         "wave_tone": wave_tone,
         "primary_read": primary_read,
         "alt_read": alt_read,
+        "extension_alert": extension_alert,
         "cardinal_rules": cardinal_rules,
         "fib_targets": fib_targets,
         "cross_check": cross,
@@ -873,7 +1051,6 @@ def _render_elliott_wave_chart(ew_res: dict[str, Any]) -> None:
         )
     )
 
-    # 全段 ZigZag 淡色背景輪廓
     all_piv = ew_res["pivots"]
     fig.add_trace(
         go.Scatter(
@@ -886,22 +1063,21 @@ def _render_elliott_wave_chart(ew_res: dict[str, Any]) -> None:
         )
     )
 
-    # 疊加關鍵費波那契／修正波測距水平線（精選前 3 條保持手機畫面清爽不雜亂）
     fib_palette = ["#F59E0B", "#38BDF8", "#A78BFA"]
     for idx, f_item in enumerate(ew_res["fib_targets"][:3]):
         c_hex = fib_palette[idx % len(fib_palette)]
+        short_lbl = f_item["label"].split("（")[0]
         fig.add_hline(
             y=f_item["price"],
             line_dash="dot",
             line_color=c_hex,
             line_width=1.1,
-            annotation_text=f"{f_item['label'].split('（')[0]} {f_item['price']:.1f}",
+            annotation_text=f"{short_lbl} {f_item['price']:.1f}",
             annotation_position="top left" if idx % 2 == 0 else "bottom left",
             annotation_font_color=c_hex,
             annotation_font_size=10,
         )
 
-    # 主候選波浪折線與浪號標籤
     wave_color = "#F59E0B" if tone == "warn" else ("#38BDF8" if tone == "bull" else "#C084FC")
     fig.add_trace(
         go.Scatter(
@@ -938,11 +1114,11 @@ def _render_elliott_wave_chart(ew_res: dict[str, Any]) -> None:
 
 
 def _render_elliott_wave_cards(ew_res: dict[str, Any]) -> None:
-    """渲染潔淨三卡版面：三大鐵律 ＋ 費波與修正波測距 ＋ 均線×量能×MACD 三維度."""
+    """渲染手機潔淨三卡：三大鐵律 ＋ 費波與修正波測距 ＋ 均線×量能×MACD 三維度."""
     tone = ew_res["wave_tone"]
     pill_cls = "v11-pill-bull" if tone == "bull" else ("v11-pill-bear" if tone == "bear" else "v11-pill-warn")
 
-    # 卡片 A：艾略特波浪三大鐵律檢核
+    # 卡片 1：艾略特波浪三大鐵律檢核
     rules_html = "".join(
         f'<div class="v11-rule-item {"v11-rule-ok" if ok else "v11-rule-warn"}">'
         f'  <span>{"✅" if ok else "⚠️"}</span>'
@@ -950,20 +1126,26 @@ def _render_elliott_wave_cards(ew_res: dict[str, Any]) -> None:
         f'</div>'
         for txt, ok in ew_res["cardinal_rules"]
     )
+    ext_html = (
+        f'<div class="v11-ext-alert">{ew_res["extension_alert"]}</div>'
+        if ew_res.get("extension_alert")
+        else ""
+    )
     st.markdown(
         f'<div class="v11-card">'
         f'  <div class="v11-card-hdr">'
-        f'    <span>🌊 艾略特波浪三大鐵律檢核</span>'
+        f'    <span>🌊 艾略特波浪三大鐵律</span>'
         f'    <span class="v11-pill {pill_cls}">{ew_res["wave_type"]}</span>'
         f'  </div>'
         f'  <div style="font-size:0.82rem; font-weight:700; color:#F8FAFC; margin-bottom:4px;">位階：{ew_res["wave_stage"]}</div>'
         f'  <div style="font-size:0.75rem; color:#CBD5E1; line-height:1.5; margin-bottom:8px;">{ew_res["primary_read"]}</div>'
         f'  {rules_html}'
+        f'  {ext_html}'
         f'</div>',
         unsafe_allow_html=True,
     )
 
-    # 卡片 B：費波那契與修正波測距
+    # 卡片 2：費波那契與修正波測距
     fib_cells = []
     for f_it in ew_res["fib_targets"]:
         gp = float(f_it["gap_pct"])
@@ -987,7 +1169,7 @@ def _render_elliott_wave_cards(ew_res: dict[str, Any]) -> None:
         unsafe_allow_html=True,
     )
 
-    # 卡片 C：均線 × 量能 × MACD 三維度共振校驗
+    # 卡片 3：均線 × 量能 × MACD 三維度共振校驗
     cross = ew_res["cross_check"]
 
     def _pcls(t: str) -> str:
@@ -1029,7 +1211,7 @@ def _render_elliott_wave_cards(ew_res: dict[str, Any]) -> None:
         f'  </div>'
         f'  <div class="v11-ew-note">'
         f'    <b>🧭 備選數法</b>：{ew_res["alt_read"]}<br>'
-        f'    <b>⚠️ 主觀數浪防呆</b>：波浪起點與子浪劃分具主觀性，請切換靈敏度對照，並務必以均線、量能、MACD 與防守線交叉確認。'
+        f'    <b>⚠️ 客觀防呆</b>：波浪起點與子浪劃分具主觀性，請切換靈敏度對照並以均線、量能、MACD 與防守線為準。'
         f'  </div>'
         f'</div>',
         unsafe_allow_html=True,
@@ -1041,7 +1223,7 @@ def render_elliott_wave_panel(
     key_prefix: str = "v11_ew",
     include_chart: bool = True,
 ) -> None:
-    """對外獨立元件：供標準台美股／期貨診斷頁與行動決策室共用之 V11 波浪三維度分析面板."""
+    """對外獨立技能元件：供標準台美股／期貨診斷頁與行動決策室共用之 V11 波浪三維度分析."""
     inject_mobile_v11_css()
     sens_label = _safe_segmented_control(
         "波浪轉折靈敏度",
@@ -1062,7 +1244,7 @@ def render_elliott_wave_panel(
 
 
 # ==============================================================================
-# 三、 籌碼K線 × 三竹股市 行動視覺元件（雷達卡 / 主副圖 / 五檔 / 逐筆 / 自選 / 族群）
+# 三、 行動視覺元件（防線雷達 / 主副雙層圖 / 盤口五檔 / 逐筆大單 / 自選卡 / 族群熱力）
 # ==============================================================================
 def _render_hero_radar_card(
     symbol_info: dict,
@@ -1306,7 +1488,7 @@ def _render_orderbook_depth(bids: list[tuple[float, int]], asks: list[tuple[floa
     if not clean_b and not clean_a:
         st.markdown(
             '<div class="v11-card">'
-            '  <div class="v11-card-hdr"><span>📊 三竹五檔量能與委買賣比</span><span class="v11-sub-badge">★待核對</span></div>'
+            '  <div class="v11-card-hdr"><span>📊 盤口五檔量能與委買賣比</span><span class="v11-sub-badge">★待核對</span></div>'
             '  <div style="font-size:0.77rem; color:#94A3B8;">目前非盤中撮合時段或交易所尚未揭露五檔掛單（不捏造虛擬盤口）。</div>'
             '</div>',
             unsafe_allow_html=True,
@@ -1342,7 +1524,7 @@ def _render_orderbook_depth(bids: list[tuple[float, int]], asks: list[tuple[floa
 
     st.markdown(
         f'<div class="v11-card">'
-        f'  <div class="v11-card-hdr"><span>📊 三竹五檔量能與委買賣比</span><span class="v11-sub-badge">買 {b_pct:.1f}% / 賣 {a_pct:.1f}%</span></div>'
+        f'  <div class="v11-card-hdr"><span>📊 盤口五檔量能與委買賣比</span><span class="v11-sub-badge">買 {b_pct:.1f}% / 賣 {a_pct:.1f}%</span></div>'
         f'  <div class="v11-io-bar"><div class="v11-io-out" style="width:{b_pct:.1f}%;"></div><div class="v11-io-in" style="width:{a_pct:.1f}%;"></div></div>'
         f'  <div class="v11-io-legend"><span>委買合計 {b_sum:,} 張</span><span>委賣合計 {a_sum:,} 張</span></div>'
         f'  {"".join(rows)}'
@@ -1794,14 +1976,14 @@ def _record_live_tick_delta(code: str, twse_live: dict | None) -> None:
 
 
 # ==============================================================================
-# 五、 V11 主控介面：第 14 大主導覽模式（手機潔淨版面・籌碼K線 × 三竹 × 波浪）
+# 五、 V11 主控介面：第 14 大主導覽模式（手機潔淨版面・波浪三大鐵律×費波測距×三維度）
 # ==============================================================================
 def render_mobile_chip_hub_mode(
     fetch_twse_realtime_fn: Callable[[str], dict | None],
     stock_names: dict[str, str],
     tw_favorites: list[str] | None = None,
 ) -> None:
-    """渲染 V11 行動即時籌碼決策室（籌碼K線×三竹五檔×艾略特波浪三維度・iOS/Android）."""
+    """渲染 V11 行動即時籌碼與波浪三維度決策室（iPhone iOS / Android 雙平台優化）."""
     inject_mobile_v11_css()
 
     st.markdown(
@@ -1861,7 +2043,6 @@ def render_mobile_chip_hub_mode(
     t86_map, t86_date = _fetch_twse_t86_latest_map()
 
     def _pull_live_watchlist(wl: list[dict]) -> list[dict]:
-        # 主執行緒預取快取歷史封包，嚴禁於背景執行緒操作 st.session_state
         hist_map: dict[str, dict[str, Any]] = {}
         for item in wl:
             c = item["code"]
@@ -1979,21 +2160,20 @@ def render_mobile_chip_hub_mode(
         else:
             st.caption(f"🏦 證交所三大法人（{t86_date}）：★待核對（上櫃／ETF 或非營業日）")
 
-        # 2. 動態互動圖表區（單手切換：K線籌碼雙層圖 / 波浪與費波測距圖）
+        # 2. 動態互動圖表區（單手切換：K線量價雙層圖 / 波浪費波測距圖）
         chart_mode = _safe_segmented_control(
             "圖表模式",
-            options=["📈 K線籌碼雙層圖", "🌊 波浪費波測距圖"],
-            default="📈 K線籌碼雙層圖",
+            options=["📈 K線量價雙層圖", "🌊 波浪費波測距圖"],
+            default="📈 K線量價雙層圖",
             key=f"v11_chart_mode_{sel_code}",
         )
 
-        # 共用波浪靈敏度設定，讓圖表與下方分析卡同步一致
         ew_sens_key = f"v11_ew_sens_{sel_code}"
         sens_label = st.session_state.get(ew_sens_key, "標準 5.0%")
         rev_pct = {"短波 3.5%": 3.5, "標準 5.0%": 5.0, "大波 7.5%": 7.5}.get(sens_label, 5.0)
         ew_res = analyze_elliott_wave_v11(hp.get("df"), reversal_pct=rev_pct)
 
-        if chart_mode == "📈 K線籌碼雙層圖":
+        if chart_mode == "📈 K線量價雙層圖":
             _render_aligned_chip_chart(
                 history_df=hp.get("df"),
                 defense_price=hp.get("defense_price"),
@@ -2006,9 +2186,9 @@ def render_mobile_chip_hub_mode(
             else:
                 st.info(ew_res.get("reason", "★待核對：歷史日線資料不足。"))
 
-        # 3. 四大潔淨行動分頁（避免長頁面雜亂，手機單手秒切換）
+        # 3. 四大潔淨行動分頁（手機單手秒切換）
         tab_ew, tab_micro, tab_wl, tab_sec = st.tabs(
-            ["🌊 波浪鐵律×三維度", "📊 三竹五檔與大單", "📱 自選籌碼卡", "🔥 族群熱力"]
+            ["🌊 波浪鐵律×三維度", "📊 盤口五檔與大單", "📱 自選籌碼卡", "🔥 族群熱力"]
         )
 
         with tab_ew:
