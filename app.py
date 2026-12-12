@@ -30,7 +30,31 @@ from quant_enhancer import (
     render_quant_enhancer_hub_mode,
 )
 from research_desk import render_research_desk_hub_mode
+import sys
+from pathlib import Path
+
+_APP_ROOT = str(Path(__file__).resolve().parent)
+if _APP_ROOT not in sys.path:
+    sys.path.insert(0, _APP_ROOT)
+
 from tradermonty_suite import render_tradermonty_suite_hub_mode
+
+_MOBILE_CHIP_IMPORT_ERR = ""
+try:
+    from mobile_chip_hub import render_mobile_chip_hub_mode, render_elliott_wave_panel
+except Exception as _mc_exc:
+    _MOBILE_CHIP_IMPORT_ERR = str(_mc_exc)
+
+    def render_mobile_chip_hub_mode(*args, **kwargs):
+        st.error(
+            "⚠️ V11 行動即時籌碼決策室尚未完整載入，請確認 `mobile_chip_hub.py` 與 `requirements.txt` 已更新至專案根目錄。"
+            f"詳細訊息：{_MOBILE_CHIP_IMPORT_ERR}"
+        )
+
+    def render_elliott_wave_panel(*args, **kwargs):
+        st.warning(
+            f"⚠️ V11 艾略特波浪三維度模組尚未載入（請確認 `mobile_chip_hub.py` 位於根目錄）：{_MOBILE_CHIP_IMPORT_ERR}"
+        )
 import streamlit.components.v1 as components
 from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
@@ -169,9 +193,22 @@ st.markdown("""
         text-decoration: none !important;
     }
 
+    /* V10.28 iPhone (iOS Safari) 與 Android 雙平台防輸入放大、Safe Area 與 44px 觸控熱區 */
+    html, body, [data-testid="stAppViewContainer"] {
+        min-height: 100dvh;
+        overscroll-behavior-y: contain;
+        -webkit-text-size-adjust: 100%;
+    }
+    input, select, textarea, [data-baseweb="input"] input {
+        font-size: 16px !important;
+    }
+    button, [role="button"], [data-baseweb="tab"] {
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
+    }
     div.stTextInput > div > div > input {
         height: 2.85rem !important;
-        font-size: 1.05rem !important;
+        font-size: 16px !important;
         border-radius: 9px !important;
     }
 
@@ -2379,7 +2416,6 @@ def analyze_full_stock(ticker, df_stock, df_market, df_futures, df_tsm, df_sox, 
     }
 
 # 期貨保證金集中管理與基準日期標示（期交所可能動態調整，請以最新公告為準）
-FUTURES_MARGIN_UPDATED_AT = "2026-10"
 FUTURES_MARGIN_SOURCE = "臺灣期貨交易所 (TAIFEX) 基準參數（人工定期校驗）"
 
 # ----------------- Gemini 輕量按鈕觸發・質化操盤劇本模組 -----------------
@@ -3389,6 +3425,25 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         else:
             st.info(bt_adv.get("reason", "該標的歷史數據樣本不足以計算有效回測。"))
 
+    with st.expander("🌊 【V11 艾略特波浪三大鐵律 × 費波那契與修正波測距 × 均線／量能／MACD 三維度】", expanded=False):
+        if df_asset is not None and not df_asset.empty:
+            _ew_df = pd.DataFrame({
+                "date": [idx.strftime("%y/%m/%d") if hasattr(idx, "strftime") else str(idx)[:10] for idx in df_asset.index],
+                "open": pd.to_numeric(df_asset["Open"], errors="coerce").values,
+                "high": pd.to_numeric(df_asset["High"], errors="coerce").values,
+                "low": pd.to_numeric(df_asset["Low"], errors="coerce").values,
+                "close": pd.to_numeric(df_asset["Close"], errors="coerce").values,
+                "volume": pd.to_numeric(df_asset["Volume"], errors="coerce").fillna(0.0).values,
+                "ma5": df_asset["MA5"].values if "MA5" in df_asset.columns else np.nan,
+                "ma20": df_asset["MA20"].values if "MA20" in df_asset.columns else np.nan,
+                "ma60": df_asset["MA60"].values if "MA60" in df_asset.columns else np.nan,
+                "dif": df_asset["DIF"].values if "DIF" in df_asset.columns else np.nan,
+                "osc": df_asset["OSC"].values if "OSC" in df_asset.columns else np.nan,
+            })
+            render_elliott_wave_panel(history_df=_ew_df, key_prefix=f"std_ew_{stable_key_suffix}")
+        else:
+            st.info("★待核對：無足夠歷史日線可供波浪拆解。")
+
     with st.expander("📈 【近 60 日均線 (5/20/60MA) 波段走勢圖】", expanded=False):
         valid_cols = ['Close']
         for c in ['MA5', 'MA20', 'MA60']:
@@ -3543,7 +3598,7 @@ elif "115%" in curr_font_scale:
 current_briefing = get_auto_market_briefing(df_market, df_sox, global_forex)
 
 # ----------------- 頂部導航與功能設置 -----------------
-st.title("📊 股期決策旗艦站 V10.25 (跨市場機構版)")
+st.title("📊 股期決策旗艦站 V11 (即時籌碼×盤口五檔×艾略特波浪三維度旗艦版)")
 
 with st.expander("🛡️ 【量化風控與 LINE 戰情輸出模組 (模組 5 & 19)】", expanded=False):
     st.caption("依據 11/24 設定檔，動態計算紅黃綠燈可動用額度，並產生無 span 標籤之純文字 LINE 記事本內容。")
@@ -3649,11 +3704,17 @@ with st.expander("📦 匯出 / 匯入設定備份碼（防雲端休眠重置）
             logging.warning(f"還原備份碼解析失敗: {e}")
             st.error(f"備份碼格式錯誤：{str(e)}")
 
-with st.expander("📘 點此查看【系統現行版本完整功能清單、35 大模組總覽與更新日誌 (V10.27 旗艦終極整合版)】", expanded=False):
+with st.expander("📘 點此查看【系統現行版本完整功能清單、38 大模組總覽與更新日誌 (V11 旗艦終極整合版)】", expanded=False):
     st.markdown("""
     > ⚠️ **最高安全與免責宣告**：本系統**純粹提供量化分析與紀律檢核建議，非投資建議**；全面遵守**「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」**原則，僅供現股零股（ROD 限價）波段研究參考，最終決策由使用者自行負責。
 
-    ### 📝 V10.27 最新更新日誌（2026/12/10 深夜旗艦升級）
+    ### 📝 V11 最新更新日誌（2026/12/12 旗艦行動升級版）
+    - **🆕 新增第 14 大主導覽介面「📱 V11 行動即時籌碼決策室」（`mobile_chip_hub.py` 單檔扁平架構，零子資料夾部署錯誤）**：
+      1. **模組 36｜📱 V11 行動即時籌碼與盤口五檔決策室**：整合首屏一秒定多空防線雷達卡、雙模式動態 Plotly 圖表（K 線量價雙層圖／波浪費波測距圖）、盤口上下五檔量能與委買賣比條、盤中逐筆／分時大單過濾、雙排緊湊自選股卡片（SVG 迷你走勢圖）與 8 大台股族群資金熱力格，搭配 `@st.fragment` 單一時間戳局部刷新不閃爍。
+      2. **模組 37｜🌊 艾略特波浪三大鐵律 × 費波那契與修正波測距引擎**：支援短波 `3.5%`／標準 `5.0%`／大波 `7.5%` 三段靈敏度，完整納入多空三大鐵律、延伸浪（`1.618×`）與末段反轉高風險警戒、擴大平台修正判讀，以及條件式費波那契回檔／滿足點與 C 浪測距（`0.382 / 0.500 / 0.618 / 1.000 / 1.382 / 1.618 / 2.618`）直繪於動態圖表。
+      3. **模組 38｜🎯 均線 × 量能 × MACD 三維度共振校驗與雙平台防呆**：將波浪結構強制與 `5/20/60MA`、5 日／20 日均量比及 `MACD OSC` 頂底背離交叉比對，附備選數法與主觀數浪防呆警示；全面強化 iPhone (iOS Safari `16px` 防放大、`100dvh`、Safe Area、`tabular-nums`) 與 Android 單手操作體驗，並同步內嵌於台股／美股／期貨診斷頁。
+
+    ### 📝 V10.27 更新日誌（2026/12/10 深夜旗艦升級）
     - **🆕 新增第 13 大主導覽介面「🧭 V10.27 交易員風控與出場工具鏈」（`tradermonty_suite.py`）**，全面程式化整合 `tradermonty/claude-trading-skills` 78 項工具鏈五大實戰核心：
       1. **模組 31｜🚦 曝險總教練 ✕ 做頭偵測 ✕ 跟進日 ✕ 下單前 6 項紀律閘門**（`exposure-coach` / `market-top-detector` / `ibd-distribution-day-monitor` / `ftd-detector` / `pre-trade-discipline-gate`）：自動統計台美股近 25 日機構出貨日、啟發式做頭風險評分（0～100）、跟進日進度與建議防禦現金水位（25%～40%），並內建互動式 6 項紅線攔截閘門。
       2. **模組 32｜🚪 系統化現股分批出場與防守線管理**（`exit-manager`）：自動計算 `5/10/20/60MA`、`1.5x ATR` 短波段保護與 `2.0x ATR` 防插針底線，特別內建 `💎★ 00631L` 嚴禁加碼攤平與逢高調節檢核、永久禁區（`3443/3037/3374/5274`）與隔離股（`2314/76101`）紅框攔截。
@@ -3674,11 +3735,11 @@ with st.expander("📘 點此查看【系統現行版本完整功能清單、35 
     - **📊 同步 61 檔自選股與全量 108 項股市 SKILL 規格**：將 `7765 中華資安`、`6690 安碁資訊` 納入核心追蹤清單，並強制落實 `data-quality-checker`（查無即時資料一律標註 `★待核對`）。
 
     ---
-    ### 🌟 系統定位與 V10.27 核心架構
-    本系統為**跨市場全維度機構級量化決策平台（V10.27 旗艦終極整合版）**，全面搭載 **13 大主導覽戰情介面** 與 **35 大底層分析／AI 研究員／量化風控／彭博研究台／tradermonty 交易員工具鏈核心模組**，整合臺灣證券交易所 (TWSE) 盤中即時撮合與盤後總結算、臺灣銀行官方牌告匯率、FRED 美債殖利率、全球八大外電 RSS、八位機構級 AI 研究員工作站、以及 **V10.25 八大核心量化選股與熔斷風控引擎**，並配備 **24/7 全天候雙重防休眠隨時秒開機制**。
+    ### 🌟 系統定位與 V11 核心架構
+    本系統為**跨市場全維度機構級量化決策平台（V11 旗艦終極整合版）**，全面搭載 **14 大主導覽戰情介面** 與 **38 大底層分析／AI 研究員／量化風控／彭博研究台／tradermonty 工具鏈／行動籌碼與艾略特波浪三維度核心模組**，整合臺灣證券交易所 (TWSE) 盤中即時撮合與盤後總結算、臺灣銀行官方牌告匯率、FRED 美債殖利率、全球八大外電 RSS、八位機構級 AI 研究員工作站、以及 **V10.25 八大核心量化選股與熔斷風控引擎**，並配備 **24/7 全天候雙重防休眠隨時秒開機制**。
 
     ---
-    ### 🖥️ 一、前台 13 大主導覽戰情介面
+    ### 🖥️ 一、前台 14 大主導覽戰情介面
     1. **📺 大盤即時看盤 (分時/戰情)**：TWSE 加權／未含金融／櫃買即時指數、分時 VWAP 走勢、盤中與關盤後官方委買委賣／成交統計／漲跌停家數同步、次日開盤預測與外電情報。
     2. **🔍 台股診斷**：上市櫃個股即時五檔、日／週線結構、十大指標計分、法人研究套件、**單股 V10.25 量化強化套件**與 **AI 研究員工作站**。
     3. **🇺🇸 美股診斷**：美股個股多時框技術面、財報驚奇度 Beat/Miss、DCF 折現估值與 AI 深度劇本。
@@ -3691,7 +3752,8 @@ with st.expander("📘 點此查看【系統現行版本完整功能清單、35 
     10. **⚡ 八大核心量化選股、DCF 估值與熔斷風控中心 [V10.25]**：獨立 5 大分頁整合 DCF 估值模型、VCP 選股、CANSLIM 動能榜、跨資產宏觀體制、FinRL 亂流指數、回撤熔斷閘門、ATR 部位試算與 IS/OOS 滑價壓測回測。
     11. **🧠 八大機構級 AI 研究員工作總部**：獨立提供投組 `-20%` 壓力測試、交易日誌行為審計、新聞轉交易研究與 Devil's Advocate 反方盲點審查。
     12. **🏛️ 彭博平替 9 頁跨市場研究台 [V10.26]**：市場溫度計、FRED 10Y-2Y 美債利差、11 大類股寬度、個股大盤對比、三張紙研究卡、雙幣別匯率損益、四大 ADR 折溢價與股利稅後試算、每日晨報複製與資料來源品管頁。
-    13. **🧭 交易員風控與出場工具鏈 [V10.27 NEW]**：曝險總教練與 6 項紀律閘門、系統化分批出場防守線、實現波動率目標權重、VCP 5 分 K 盤中純結構檢核、高股息防禦領息榜（嚴守不建議做空、放空、當沖原則）。
+    13. **🧭 交易員風控與出場工具鏈 [V10.27]**：曝險總教練與 6 項紀律閘門、系統化分批出場防守線、實現波動率目標權重、VCP 5 分 K 盤中純結構檢核、高股息防禦領息榜（嚴守不建議做空、放空、當沖原則）。
+    14. **📱 V11 行動即時籌碼決策室 [V11 NEW]**：首屏多空防線雷達、K 線量價雙層圖、盤口上下五檔與逐筆大單、自選股緊湊卡片、8 大族群熱力格，並內建**艾略特波浪三大鐵律 × 費波那契與修正波測距 × 均線／量能／MACD 三維度共振**（iPhone iOS / Android 雙平台優化）。
 
     ---
     ### 🧩 二、底層 28 大核心程式與 SKILL 模組完整清單
@@ -3831,6 +3893,10 @@ if st.button("🏛️ 彭博平替 9 頁跨市場研究台 (天氣→潮水→�
 
 if st.button("🧭 交易員風控與出場工具鏈 (曝險閘門 / 分批出場 / 波動權重 / 高息榜) [V10.27]", type="primary" if st.session_state.main_mode == "tradermonty_suite" else "secondary", use_container_width=True, key="m_nav_tradermonty_suite"):
     st.session_state.main_mode = "tradermonty_suite"
+    st.rerun()
+
+if st.button("📱 V11 行動即時籌碼決策室 (即時量價×盤口五檔×波浪三大鐵律・iOS/Android) [V11 NEW]", type="primary" if st.session_state.main_mode == "mobile_chip_live" else "secondary", use_container_width=True, key="m_nav_mobile_chip_live"):
+    st.session_state.main_mode = "mobile_chip_live"
     st.rerun()
 
 st.caption("⚠️ 本系統純粹提供量化分析建議，非投資建議；不建議做空、放空、當沖與槓桿操作。")
@@ -4689,6 +4755,14 @@ elif st.session_state.main_mode == "research_desk":
 # ================= 模式 12：🧭 V10.27 交易員風控與出場工具鏈 =================
 elif st.session_state.main_mode == "tradermonty_suite":
     render_tradermonty_suite_hub_mode()
+
+# ================= 模式 13：📱 V11 行動即時籌碼決策室 (即時量價×盤口五檔×艾略特波浪三維度) =================
+elif st.session_state.main_mode == "mobile_chip_live":
+    render_mobile_chip_hub_mode(
+        fetch_twse_realtime_fn=fetch_twse_realtime,
+        stock_names=GLOBAL_STOCK_NAMES,
+        tw_favorites=user_memory.get("tw_favorites", []),
+    )
 
 # 盤中 30 秒非阻塞式自動刷新控制器 (僅在即時看盤室且勾選時啟動前端計時，不阻塞 Python 執行緒)
 if auto_refresh and st.session_state.get("main_mode") == "live_watch":
