@@ -406,6 +406,14 @@ def inject_mobile_v11_css() -> None:
         .v11-sec-name { font-size: 0.84rem; font-weight: 800; color: #F8FAFC; }
         .v11-sec-pct { font-size: 0.98rem; font-weight: 800; color: #FFFFFF; margin-top: 2px; }
         .v11-sec-meta { font-size: 0.7rem; color: rgba(255,255,255,0.88); margin-top: 3px; }
+
+        /* 窄手機防文字截斷補強（相容 100% / 115% / 130% 縮放） */
+        @media (max-width: 400px) {
+            .v11-hero-top { flex-wrap: wrap; }
+            .v11-hero-right { width: 100%; text-align: left; margin-top: 4px; }
+            .v11-fib-grid { grid-template-columns: 1fr; }
+            .v11-wl-spark { width: 56px; }
+        }
         </style>
         """,
         unsafe_allow_html=True,
