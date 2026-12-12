@@ -68,13 +68,13 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# V11.3 高科技機構終端・雙平台 (iPhone iOS / Android) 響應式 CSS
+# V11.3 亮白高質感科技終端・雙平台 (iPhone iOS / Android) 響應式 CSS
 st.markdown("""
 <style>
     @keyframes v113Pulse {
-        0% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.75); opacity: 1; }
-        70% { box-shadow: 0 0 0 6px rgba(56, 189, 248, 0); opacity: 0.65; }
-        100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); opacity: 1; }
+        0% { box-shadow: 0 0 0 0 rgba(2, 132, 199, 0.72); opacity: 1; }
+        70% { box-shadow: 0 0 0 6px rgba(2, 132, 199, 0); opacity: 0.65; }
+        100% { box-shadow: 0 0 0 0 rgba(2, 132, 199, 0); opacity: 1; }
     }
 
     html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
@@ -83,7 +83,14 @@ st.markdown("""
         min-height: 100dvh;
         overscroll-behavior-y: contain;
         -webkit-text-size-adjust: 100%;
+        background-color: #F4F7FB !important;
+        color: #0F172A !important;
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Noto Sans TC", "Roboto", sans-serif;
+    }
+    [data-testid="stHeader"] {
+        background-color: rgba(244, 247, 251, 0.88) !important;
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
     }
     .block-container {
         padding-top: calc(2.65rem + env(safe-area-inset-top, 0px)) !important;
@@ -101,6 +108,7 @@ st.markdown("""
         margin-bottom: 0.35rem !important;
         padding: 0 !important;
         letter-spacing: -0.015em !important;
+        color: #0F172A;
     }
     h2 {
         font-size: 1.12rem !important;
@@ -113,20 +121,20 @@ st.markdown("""
         font-weight: 700 !important;
     }
 
-    /* V11.3 極簡 App 頂欄與單行脈動條 */
+    /* V11.3 極淨白科技頂欄（微冰藍金屬光澤） */
     .v113-topbar {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(11, 17, 32, 0.88));
+        background: linear-gradient(135deg, #FFFFFF 0%, #F0F7FF 100%);
         backdrop-filter: blur(12px);
         -webkit-backdrop-filter: blur(12px);
-        border: 1px solid rgba(56, 189, 248, 0.24);
-        border-radius: 13px;
+        border: 1px solid rgba(2, 132, 199, 0.24);
+        border-radius: 14px;
         padding: 9px 13px;
         margin-bottom: 7px;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        box-shadow: 0 4px 16px rgba(15, 23, 42, 0.055), inset 0 1px 0 rgba(255, 255, 255, 0.95);
     }
     .v113-brand {
         display: flex;
@@ -137,20 +145,20 @@ st.markdown("""
     .v113-brand-title {
         font-size: 1.04rem;
         font-weight: 800;
-        color: #F8FAFC;
+        color: #0F172A;
         letter-spacing: -0.01em;
         white-space: nowrap;
     }
     .v113-ver-pill {
         font-size: 0.7rem;
         font-weight: 800;
-        color: #38BDF8;
-        background: rgba(56, 189, 248, 0.15);
-        border: 1px solid rgba(56, 189, 248, 0.42);
+        color: #0284C7;
+        background: rgba(2, 132, 199, 0.11);
+        border: 1px solid rgba(2, 132, 199, 0.36);
         border-radius: 999px;
         padding: 1px 8px;
         white-space: nowrap;
-        box-shadow: 0 0 8px rgba(56, 189, 248, 0.22);
+        box-shadow: 0 0 8px rgba(2, 132, 199, 0.14);
     }
     .v113-live-tag {
         display: flex;
@@ -158,33 +166,34 @@ st.markdown("""
         gap: 5px;
         font-size: 0.7rem;
         font-weight: 700;
-        color: #94A3B8;
+        color: #475569;
         white-space: nowrap;
     }
     .v113-pulse-dot {
         width: 7px;
         height: 7px;
         border-radius: 50%;
-        background: #38BDF8;
+        background: #0284C7;
         animation: v113Pulse 2s infinite;
         flex-shrink: 0;
     }
 
-    /* 單行戰情脈動條（零捲動首屏重點） */
+    /* 單行戰情脈動條（零捲動首屏重點・純白高對比） */
     .v113-ticker-pill {
         display: flex;
         align-items: center;
         justify-content: space-between;
         flex-wrap: wrap;
         gap: 4px 10px;
-        background: rgba(15, 23, 42, 0.74);
-        border: 1px solid rgba(148, 163, 184, 0.16);
-        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.92);
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        border-radius: 11px;
         padding: 6px 11px;
         margin-bottom: 8px;
         font-size: 0.76rem;
-        color: #CBD5E1;
+        color: #334155;
         font-variant-numeric: tabular-nums;
+        box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
     }
     .v113-ticker-item {
         display: inline-flex;
@@ -302,7 +311,7 @@ st.markdown("""
         height: auto !important;
         font-size: 0.9rem !important;
         font-weight: 700 !important;
-        border-radius: 10px !important;
+        border-radius: 11px !important;
         margin: 0 !important;
         margin-bottom: 0.18rem !important;
         padding: 0.42rem 0.58rem !important;
@@ -319,6 +328,7 @@ st.markdown("""
         text-decoration: none !important;
         touch-action: manipulation;
         -webkit-tap-highlight-color: transparent;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
     }
     div.stButton > button p,
     div[data-testid="stFormSubmitButton"] > button p,
@@ -345,16 +355,17 @@ st.markdown("""
         border-radius: 10px !important;
     }
 
-    /* Metric 卡片零省略號截斷（玻璃擬態） */
+    /* Metric 卡片零省略號截斷（純白浮雕高質感） */
     div[data-testid="stMetric"] {
-        background: rgba(15, 23, 42, 0.74);
-        border: 1px solid rgba(148, 163, 184, 0.18);
+        background: #FFFFFF;
+        border: 1px solid rgba(148, 163, 184, 0.28);
         padding: 0.55rem 0.65rem !important;
         border-radius: 12px;
         margin-bottom: 0.25rem;
         min-width: 0 !important;
         overflow: visible !important;
         box-sizing: border-box !important;
+        box-shadow: 0 3px 12px rgba(15, 23, 42, 0.045);
     }
     div[data-testid="stMetricLabel"],
     div[data-testid="stMetricLabel"] * {
@@ -389,14 +400,15 @@ st.markdown("""
     }
 
     div[data-testid="stExpander"] {
-        border: 1px solid rgba(148, 163, 184, 0.18) !important;
-        border-radius: 12px !important;
-        background: rgba(15, 23, 42, 0.55) !important;
+        border: 1px solid rgba(148, 163, 184, 0.28) !important;
+        border-radius: 13px !important;
+        background: #FFFFFF !important;
+        box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
     }
     .streamlit-expanderHeader {
         font-size: 0.94rem !important;
         font-weight: 700 !important;
-        border-radius: 11px !important;
+        border-radius: 12px !important;
         padding: 0.48rem 0.75rem !important;
     }
     /* 嚴格保護摺疊箭頭圖示專用字型，杜絕 _arrow_right / _arrow_down 文字異常 */
@@ -414,7 +426,7 @@ st.markdown("""
         text-rendering: optimizeLegibility !important;
     }
 
-    /* 行動自適應卡片網格（美股看板 & 次日預測專用，雙平台永不截字） */
+    /* 行動自適應卡片網格（純白科技浮雕，雙平台陽光下極清晰） */
     .m-card-grid {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -424,19 +436,18 @@ st.markdown("""
         box-sizing: border-box;
     }
     .m-stat-card {
-        background: rgba(15, 23, 42, 0.82);
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
-        border: 1px solid rgba(148, 163, 184, 0.18);
-        border-radius: 12px;
-        padding: 0.62rem 0.72rem;
+        background: #FFFFFF;
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        border-radius: 13px;
+        padding: 0.64rem 0.74rem;
         min-width: 0;
         box-sizing: border-box;
+        box-shadow: 0 3px 12px rgba(15, 23, 42, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.95);
     }
     .m-stat-wide { grid-column: 1 / -1; }
     .m-stat-lbl {
         font-size: 0.78rem;
-        color: #94A3B8;
+        color: #475569;
         font-weight: 600;
         line-height: 1.3;
         word-break: break-word;
@@ -444,7 +455,7 @@ st.markdown("""
     .m-stat-val {
         font-size: 1.15rem;
         font-weight: 800;
-        color: #F8FAFC;
+        color: #0F172A;
         line-height: 1.28;
         margin-top: 0.2rem;
         font-variant-numeric: tabular-nums;
@@ -459,15 +470,16 @@ st.markdown("""
         word-break: break-word;
     }
 
-    /* 大盤統計表：深色玻璃擬態＋左右防斷詞對齊 */
+    /* 大盤統計表：純白科技卡片＋左右防斷詞對齊 */
     .yahoo-stat-box {
-        background: rgba(15, 23, 42, 0.82);
-        border: 1px solid rgba(148, 163, 184, 0.18);
+        background: #FFFFFF;
+        border: 1px solid rgba(148, 163, 184, 0.28);
         border-radius: 13px;
         padding: 0.65rem 0.85rem;
         font-size: 0.88rem;
         line-height: 1.5;
-        color: #F1F5F9;
+        color: #0F172A;
+        box-shadow: 0 3px 14px rgba(15, 23, 42, 0.045);
     }
     .yahoo-stat-row {
         display: flex;
@@ -475,14 +487,14 @@ st.markdown("""
         align-items: baseline;
         flex-wrap: wrap;
         gap: 0.25rem 0.6rem;
-        border-bottom: 1px dashed rgba(148, 163, 184, 0.18);
+        border-bottom: 1px dashed rgba(148, 163, 184, 0.28);
         padding: 0.36rem 0;
     }
     .yahoo-stat-row:last-child { border-bottom: none; }
     .yahoo-stat-label {
         flex-shrink: 0;
         white-space: nowrap;
-        color: #94A3B8;
+        color: #475569;
         font-weight: 600;
     }
     .yahoo-stat-val {
@@ -492,44 +504,47 @@ st.markdown("""
         word-break: keep-all;
     }
 
-    .tw-up { color: #FF4D4F; font-weight: 700; }
-    .tw-down { color: #00C087; font-weight: 700; }
-    .tw-flat { color: #94A3B8; font-weight: 700; }
+    .tw-up { color: #DC2626; font-weight: 700; }
+    .tw-down { color: #059669; font-weight: 700; }
+    .tw-flat { color: #64748B; font-weight: 700; }
 
     .macro-alert-card {
-        background: linear-gradient(135deg, rgba(255, 77, 79, 0.12), rgba(56, 189, 248, 0.08));
-        border-left: 4px solid #FF4D4F;
-        border-top: 1px solid rgba(255, 77, 79, 0.26);
-        border-right: 1px solid rgba(255, 77, 79, 0.26);
-        border-bottom: 1px solid rgba(255, 77, 79, 0.26);
-        border-radius: 11px;
-        padding: 0.7rem 0.85rem;
+        background: linear-gradient(135deg, #FFF5F5, #F0F9FF);
+        border-left: 4px solid #DC2626;
+        border-top: 1px solid rgba(220, 38, 38, 0.20);
+        border-right: 1px solid rgba(2, 132, 199, 0.20);
+        border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+        border-radius: 12px;
+        padding: 0.72rem 0.88rem;
         margin-bottom: 0.6rem;
         font-size: 0.88rem;
         line-height: 1.55;
+        color: #0F172A;
         word-break: break-word;
     }
 
     .inst-report-box {
-        background: rgba(56, 189, 248, 0.08);
-        border: 1px solid rgba(56, 189, 248, 0.24);
-        border-left: 4px solid #38BDF8;
-        border-radius: 10px;
+        background: #F0F9FF;
+        border: 1px solid rgba(2, 132, 199, 0.24);
+        border-left: 4px solid #0284C7;
+        border-radius: 11px;
         padding: 0.7rem 0.9rem;
         margin-bottom: 0.55rem;
         font-size: 0.9rem;
         line-height: 1.55;
+        color: #0F172A;
     }
 
     .daytrade-card {
-        background: linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(255, 77, 79, 0.08));
-        border: 1px solid rgba(245, 158, 11, 0.34);
-        border-left: 4px solid #F59E0B;
-        border-radius: 10px;
+        background: linear-gradient(135deg, #FFFBEB, #FFF5F5);
+        border: 1px solid rgba(217, 119, 6, 0.30);
+        border-left: 4px solid #D97706;
+        border-radius: 11px;
         padding: 0.65rem 0.85rem;
         margin-bottom: 0.55rem;
         font-size: 0.9rem;
         line-height: 1.55;
+        color: #0F172A;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -644,7 +659,7 @@ def get_default_settings():
         "daytrade_fee_discount": 0.28,
         "personal_note": "",
         "font_scale": "標準字體 (100%)",
-        "ui_theme": "深空曜石 (機構深色・推薦)",
+        "ui_theme": "極淨白・科技終端 (亮白高質感・推薦)",
         "last_active": datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M")
     }
 
@@ -675,9 +690,12 @@ def validate_and_sanitize_settings(data, default_s=None):
     raw_scale = str(data.get("font_scale", default_s.get("font_scale", "標準字體 (100%)")))
     sanitized["font_scale"] = raw_scale if raw_scale in valid_scales else "標準字體 (100%)"
 
-    valid_themes = ["深空曜石 (機構深色・推薦)", "日間清爽 (高對比淺色)"]
-    raw_theme = str(data.get("ui_theme", default_s.get("ui_theme", "深空曜石 (機構深色・推薦)")))
-    sanitized["ui_theme"] = raw_theme if raw_theme in valid_themes else "深空曜石 (機構深色・推薦)"
+    valid_themes = ["極淨白・科技終端 (亮白高質感・推薦)", "深空曜石 (機構深色)"]
+    raw_theme = str(data.get("ui_theme", default_s.get("ui_theme", "極淨白・科技終端 (亮白高質感・推薦)")))
+    if "深空" in raw_theme:
+        sanitized["ui_theme"] = "深空曜石 (機構深色)"
+    else:
+        sanitized["ui_theme"] = "極淨白・科技終端 (亮白高質感・推薦)"
     
     for list_key in ["tw_favorites", "tw_recent", "us_favorites", "us_recent"]:
         raw_list = data.get(list_key, default_s[list_key])
@@ -3879,35 +3897,41 @@ elif "115%" in curr_font_scale:
     </style>
     """, unsafe_allow_html=True)
 
-# ★ V11.3 雙主題即時切換（預設深空曜石機構深色；若使用者選用日間淺色則平滑切換）
-curr_ui_theme = user_memory.get("ui_theme", "深空曜石 (機構深色・推薦)")
-if "日間清爽" in curr_ui_theme:
+# ★ V11.3 雙主題即時切換（預設極淨白科技終端；若於系統中心選用深空曜石則即時切換為深色模式）
+curr_ui_theme = user_memory.get("ui_theme", "極淨白・科技終端 (亮白高質感・推薦)")
+if "深空曜石" in curr_ui_theme:
     st.markdown("""
     <style>
         html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
-            background-color: #F8FAFC !important;
-            color: #0F172A !important;
+            background-color: #060913 !important;
+            color: #F1F5F9 !important;
         }
         [data-testid="stHeader"] {
-            background-color: rgba(248, 250, 252, 0.9) !important;
+            background-color: rgba(6, 9, 19, 0.88) !important;
         }
+        h1, h2, h3, p, li, label, .stCaption { color: #F1F5F9; }
         .v113-topbar {
-            background: linear-gradient(135deg, #FFFFFF, #F1F5F9) !important;
-            border: 1px solid #CBD5E1 !important;
+            background: linear-gradient(135deg, rgba(15, 23, 42, 0.94), rgba(11, 17, 32, 0.9)) !important;
+            border-color: rgba(56, 189, 248, 0.28) !important;
         }
-        .v113-brand-title { color: #0F172A !important; }
-        .v113-ver-pill { color: #0369A1 !important; background: #E0F2FE !important; border-color: #7DD3FC !important; }
-        .v113-ticker-pill { background: #FFFFFF !important; border-color: #CBD5E1 !important; color: #334155 !important; }
-        div[data-testid="stExpander"] { background: #FFFFFF !important; border-color: #CBD5E1 !important; }
+        .v113-brand-title { color: #F8FAFC !important; }
+        .v113-ver-pill { color: #38BDF8 !important; background: rgba(56, 189, 248, 0.16) !important; border-color: rgba(56, 189, 248, 0.42) !important; }
+        .v113-live-tag { color: #94A3B8 !important; }
+        .v113-pulse-dot { background: #38BDF8 !important; }
+        .v113-ticker-pill { background: rgba(15, 23, 42, 0.82) !important; border-color: rgba(148, 163, 184, 0.2) !important; color: #CBD5E1 !important; }
+        div[data-testid="stExpander"] { background: rgba(15, 23, 42, 0.72) !important; border-color: rgba(148, 163, 184, 0.2) !important; }
         div[data-testid="stMetric"], .m-stat-card, .yahoo-stat-box {
-            background: #FFFFFF !important;
-            border-color: #CBD5E1 !important;
-            color: #0F172A !important;
+            background: rgba(15, 23, 42, 0.84) !important;
+            border-color: rgba(148, 163, 184, 0.2) !important;
+            color: #F1F5F9 !important;
         }
-        .m-stat-val { color: #0F172A !important; }
-        .m-stat-lbl, .yahoo-stat-label { color: #475569 !important; }
-        .tw-up { color: #E53935 !important; }
-        .tw-down { color: #16A34A !important; }
+        .m-stat-val { color: #F8FAFC !important; }
+        .m-stat-lbl, .yahoo-stat-label { color: #94A3B8 !important; }
+        .macro-alert-card { background: linear-gradient(135deg, rgba(255, 77, 79, 0.14), rgba(56, 189, 248, 0.08)) !important; color: #F1F5F9 !important; }
+        .inst-report-box { background: rgba(56, 189, 248, 0.10) !important; color: #F1F5F9 !important; }
+        .daytrade-card { background: linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(255, 77, 79, 0.08)) !important; color: #F1F5F9 !important; }
+        .tw-up { color: #FF4D4F !important; }
+        .tw-down { color: #00C087 !important; }
     </style>
     """, unsafe_allow_html=True)
 
@@ -3925,7 +3949,7 @@ st.markdown(
         </div>
         <div class="v113-live-tag">
             <span class="v113-pulse-dot"></span>
-            <span>機構終端 · {_now_hdr_str}</span>
+            <span>亮白科技終端 · {_now_hdr_str}</span>
         </div>
     </div>
     """,
@@ -4095,8 +4119,8 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
 
     with sys_tab_cfg:
         st.caption(f"📌 本機參數檔：`{SETTINGS_FILE}`（雲端建議搭配「備份還原」保存個人設定）")
-        theme_opts = ["深空曜石 (機構深色・推薦)", "日間清爽 (高對比淺色)"]
-        saved_theme = user_memory.get("ui_theme", "深空曜石 (機構深色・推薦)")
+        theme_opts = ["極淨白・科技終端 (亮白高質感・推薦)", "深空曜石 (機構深色)"]
+        saved_theme = user_memory.get("ui_theme", "極淨白・科技終端 (亮白高質感・推薦)")
         def_theme_idx = theme_opts.index(saved_theme) if saved_theme in theme_opts else 0
         u_theme = st.selectbox("🎨 終端顯示主題", options=theme_opts, index=def_theme_idx, key="prof_ui_theme_choice")
 
@@ -4203,9 +4227,9 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
         > ⚠️ **最高安全與免責宣告**：本系統**純粹提供量化分析與紀律檢核建議，非投資建議**；全面遵守**「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」**原則，僅供現股零股（ROD 限價）波段研究參考，最終決策由使用者自行負責。
 
         ### 📝 V11.3 最新更新公告（2026/12/12 高科技機構終端 UI/UX × 首屏零捲動雙層導航）
-        - **🎨 Obsidian FinTech Dark 深空曜石視覺升級（支援一鍵切回日間淺色）**：
-          1. 全站升級為 `#060913` 深空曜石基底＋玻璃擬態卡片（`backdrop-filter: blur(12px)`）＋高辨識台股紅漲綠跌語意色，OLED 螢幕顯示更銳利省電。
-          2. 行動籌碼室導入 **Live 脈衝呼吸燈**、**雷射防線光點進度條**、**費波那契 `0.382～0.618` 半透明黃金色帶**，以及**盤口五檔單向漸層能量條與委買賣失衡高亮**。
+        - **🎨 極淨白高質感科技終端視覺升級（預設亮白科技・支援一鍵切換深空曜石深色）**：
+          1. 全站預設升級為 `#F4F7FB` 霜白鈦金屬底色 ＋ 純白浮雕玻璃卡片 ＋ 電光冰藍（`#0284C7`）科技線條 ＋ 高辨識台股紅漲綠跌，無論室內或戶外強光下皆清晰銳利；於「⚙️ 系統中心 → 🎨 主題與設定」可隨時一鍵切換深色模式。
+          2. 行動籌碼室全面升級亮白科技動態 Plotly 圖表，並導入 **Live 脈衝呼吸燈**、**雷射防線光點進度條**、**費波那契 `0.382～0.618` 黃金色帶**，以及**盤口五檔漸層能量條與委買賣失衡高亮**。
         - **📱 首屏零捲動架構 × 兩層單手拇指導航（iPhone iOS / Android 雙平台優化）**：
           1. 將首頁原本並列佔位的 5 個頂部折疊盒收斂進單一 **「⚙️ 系統中心」**，美股監控與焦點外電收斂至 **單行跨市脈動條＋可展開抽屜**，開啟瞬間 0 秒捲動直達主功能。
           2. 14 大功能升級為 **4 大域短標籤（📡 即時 / 🔍 診斷 / 🧠 量化 / 🛡️ 風控）＋ 橫向平滑滑動子功能膠囊列**，全面移除重複按鈕並消除 Session State 狀態衝突警告，在 `100% / 115% / 130%` 三段字體與 `375px～430px` 雙平台螢幕皆零截字。

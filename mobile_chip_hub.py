@@ -1,4 +1,4 @@
-"""V11.3 高科技機構終端・行動即時籌碼 × 盤口五檔 × 艾略特波浪三維度旗艦中心（單檔扁平架構）.
+"""V11.3 亮白科技終端・行動即時籌碼 × 盤口五檔 × 艾略特波浪三維度旗艦中心（預設極淨白科技主題・支援深色切換）.
 
 核心分析技能模組（V11 強化版）：
 1. 艾略特波浪三大鐵律（三大定律引擎）：
@@ -75,123 +75,227 @@ SECTOR_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
 # ==============================================================================
 # 一、 雙平台（iPhone iOS / Android）潔淨行動樣式與狀態工具
 # ==============================================================================
+def _is_dark_theme() -> bool:
+    """檢查使用者是否於系統中心切換至深空曜石深色主題（V11.3 預設為極淨白高質感科技主題）."""
+    try:
+        ud = st.session_state.get("user_data", {})
+        if isinstance(ud, dict):
+            return "深空曜石" in str(ud.get("ui_theme", ""))
+    except Exception:
+        pass
+    return False
+
+
 def inject_mobile_v11_css() -> None:
-    """注入 V11 行動高對比版面 CSS（相容全站 Light Theme 與 Material 圖示）."""
+    """注入 V11.3 極淨白高質感科技感主題 CSS（預設亮白科技，亦支援深空曜石深色切換，雙平台 iOS/Android 適配）."""
+    is_dark = _is_dark_theme()
+
+    if is_dark:
+        t = {
+            "hero_top_bg": "linear-gradient(135deg, rgba(15, 23, 42, 0.94) 0%, rgba(17, 28, 51, 0.88) 100%)",
+            "hero_body_bg": "rgba(11, 17, 32, 0.86)",
+            "hero_border": "rgba(56, 189, 248, 0.24)",
+            "hero_sep": "rgba(148, 163, 184, 0.14)",
+            "card_bg": "rgba(15, 23, 42, 0.82)",
+            "card_border": "rgba(148, 163, 184, 0.18)",
+            "card_shadow": "0 4px 16px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.05)",
+            "sub_bg": "#111C33",
+            "sub_border": "#1E293B",
+            "txt_pri": "#F8FAFC",
+            "txt_sec": "#CBD5E1",
+            "txt_mut": "#94A3B8",
+            "track_bg": "rgba(30, 41, 59, 0.95)",
+            "accent": "#38BDF8",
+            "accent_soft": "rgba(56, 189, 248, 0.14)",
+            "accent_border": "rgba(56, 189, 248, 0.36)",
+            "accent_txt": "#7DD3FC",
+            "bull_bg": "rgba(239, 68, 68, 0.18)",
+            "bull_border": "rgba(239, 68, 68, 0.42)",
+            "bull_txt": "#FCA5A5",
+            "bear_bg": "rgba(16, 185, 129, 0.18)",
+            "bear_border": "rgba(16, 185, 129, 0.42)",
+            "bear_txt": "#6EE7B7",
+            "warn_bg": "rgba(245, 158, 11, 0.18)",
+            "warn_border": "rgba(245, 158, 11, 0.42)",
+            "warn_txt": "#FCD34D",
+            "banner_bg": "rgba(56, 189, 248, 0.12)",
+            "banner_border": "rgba(56, 189, 248, 0.32)",
+            "banner_txt": "#FDE68A",
+            "note_bg": "rgba(245, 158, 11, 0.10)",
+            "note_txt": "#E2E8F0",
+            "ext_bg": "rgba(239, 68, 68, 0.16)",
+            "ext_txt": "#FCA5A5",
+            "row_sep": "rgba(30, 41, 59, 0.8)",
+            "bar_bg": "#1E293B",
+            "wl_bg": "#0F172A",
+            "wl_border": "#1E293B",
+            "dot_bg": "#FFFFFF",
+            "disc_bg": "rgba(245, 158, 11, 0.12)",
+            "disc_txt": "#F1F5F9",
+            "ban_txt": "#FCA5A5",
+        }
+    else:
+        # 極淨白高質感科技主題（Frost Titanium White × Ice Cobalt Tech）
+        t = {
+            "hero_top_bg": "linear-gradient(135deg, #FFFFFF 0%, #F0F7FF 100%)",
+            "hero_body_bg": "rgba(255, 255, 255, 0.96)",
+            "hero_border": "rgba(2, 132, 199, 0.24)",
+            "hero_sep": "rgba(148, 163, 184, 0.22)",
+            "card_bg": "rgba(255, 255, 255, 0.94)",
+            "card_border": "rgba(148, 163, 184, 0.28)",
+            "card_shadow": "0 4px 18px rgba(15, 23, 42, 0.055), inset 0 1px 0 rgba(255, 255, 255, 0.95)",
+            "sub_bg": "#F8FAFC",
+            "sub_border": "#E2E8F0",
+            "txt_pri": "#0F172A",
+            "txt_sec": "#334155",
+            "txt_mut": "#64748B",
+            "track_bg": "#E2E8F0",
+            "accent": "#0284C7",
+            "accent_soft": "rgba(2, 132, 199, 0.10)",
+            "accent_border": "rgba(2, 132, 199, 0.30)",
+            "accent_txt": "#0369A1",
+            "bull_bg": "rgba(220, 38, 38, 0.10)",
+            "bull_border": "rgba(220, 38, 38, 0.30)",
+            "bull_txt": "#B91C1C",
+            "bear_bg": "rgba(5, 150, 105, 0.10)",
+            "bear_border": "rgba(5, 150, 105, 0.30)",
+            "bear_txt": "#047857",
+            "warn_bg": "rgba(217, 119, 6, 0.11)",
+            "warn_border": "rgba(217, 119, 6, 0.34)",
+            "warn_txt": "#B45309",
+            "banner_bg": "linear-gradient(135deg, rgba(2, 132, 199, 0.08), rgba(14, 165, 233, 0.05))",
+            "banner_border": "rgba(2, 132, 199, 0.26)",
+            "banner_txt": "#0369A1",
+            "note_bg": "rgba(245, 158, 11, 0.08)",
+            "note_txt": "#334155",
+            "ext_bg": "rgba(220, 38, 38, 0.08)",
+            "ext_txt": "#B91C1C",
+            "row_sep": "rgba(226, 232, 240, 0.9)",
+            "bar_bg": "#E2E8F0",
+            "wl_bg": "#FFFFFF",
+            "wl_border": "#E2E8F0",
+            "dot_bg": "#FFFFFF",
+            "disc_bg": "rgba(245, 158, 11, 0.09)",
+            "disc_txt": "#334155",
+            "ban_txt": "#B91C1C",
+        }
+
     st.markdown(
-        """
+        f"""
         <style>
         /* 1. iOS / Android 動態視窗、Safe Area 避讓與防下拉誤觸重整 */
-        html, body, [data-testid="stAppViewContainer"] {
+        html, body, [data-testid="stAppViewContainer"] {{
             min-height: 100dvh;
             overscroll-behavior-y: contain;
             -webkit-text-size-adjust: 100%;
-        }
-        .block-container {
+        }}
+        .block-container {{
             padding-bottom: calc(2.2rem + env(safe-area-inset-bottom, 0px)) !important;
             padding-left: max(0.6rem, env(safe-area-inset-left, 0px)) !important;
             padding-right: max(0.6rem, env(safe-area-inset-right, 0px)) !important;
-        }
+        }}
 
         /* 2. 防止 iPhone Safari 點擊輸入框時畫面強制放大 */
         input, select, textarea,
         [data-baseweb="input"] input,
-        [data-baseweb="select"] input {
+        [data-baseweb="select"] input {{
             font-size: 16px !important;
-        }
+        }}
 
         /* 3. 消除點擊延遲與高亮殘影，主按鈕與分頁維持 44px 拇指熱區 */
-        button, [role="button"], [data-baseweb="tab"] {
+        button, [role="button"], [data-baseweb="tab"] {{
             touch-action: manipulation;
             -webkit-tap-highlight-color: transparent;
-        }
+        }}
         div.stButton > button,
         div[data-testid="stFormSubmitButton"] > button,
-        [data-baseweb="tab"] {
+        [data-baseweb="tab"] {{
             min-height: 44px;
-        }
+        }}
 
         /* 4. 嚴格保護 Streamlit 摺疊箭頭圖示字型 */
         [data-testid="stExpanderToggleIcon"],
-        [data-testid="stExpanderToggleIcon"] * {
+        [data-testid="stExpanderToggleIcon"] * {{
             font-family: "Material Symbols Rounded", "Material Icons", sans-serif !important;
-        }
+        }}
 
         /* 5. 等寬數字防跳動（iOS SF Pro & Android Roboto 局部刷新皆穩定） */
         .v11-num, .v11-price, .v11-pct, .v11-dist, .v11-scale,
         .v11-fib-px, .v11-fib-gap, .v11-dom-px, .v11-dom-bid,
-        .v11-dom-ask, .v11-tick-row, .v11-sec-pct {
+        .v11-dom-ask, .v11-tick-row, .v11-sec-pct {{
             font-variant-numeric: tabular-nums;
-        }
+        }}
 
-        /* === 潔淨高對比行動金融卡片系統 === */
-        .v11-disclaimer {
-            background: rgba(245, 158, 11, 0.11);
-            border: 1px solid rgba(245, 158, 11, 0.36);
+        /* === 潔淨高質感科技金融卡片系統 === */
+        .v11-disclaimer {{
+            background: {t['disc_bg']};
+            border: 1px solid rgba(217, 119, 6, 0.32);
             border-left: 4px solid #F59E0B;
-            border-radius: 10px;
+            border-radius: 11px;
             padding: 8px 11px;
             font-size: 0.78rem;
             line-height: 1.48;
             margin-bottom: 10px;
-        }
-        .v11-ban-alert {
-            background: rgba(239, 68, 68, 0.14);
-            border: 1px solid rgba(239, 68, 68, 0.55);
-            border-left: 5px solid #EF4444;
-            border-radius: 10px;
+            color: {t['disc_txt']};
+        }}
+        .v11-ban-alert {{
+            background: {t['bull_bg']};
+            border: 1px solid {t['bull_border']};
+            border-left: 5px solid #DC2626;
+            border-radius: 11px;
             padding: 9px 12px;
             margin-bottom: 10px;
             font-size: 0.83rem;
             font-weight: 700;
-            color: #B91C1C;
-        }
+            color: {t['ban_txt']};
+        }}
 
-        @keyframes v11Pulse {
-            0% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.75); opacity: 1; }
-            70% { box-shadow: 0 0 0 6px rgba(56, 189, 248, 0); opacity: 0.65; }
-            100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); opacity: 1; }
-        }
-        .v11-pulse-dot {
+        @keyframes v11Pulse {{
+            0% {{ box-shadow: 0 0 0 0 rgba(2, 132, 199, 0.7); opacity: 1; }}
+            70% {{ box-shadow: 0 0 0 6px rgba(2, 132, 199, 0); opacity: 0.65; }}
+            100% {{ box-shadow: 0 0 0 0 rgba(2, 132, 199, 0); opacity: 1; }}
+        }}
+        .v11-pulse-dot {{
             display: inline-block;
             width: 7px;
             height: 7px;
             border-radius: 50%;
-            background: #38BDF8;
+            background: {t['accent']};
             margin-right: 5px;
             vertical-align: middle;
             animation: v11Pulse 2s infinite;
-        }
-        .v11-pulse-idle {
+        }}
+        .v11-pulse-idle {{
             display: inline-block;
             width: 7px;
             height: 7px;
             border-radius: 50%;
-            background: #64748B;
+            background: #94A3B8;
             margin-right: 5px;
             vertical-align: middle;
-        }
+        }}
 
-        /* 首屏一秒定多空雷達卡（V11.3 玻璃擬態機構終端） */
-        .v11-hero-top {
+        /* 首屏一秒定多空雷達卡（霜白科技玻璃擬態） */
+        .v11-hero-top {{
             display: flex;
             align-items: center;
             justify-content: space-between;
             gap: 8px;
-            background: linear-gradient(135deg, rgba(15, 23, 42, 0.94) 0%, rgba(17, 28, 51, 0.88) 100%);
+            background: {t['hero_top_bg']};
             backdrop-filter: blur(12px);
             -webkit-backdrop-filter: blur(12px);
-            border: 1px solid rgba(56, 189, 248, 0.22);
-            border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+            border: 1px solid {t['hero_border']};
+            border-bottom: 1px solid {t['hero_sep']};
             border-radius: 15px 15px 0 0;
             padding: 12px 14px;
-            color: #F8FAFC;
-            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-        }
-        .v11-hero-name { font-size: 1.06rem; font-weight: 800; color: #F8FAFC; letter-spacing: -0.01em; }
-        .v11-hero-sub { font-size: 0.72rem; color: #94A3B8; margin-top: 3px; }
-        .v11-hero-right { text-align: right; flex-shrink: 0; }
-        .v11-price { font-size: 1.2rem; font-weight: 800; color: #FFFFFF; }
-        .v11-pct {
+            color: {t['txt_pri']};
+            box-shadow: {t['card_shadow']};
+        }}
+        .v11-hero-name {{ font-size: 1.06rem; font-weight: 800; color: {t['txt_pri']}; letter-spacing: -0.01em; }}
+        .v11-hero-sub {{ font-size: 0.72rem; color: {t['txt_mut']}; margin-top: 3px; }}
+        .v11-hero-right {{ text-align: right; flex-shrink: 0; }}
+        .v11-price {{ font-size: 1.2rem; font-weight: 800; color: {t['txt_pri']}; }}
+        .v11-pct {{
             display: inline-block;
             margin-left: 4px;
             font-size: 0.76rem;
@@ -199,273 +303,289 @@ def inject_mobile_v11_css() -> None:
             padding: 2px 8px;
             border-radius: 7px;
             color: #FFFFFF;
-        }
-        .v11-up { background: linear-gradient(135deg, #FF4D4F, #DC2626); }
-        .v11-dn { background: linear-gradient(135deg, #00C087, #059669); }
-        .v11-fl { background: #475569; }
+        }}
+        .v11-up {{ background: linear-gradient(135deg, #EF4444, #DC2626); }}
+        .v11-dn {{ background: linear-gradient(135deg, #10B981, #059669); }}
+        .v11-fl {{ background: #64748B; }}
 
-        .v11-hero-body {
-            background: rgba(11, 17, 32, 0.86);
+        .v11-hero-body {{
+            background: {t['hero_body_bg']};
             backdrop-filter: blur(12px);
             -webkit-backdrop-filter: blur(12px);
-            border: 1px solid rgba(56, 189, 248, 0.22);
+            border: 1px solid {t['hero_border']};
             border-top: none;
             border-radius: 0 0 15px 15px;
             padding: 11px 14px 13px 14px;
             margin-bottom: 10px;
-            color: #E5E7EB;
-        }
-        .v11-row-between {
+            color: {t['txt_sec']};
+            box-shadow: 0 6px 18px rgba(15, 23, 42, 0.05);
+        }}
+        .v11-row-between {{
             display: flex;
             align-items: center;
             justify-content: space-between;
             gap: 8px;
-        }
-        .v11-pill {
+        }}
+        .v11-pill {{
             font-size: 0.74rem;
             font-weight: 700;
             padding: 3px 9px;
             border-radius: 999px;
             display: inline-block;
-        }
-        .v11-pill-bull { background: rgba(239,68,68,0.2); color: #FCA5A5; border: 1px solid rgba(239,68,68,0.45); }
-        .v11-pill-bear { background: rgba(16,185,129,0.2); color: #6EE7B7; border: 1px solid rgba(16,185,129,0.45); }
-        .v11-pill-warn { background: rgba(245,158,11,0.2); color: #FCD34D; border: 1px solid rgba(245,158,11,0.45); }
-        .v11-pill-info { background: rgba(56,189,248,0.16); color: #7DD3FC; border: 1px solid rgba(56,189,248,0.38); }
+        }}
+        .v11-pill-bull {{ background: {t['bull_bg']}; color: {t['bull_txt']}; border: 1px solid {t['bull_border']}; }}
+        .v11-pill-bear {{ background: {t['bear_bg']}; color: {t['bear_txt']}; border: 1px solid {t['bear_border']}; }}
+        .v11-pill-warn {{ background: {t['warn_bg']}; color: {t['warn_txt']}; border: 1px solid {t['warn_border']}; }}
+        .v11-pill-info {{ background: {t['accent_soft']}; color: {t['accent_txt']}; border: 1px solid {t['accent_border']}; }}
 
-        .v11-dist { font-size: 0.8rem; font-weight: 700; color: #F3F4F6; }
-        .v11-track-wrap {
+        .v11-dist {{ font-size: 0.8rem; font-weight: 700; color: {t['txt_pri']}; }}
+        .v11-track-wrap {{
             position: relative;
             width: 100%;
             margin: 9px 0 6px 0;
-        }
-        .v11-track {
-            width: 100%; height: 8px; background: rgba(30, 41, 59, 0.95);
+        }}
+        .v11-track {{
+            width: 100%; height: 8px; background: {t['track_bg']};
             border-radius: 999px; overflow: hidden;
-            box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
-        }
-        .v11-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
-        .v11-cursor-dot {
+            box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.12);
+        }}
+        .v11-fill {{ height: 100%; border-radius: 999px; transition: width 0.25s ease; }}
+        .v11-cursor-dot {{
             position: absolute;
             top: 50%;
             width: 13px;
             height: 13px;
             border-radius: 50%;
-            background: #FFFFFF;
-            border: 2.5px solid #38BDF8;
-            box-shadow: 0 0 8px rgba(56, 189, 248, 0.85);
+            background: {t['dot_bg']};
+            border: 2.5px solid {t['accent']};
+            box-shadow: 0 0 8px rgba(2, 132, 199, 0.55);
             transform: translate(-50%, -50%);
             transition: left 0.25s ease;
-        }
-        .v11-scale {
+        }}
+        .v11-scale {{
             display: flex; justify-content: space-between;
-            font-size: 0.7rem; color: #94A3B8; margin-bottom: 8px;
-        }
-        .v11-tags { display: flex; flex-wrap: wrap; gap: 5px; }
-        .v11-tag {
+            font-size: 0.7rem; color: {t['txt_mut']}; margin-bottom: 8px;
+        }}
+        .v11-tags {{ display: flex; flex-wrap: wrap; gap: 5px; }}
+        .v11-tag {{
             font-size: 0.71rem; font-weight: 600; padding: 2px 8px; border-radius: 999px;
-            background: rgba(56,189,248,0.14); color: #7DD3FC; border: 1px solid rgba(56,189,248,0.32);
-        }
-        .v11-tag.bull { background: rgba(239,68,68,0.16); color: #FCA5A5; border-color: rgba(239,68,68,0.36); }
-        .v11-tag.warn { background: rgba(245,158,11,0.18); color: #FCD34D; border-color: rgba(245,158,11,0.38); }
-        .v11-tag.bear { background: rgba(16,185,129,0.18); color: #6EE7B7; border-color: rgba(16,185,129,0.38); }
+            background: {t['accent_soft']}; color: {t['accent_txt']}; border: 1px solid {t['accent_border']};
+        }}
+        .v11-tag.bull {{ background: {t['bull_bg']}; color: {t['bull_txt']}; border-color: {t['bull_border']}; }}
+        .v11-tag.warn {{ background: {t['warn_bg']}; color: {t['warn_txt']}; border-color: {t['warn_border']}; }}
+        .v11-tag.bear {{ background: {t['bear_bg']}; color: {t['bear_txt']}; border-color: {t['bear_border']}; }}
 
-        /* 通用深色資訊卡片 */
-        .v11-card {
-            background: rgba(15, 23, 42, 0.82);
+        /* 通用高質感科技資訊卡片 */
+        .v11-card {{
+            background: {t['card_bg']};
             backdrop-filter: blur(12px);
             -webkit-backdrop-filter: blur(12px);
-            border: 1px solid rgba(148, 163, 184, 0.16);
+            border: 1px solid {t['card_border']};
             border-radius: 14px;
             padding: 12px 13px;
             margin-top: 8px;
-            color: #E5E7EB;
-            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-        }
-        .v11-card-hdr {
+            color: {t['txt_sec']};
+            box-shadow: {t['card_shadow']};
+        }}
+        .v11-card-hdr {{
             display: flex;
             justify-content: space-between;
             align-items: center;
             gap: 8px;
             font-size: 0.82rem;
             font-weight: 800;
-            color: #F8FAFC;
+            color: {t['txt_pri']};
             margin-bottom: 8px;
             padding-bottom: 6px;
-            border-bottom: 1px solid rgba(51, 65, 85, 0.65);
-        }
-        .v11-sub-badge {
+            border-bottom: 1px solid {t['row_sep']};
+        }}
+        .v11-sub-badge {{
             font-size: 0.7rem;
             font-weight: 700;
-            color: #94A3B8;
-        }
+            color: {t['txt_mut']};
+        }}
+        .v11-stage-title {{
+            font-size: 0.82rem;
+            font-weight: 700;
+            color: {t['txt_pri']};
+            margin-bottom: 4px;
+        }}
+        .v11-stage-desc {{
+            font-size: 0.76rem;
+            color: {t['txt_sec']};
+            line-height: 1.5;
+            margin-bottom: 8px;
+        }}
 
         /* 艾略特波浪三大鐵律清單與高風險警訊 */
-        .v11-rule-item {
+        .v11-rule-item {{
             display: flex;
             align-items: flex-start;
             gap: 7px;
-            background: rgba(15, 23, 42, 0.9);
-            border: 1px solid #1E293B;
+            background: {t['sub_bg']};
+            border: 1px solid {t['sub_border']};
             border-radius: 9px;
             padding: 7px 9px;
             margin-bottom: 6px;
             font-size: 0.77rem;
             line-height: 1.45;
-            color: #E2E8F0;
-        }
-        .v11-rule-item:last-child { margin-bottom: 0; }
-        .v11-rule-ok { border-left: 3px solid #EF4444; }
-        .v11-rule-warn { border-left: 3px solid #F59E0B; }
-        .v11-ext-alert {
-            background: rgba(239, 68, 68, 0.16);
-            border: 1px solid rgba(239, 68, 68, 0.45);
-            border-left: 3px solid #EF4444;
+            color: {t['txt_pri']};
+        }}
+        .v11-rule-item:last-child {{ margin-bottom: 0; }}
+        .v11-rule-ok {{ border-left: 3px solid #DC2626; }}
+        .v11-rule-warn {{ border-left: 3px solid #D97706; }}
+        .v11-ext-alert {{
+            background: {t['ext_bg']};
+            border: 1px solid {t['bull_border']};
+            border-left: 3px solid #DC2626;
             border-radius: 9px;
             padding: 7px 10px;
             margin-top: 7px;
             font-size: 0.75rem;
             font-weight: 700;
-            color: #FCA5A5;
+            color: {t['ext_txt']};
             line-height: 1.45;
-        }
+        }}
 
         /* 費波那契與修正波測距 2 欄卡片網格 */
-        .v11-fib-grid {
+        .v11-fib-grid {{
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 7px;
             margin-top: 4px;
-        }
-        .v11-fib-cell {
-            background: #111C33;
-            border: 1px solid #1E293B;
-            border-radius: 9px;
+        }}
+        .v11-fib-cell {{
+            background: {t['sub_bg']};
+            border: 1px solid {t['sub_border']};
+            border-radius: 10px;
             padding: 8px 9px;
-        }
-        .v11-fib-lbl { font-size: 0.71rem; color: #94A3B8; font-weight: 600; }
-        .v11-fib-px { font-size: 0.95rem; font-weight: 800; color: #F8FAFC; margin-top: 2px; }
-        .v11-fib-gap { font-size: 0.7rem; margin-top: 2px; font-weight: 600; }
+        }}
+        .v11-fib-lbl {{ font-size: 0.71rem; color: {t['txt_mut']}; font-weight: 600; }}
+        .v11-fib-px {{ font-size: 0.96rem; font-weight: 800; color: {t['txt_pri']}; margin-top: 2px; }}
+        .v11-fib-gap {{ font-size: 0.7rem; margin-top: 2px; font-weight: 700; }}
 
         /* 均線 × 量能 × MACD 三維度共振儀表 */
-        .v11-3d-banner {
-            background: rgba(56, 189, 248, 0.12);
-            border: 1px solid rgba(56, 189, 248, 0.32);
+        .v11-3d-banner {{
+            background: {t['banner_bg']};
+            border: 1px solid {t['banner_border']};
             border-radius: 9px;
             padding: 8px 10px;
             font-size: 0.79rem;
             font-weight: 700;
-            color: #FDE68A;
+            color: {t['banner_txt']};
             margin-bottom: 8px;
             line-height: 1.45;
-        }
-        .v11-3d-row {
-            background: #111C33;
-            border: 1px solid #1E293B;
+        }}
+        .v11-3d-row {{
+            background: {t['sub_bg']};
+            border: 1px solid {t['sub_border']};
             border-radius: 9px;
             padding: 8px 10px;
             margin-bottom: 6px;
-        }
-        .v11-3d-row:last-child { margin-bottom: 0; }
-        .v11-3d-top {
+        }}
+        .v11-3d-row:last-child {{ margin-bottom: 0; }}
+        .v11-3d-top {{
             display: flex;
             justify-content: space-between;
             align-items: center;
             gap: 6px;
             margin-bottom: 4px;
-        }
-        .v11-3d-name { font-size: 0.76rem; font-weight: 700; color: #CBD5E1; }
-        .v11-3d-desc { font-size: 0.74rem; color: #94A3B8; line-height: 1.45; }
+        }}
+        .v11-3d-name {{ font-size: 0.76rem; font-weight: 700; color: {t['txt_pri']}; }}
+        .v11-3d-desc {{ font-size: 0.74rem; color: {t['txt_sec']}; line-height: 1.45; }}
 
-        .v11-ew-note {
-            background: rgba(245, 158, 11, 0.10);
-            border: 1px solid rgba(245, 158, 11, 0.32);
-            border-left: 3px solid #F59E0B;
+        .v11-ew-note {{
+            background: {t['note_bg']};
+            border: 1px solid {t['warn_border']};
+            border-left: 3px solid #D97706;
             border-radius: 9px;
             padding: 8px 10px;
             margin-top: 8px;
             font-size: 0.73rem;
-            color: #E2E8F0;
+            color: {t['note_txt']};
             line-height: 1.5;
-        }
+        }}
 
         /* 盤口五檔量能與委買賣比 */
-        .v11-io-bar {
+        .v11-io-bar {{
             display: flex; height: 9px; border-radius: 999px; overflow: hidden;
-            background: #1E293B; margin-bottom: 6px;
-        }
-        .v11-io-out { background: #EF4444; height: 100%; }
-        .v11-io-in { background: #10B981; height: 100%; }
-        .v11-io-legend {
+            background: {t['bar_bg']}; margin-bottom: 6px;
+        }}
+        .v11-io-out {{ background: linear-gradient(90deg, #EF4444, #DC2626); height: 100%; }}
+        .v11-io-in {{ background: linear-gradient(90deg, #10B981, #059669); height: 100%; }}
+        .v11-io-legend {{
             display: flex; justify-content: space-between;
-            font-size: 0.71rem; color: #94A3B8; margin-bottom: 8px;
-        }
-        .v11-dom-row {
+            font-size: 0.71rem; color: {t['txt_mut']}; margin-bottom: 8px;
+        }}
+        .v11-dom-row {{
             display: grid; grid-template-columns: 1fr 70px 1fr; align-items: center; gap: 6px;
-            font-size: 0.76rem; padding: 4px 0; border-bottom: 1px solid rgba(30,41,59,0.8);
-        }
-        .v11-dom-row:last-child { border-bottom: none; }
-        .v11-dom-bid { display: flex; align-items: center; justify-content: flex-end; gap: 5px; color: #FCA5A5; }
-        .v11-dom-ask { display: flex; align-items: center; justify-content: flex-start; gap: 5px; color: #6EE7B7; }
-        .v11-dom-px { text-align: center; font-weight: 800; color: #F8FAFC; font-size: 0.8rem; }
-        .v11-bar-bg { width: 46px; height: 6px; background: #1E293B; border-radius: 4px; overflow: hidden; }
-        .v11-bar-bid { height: 100%; background: linear-gradient(270deg, #FF4D4F, rgba(255,77,79,0.28)); margin-left: auto; }
-        .v11-bar-ask { height: 100%; background: linear-gradient(90deg, #00C087, rgba(0,192,135,0.28)); }
+            font-size: 0.76rem; padding: 4px 0; border-bottom: 1px solid {t['row_sep']};
+        }}
+        .v11-dom-row:last-child {{ border-bottom: none; }}
+        .v11-dom-bid {{ display: flex; align-items: center; justify-content: flex-end; gap: 5px; color: {t['bull_txt']}; font-weight: 600; }}
+        .v11-dom-ask {{ display: flex; align-items: center; justify-content: flex-start; gap: 5px; color: {t['bear_txt']}; font-weight: 600; }}
+        .v11-dom-px {{ text-align: center; font-weight: 800; color: {t['txt_pri']}; font-size: 0.8rem; }}
+        .v11-bar-bg {{ width: 46px; height: 6px; background: {t['bar_bg']}; border-radius: 4px; overflow: hidden; }}
+        .v11-bar-bid {{ height: 100%; background: linear-gradient(270deg, #EF4444, rgba(239,68,68,0.28)); margin-left: auto; }}
+        .v11-bar-ask {{ height: 100%; background: linear-gradient(90deg, #10B981, rgba(16,185,129,0.28)); }}
 
         /* 逐筆／分時成交明細 */
-        .v11-tick-row {
+        .v11-tick-row {{
             display: flex; justify-content: space-between; align-items: center;
-            font-size: 0.75rem; padding: 5px 4px; border-bottom: 1px solid rgba(30,41,59,0.65);
-        }
-        .v11-tick-row:last-child { border-bottom: none; }
-        .v11-tick-big {
-            background: rgba(245,158,11,0.16);
-            border-left: 3px solid #F59E0B;
+            font-size: 0.75rem; padding: 5px 4px; border-bottom: 1px solid {t['row_sep']};
+        }}
+        .v11-tick-row:last-child {{ border-bottom: none; }}
+        .v11-tick-big {{
+            background: {t['warn_bg']};
+            border-left: 3px solid #D97706;
             padding-left: 7px;
             border-radius: 5px;
-        }
+        }}
+        .v11-tick-tm {{ color: {t['txt_mut']}; }}
+        .v11-tick-vol {{ color: {t['txt_pri']}; font-weight: 800; }}
 
         /* 自選股雙排緊湊卡片 */
-        .v11-wl-card {
+        .v11-wl-card {{
             display: flex; align-items: center; justify-content: space-between; gap: 8px;
-            background: #0F172A; border: 1px solid #1E293B; border-radius: 12px;
+            background: {t['wl_bg']}; border: 1px solid {t['wl_border']}; border-radius: 13px;
             padding: 10px 12px; margin-top: 8px; margin-bottom: 4px;
             touch-action: manipulation;
-        }
-        .v11-wl-card.active {
-            border-color: #38BDF8;
-            box-shadow: 0 0 0 1px rgba(56,189,248,0.45);
-        }
-        .v11-wl-left { min-width: 0; flex: 1.2; }
-        .v11-wl-title {
+            box-shadow: {t['card_shadow']};
+        }}
+        .v11-wl-card.active {{
+            border-color: {t['accent']};
+            box-shadow: 0 0 0 1.5px {t['accent_border']}, {t['card_shadow']};
+        }}
+        .v11-wl-left {{ min-width: 0; flex: 1.2; }}
+        .v11-wl-title {{
             display: flex; align-items: baseline; gap: 6px;
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        }
-        .v11-wl-name { font-size: 0.94rem; font-weight: 800; color: #F8FAFC; }
-        .v11-wl-code { font-size: 0.75rem; color: #94A3B8; }
-        .v11-wl-spark { width: 74px; height: 30px; flex-shrink: 0; }
-        .v11-wl-right { text-align: right; flex-shrink: 0; min-width: 78px; }
-        .v11-wl-px { font-size: 0.96rem; font-weight: 800; color: #F8FAFC; }
+        }}
+        .v11-wl-name {{ font-size: 0.94rem; font-weight: 800; color: {t['txt_pri']}; }}
+        .v11-wl-code {{ font-size: 0.75rem; color: {t['txt_mut']}; }}
+        .v11-wl-spark {{ width: 74px; height: 30px; flex-shrink: 0; }}
+        .v11-wl-right {{ text-align: right; flex-shrink: 0; min-width: 78px; }}
+        .v11-wl-px {{ font-size: 0.96rem; font-weight: 800; color: {t['txt_pri']}; }}
 
         /* 族群資金熱力格 */
-        .v11-sec-grid {
+        .v11-sec-grid {{
             display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px;
-        }
-        .v11-sec-tile {
-            border-radius: 11px; padding: 10px 11px; border: 1px solid rgba(255,255,255,0.1);
-            background: #0F172A;
-        }
-        .v11-sec-name { font-size: 0.84rem; font-weight: 800; color: #F8FAFC; }
-        .v11-sec-pct { font-size: 0.98rem; font-weight: 800; color: #FFFFFF; margin-top: 2px; }
-        .v11-sec-meta { font-size: 0.7rem; color: rgba(255,255,255,0.88); margin-top: 3px; }
+        }}
+        .v11-sec-tile {{
+            border-radius: 12px; padding: 10px 11px; border: 1px solid rgba(148, 163, 184, 0.25);
+            box-shadow: 0 3px 12px rgba(15, 23, 42, 0.05);
+        }}
+        .v11-sec-name {{ font-size: 0.84rem; font-weight: 800; }}
+        .v11-sec-pct {{ font-size: 0.98rem; font-weight: 800; margin-top: 2px; }}
+        .v11-sec-meta {{ font-size: 0.7rem; margin-top: 3px; opacity: 0.88; }}
 
         /* 窄手機防文字截斷補強（相容 100% / 115% / 130% 縮放） */
-        @media (max-width: 400px) {
-            .v11-hero-top { flex-wrap: wrap; }
-            .v11-hero-right { width: 100%; text-align: left; margin-top: 4px; }
-            .v11-fib-grid { grid-template-columns: 1fr; }
-            .v11-wl-spark { width: 56px; }
-        }
+        @media (max-width: 400px) {{
+            .v11-hero-top {{ flex-wrap: wrap; }}
+            .v11-hero-right {{ width: 100%; text-align: left; margin-top: 4px; }}
+            .v11-fib-grid {{ grid-template-columns: 1fr; }}
+            .v11-wl-spark {{ width: 56px; }}
+        }}
         </style>
         """,
         unsafe_allow_html=True,
@@ -1147,7 +1267,8 @@ def _render_elliott_wave_chart(ew_res: dict[str, Any]) -> None:
             line_width=0,
         )
 
-    fib_palette = ["#F59E0B", "#38BDF8", "#A78BFA"]
+    is_dark = _is_dark_theme()
+    fib_palette = ["#F59E0B", "#38BDF8", "#A78BFA"] if is_dark else ["#D97706", "#0284C7", "#7C3AED"]
     for idx, f_item in enumerate(fib_list[:3]):
         c_hex = fib_palette[idx % len(fib_palette)]
         short_lbl = f_item["label"].split("（")[0]
@@ -1155,24 +1276,32 @@ def _render_elliott_wave_chart(ew_res: dict[str, Any]) -> None:
             y=f_item["price"],
             line_dash="dot",
             line_color=c_hex,
-            line_width=1.1,
+            line_width=1.2,
             annotation_text=f"{short_lbl} {f_item['price']:.1f}",
             annotation_position="top left" if idx % 2 == 0 else "bottom left",
             annotation_font_color=c_hex,
             annotation_font_size=10,
         )
 
-    wave_color = "#F59E0B" if tone == "warn" else ("#38BDF8" if tone == "bull" else "#C084FC")
+    if is_dark:
+        wave_color = "#F59E0B" if tone == "warn" else ("#38BDF8" if tone == "bull" else "#C084FC")
+        mk_fill, txt_col = "#0B1120", "#FEF08A"
+        p_bg, pl_bg, gr_col, f_col = "#0B1120", "#0B1120", "#1E293B", "#E5E7EB"
+    else:
+        wave_color = "#D97706" if tone == "warn" else ("#0284C7" if tone == "bull" else "#7C3AED")
+        mk_fill, txt_col = "#FFFFFF", "#0F172A"
+        p_bg, pl_bg, gr_col, f_col = "#FFFFFF", "#F8FAFC", "#E2E8F0", "#1E293B"
+
     fig.add_trace(
         go.Scatter(
             x=[p["date"] for p in lp],
             y=[p["price"] for p in lp],
             mode="lines+markers+text",
             line=dict(color=wave_color, width=2.6),
-            marker=dict(size=9, color="#0B1120", line=dict(color=wave_color, width=2.2)),
+            marker=dict(size=9, color=mk_fill, line=dict(color=wave_color, width=2.2)),
             text=[f"<b>{p['wave_label']}</b>" for p in lp],
             textposition=["top center" if p["kind"] == "H" else "bottom center" for p in lp],
-            textfont=dict(color="#FEF08A", size=12),
+            textfont=dict(color=txt_col, size=12),
             name="艾略特波浪",
             showlegend=False,
         )
@@ -1181,14 +1310,14 @@ def _render_elliott_wave_chart(ew_res: dict[str, Any]) -> None:
     fig.update_layout(
         height=315,
         margin=dict(l=4, r=4, t=12, b=8),
-        paper_bgcolor="#0B1120",
-        plot_bgcolor="#0B1120",
-        font=dict(color="#E5E7EB", size=11),
+        paper_bgcolor=p_bg,
+        plot_bgcolor=pl_bg,
+        font=dict(color=f_col, size=11),
         xaxis_rangeslider_visible=False,
         hovermode="x unified",
     )
-    fig.update_xaxes(type="category", nticks=5, showgrid=True, gridcolor="#1E293B")
-    fig.update_yaxes(showgrid=True, gridcolor="#1E293B", side="right")
+    fig.update_xaxes(type="category", nticks=5, showgrid=True, gridcolor=gr_col)
+    fig.update_yaxes(showgrid=True, gridcolor=gr_col, side="right")
 
     st.plotly_chart(
         fig,
@@ -1221,8 +1350,8 @@ def _render_elliott_wave_cards(ew_res: dict[str, Any]) -> None:
         f'    <span>🌊 艾略特波浪三大鐵律</span>'
         f'    <span class="v11-pill {pill_cls}">{ew_res["wave_type"]}</span>'
         f'  </div>'
-        f'  <div style="font-size:0.82rem; font-weight:700; color:#F8FAFC; margin-bottom:4px;">位階：{ew_res["wave_stage"]}</div>'
-        f'  <div style="font-size:0.75rem; color:#CBD5E1; line-height:1.5; margin-bottom:8px;">{ew_res["primary_read"]}</div>'
+        f'  <div class="v11-stage-title">位階：{ew_res["wave_stage"]}</div>'
+        f'  <div class="v11-stage-desc">{ew_res["primary_read"]}</div>'
         f'  {rules_html}'
         f'  {ext_html}'
         f'</div>',
@@ -1233,7 +1362,8 @@ def _render_elliott_wave_cards(ew_res: dict[str, Any]) -> None:
     fib_cells = []
     for f_it in ew_res["fib_targets"]:
         gp = float(f_it["gap_pct"])
-        g_color = "#FCA5A5" if gp > 0 else ("#6EE7B7" if gp < 0 else "#94A3B8")
+        _dk = _is_dark_theme()
+        g_color = ("#FCA5A5" if _dk else "#DC2626") if gp > 0 else (("#6EE7B7" if _dk else "#059669") if gp < 0 else "#64748B")
         g_sign = "+" if gp > 0 else ""
         fib_cells.append(
             f'<div class="v11-fib-cell">'
@@ -1506,11 +1636,20 @@ def _render_aligned_chip_chart(
         col=1,
     )
 
+    is_dark = _is_dark_theme()
+    ma5_col = "#38BDF8" if is_dark else "#0284C7"
+    ma20_col = "#C084FC" if is_dark else "#7C3AED"
+    def_col = COLOR_DEFENSE if is_dark else "#D97706"
+    p_bg = "#0B1120" if is_dark else "#FFFFFF"
+    pl_bg = "#0B1120" if is_dark else "#F8FAFC"
+    gr_col = "#1E293B" if is_dark else "#E2E8F0"
+    f_col = "#E5E7EB" if is_dark else "#1E293B"
+
     if "ma5" in plot_df.columns and plot_df["ma5"].notna().sum() >= 3:
         fig.add_trace(
             go.Scatter(
                 x=plot_df["date"], y=plot_df["ma5"], mode="lines", name="5MA",
-                line=dict(color="#38BDF8", width=1.25), showlegend=False,
+                line=dict(color=ma5_col, width=1.35), showlegend=False,
             ),
             row=1, col=1,
         )
@@ -1518,7 +1657,7 @@ def _render_aligned_chip_chart(
         fig.add_trace(
             go.Scatter(
                 x=plot_df["date"], y=plot_df["ma20"], mode="lines", name="20MA",
-                line=dict(color="#C084FC", width=1.35), showlegend=False,
+                line=dict(color=ma20_col, width=1.45), showlegend=False,
             ),
             row=1, col=1,
         )
@@ -1526,11 +1665,11 @@ def _render_aligned_chip_chart(
         fig.add_hline(
             y=float(defense_price),
             line_dash="dash",
-            line_color=COLOR_DEFENSE,
+            line_color=def_col,
             line_width=1.4,
             annotation_text=f"防守線 {float(defense_price):.1f}",
             annotation_position="top left",
-            annotation_font_color=COLOR_DEFENSE,
+            annotation_font_color=def_col,
             annotation_font_size=10,
             row=1,
             col=1,
@@ -1554,16 +1693,16 @@ def _render_aligned_chip_chart(
     fig.update_layout(
         height=355,
         margin=dict(l=4, r=4, t=10, b=8),
-        paper_bgcolor="#0B1120",
-        plot_bgcolor="#0B1120",
-        font=dict(color="#E5E7EB", size=11),
+        paper_bgcolor=p_bg,
+        plot_bgcolor=pl_bg,
+        font=dict(color=f_col, size=11),
         xaxis_rangeslider_visible=False,
         hovermode="x unified",
     )
-    fig.update_xaxes(type="category", nticks=5, showgrid=True, gridcolor="#1E293B", row=1, col=1)
-    fig.update_xaxes(type="category", nticks=5, showgrid=True, gridcolor="#1E293B", row=2, col=1)
-    fig.update_yaxes(showgrid=True, gridcolor="#1E293B", side="right", row=1, col=1)
-    fig.update_yaxes(showgrid=True, gridcolor="#1E293B", side="right", row=2, col=1)
+    fig.update_xaxes(type="category", nticks=5, showgrid=True, gridcolor=gr_col, row=1, col=1)
+    fig.update_xaxes(type="category", nticks=5, showgrid=True, gridcolor=gr_col, row=2, col=1)
+    fig.update_yaxes(showgrid=True, gridcolor=gr_col, side="right", row=1, col=1)
+    fig.update_yaxes(showgrid=True, gridcolor=gr_col, side="right", row=2, col=1)
 
     st.plotly_chart(
         fig,
@@ -1579,7 +1718,7 @@ def _render_orderbook_depth(bids: list[tuple[float, int]], asks: list[tuple[floa
         st.markdown(
             '<div class="v11-card">'
             '  <div class="v11-card-hdr"><span>📊 盤口五檔量能與委買賣比</span><span class="v11-sub-badge">★待核對</span></div>'
-            '  <div style="font-size:0.77rem; color:#94A3B8;">目前非盤中撮合時段或交易所尚未揭露五檔掛單（不捏造虛擬盤口）。</div>'
+            '  <div class="v11-stage-desc" style="margin-bottom:0;">目前非盤中撮合時段或交易所尚未揭露五檔掛單（不捏造虛擬盤口）。</div>'
             '</div>',
             unsafe_allow_html=True,
         )
@@ -1598,7 +1737,7 @@ def _render_orderbook_depth(bids: list[tuple[float, int]], asks: list[tuple[floa
         rows.append(
             f'<div class="v11-dom-row">'
             f'  <div class="v11-dom-bid"></div>'
-            f'  <div class="v11-dom-px" style="color:#6EE7B7;">{px:.2f}</div>'
+            f'  <div class="v11-dom-px" style="color:{"#6EE7B7" if _is_dark_theme() else "#059669"};">{px:.2f}</div>'
             f'  <div class="v11-dom-ask"><div class="v11-bar-bg"><div class="v11-bar-ask" style="width:{wp:.0f}%;"></div></div><span>{vol:,}</span></div>'
             f'</div>'
         )
@@ -1607,7 +1746,7 @@ def _render_orderbook_depth(bids: list[tuple[float, int]], asks: list[tuple[floa
         rows.append(
             f'<div class="v11-dom-row">'
             f'  <div class="v11-dom-bid"><span>{vol:,}</span><div class="v11-bar-bg"><div class="v11-bar-bid" style="width:{wp:.0f}%;"></div></div></div>'
-            f'  <div class="v11-dom-px" style="color:#FCA5A5;">{px:.2f}</div>'
+            f'  <div class="v11-dom-px" style="color:{"#FCA5A5" if _is_dark_theme() else "#DC2626"};">{px:.2f}</div>'
             f'  <div class="v11-dom-ask"></div>'
             f'</div>'
         )
@@ -1644,16 +1783,17 @@ def _render_tick_tape(ticks: list[dict], big_lot_threshold: int = 50, key_prefix
         side = str(t.get("side", "中性"))
         tm = str(t.get("time", "--:--"))
         is_big = vol >= big_lot_threshold
-        col = "#FCA5A5" if ("外" in side or "買" in side) else ("#6EE7B7" if ("內" in side or "賣" in side) else "#E2E8F0")
+        _dk = _is_dark_theme()
+        col = ("#FCA5A5" if _dk else "#DC2626") if ("外" in side or "買" in side) else (("#6EE7B7" if _dk else "#059669") if ("內" in side or "賣" in side) else ("#E2E8F0" if _dk else "#334155"))
         rows.append(
             f'<div class="v11-tick-row {"v11-tick-big" if is_big else ""}">'
-            f'  <span style="color:#94A3B8;">{tm}</span>'
+            f'  <span class="v11-tick-tm">{tm}</span>'
             f'  <span style="color:{col}; font-weight:700;">{px:.2f} ({side}{" · 大單" if is_big else ""})</span>'
-            f'  <span style="color:#F8FAFC; font-weight:800;">{vol:,} 張</span>'
+            f'  <span class="v11-tick-vol">{vol:,} 張</span>'
             f'</div>'
         )
 
-    body = "".join(rows) if rows else '<div style="font-size:0.77rem; color:#94A3B8;">尚無符合門檻的盤中增量／分時大單紀錄。</div>'
+    body = "".join(rows) if rows else '<div class="v11-stage-desc" style="margin-bottom:0;">尚無符合門檻的盤中增量／分時大單紀錄。</div>'
     st.markdown(
         f'<div class="v11-card">'
         f'  <div class="v11-card-hdr"><span>⚡ 盤中增量／分時成交明細</span><span class="v11-sub-badge">大單 ≥ {big_lot_threshold} 張</span></div>'
@@ -1742,29 +1882,48 @@ def _render_sector_heatmap(sectors: list[dict]) -> None:
     if not sectors:
         st.info("★待核對：暫無族群熱力資料。")
         return
+    is_dark = _is_dark_theme()
     tiles = []
     for s in sectors:
         pct = s.get("pct_change")
-        if pct is None:
-            bg, ps = "rgba(51,65,85,0.65)", "★待核對"
-        else:
-            pf = float(pct)
-            if pf >= 1.5:
-                bg = "rgba(220,38,38,0.75)"
-            elif pf > 0:
-                bg = "rgba(239,68,68,0.44)"
-            elif pf <= -1.5:
-                bg = "rgba(5,150,105,0.75)"
-            elif pf < 0:
-                bg = "rgba(16,185,129,0.44)"
+        if is_dark:
+            txt_nm, txt_pct, txt_meta, bdr = "#F8FAFC", "#FFFFFF", "rgba(255,255,255,0.88)", "rgba(255,255,255,0.12)"
+            if pct is None:
+                bg, ps = "rgba(51,65,85,0.65)", "★待核對"
             else:
-                bg = "rgba(71,85,105,0.55)"
-            ps = f"+{pf:.2f}%" if pf > 0 else f"{pf:.2f}%"
+                pf = float(pct)
+                bg = (
+                    "rgba(220,38,38,0.75)" if pf >= 1.5 else
+                    "rgba(239,68,68,0.44)" if pf > 0 else
+                    "rgba(5,150,105,0.75)" if pf <= -1.5 else
+                    "rgba(16,185,129,0.44)" if pf < 0 else
+                    "rgba(71,85,105,0.55)"
+                )
+                ps = f"+{pf:.2f}%" if pf > 0 else f"{pf:.2f}%"
+        else:
+            # 亮白高質感科技熱力格：極淨白微漸層＋語意左光條＋高對比數字（陽光下極清晰）
+            txt_nm, txt_meta = "#0F172A", "#475569"
+            if pct is None:
+                bg, bdr, txt_pct, ps = "#F8FAFC", "#CBD5E1", "#64748B", "★待核對"
+            else:
+                pf = float(pct)
+                if pf >= 1.5:
+                    bg, bdr, txt_pct = "linear-gradient(135deg, #FFF1F2, #FFE4E6)", "#FCA5A5", "#DC2626"
+                elif pf > 0:
+                    bg, bdr, txt_pct = "linear-gradient(135deg, #FFFFFF, #FFF1F2)", "#FECACA", "#DC2626"
+                elif pf <= -1.5:
+                    bg, bdr, txt_pct = "linear-gradient(135deg, #ECFDF5, #D1FAE5)", "#6EE7B7", "#059669"
+                elif pf < 0:
+                    bg, bdr, txt_pct = "linear-gradient(135deg, #FFFFFF, #ECFDF5)", "#A7F3D0", "#059669"
+                else:
+                    bg, bdr, txt_pct = "#FFFFFF", "#CBD5E1", "#475569"
+                ps = f"+{pf:.2f}%" if pf > 0 else f"{pf:.2f}%"
+
         tiles.append(
-            f'<div class="v11-sec-tile" style="background:{bg};">'
-            f'  <div class="v11-sec-name">{s.get("name", "")}</div>'
-            f'  <div class="v11-sec-pct">{ps}</div>'
-            f'  <div class="v11-sec-meta">{s.get("flow_tag", "")} · {s.get("leader", "")}</div>'
+            f'<div class="v11-sec-tile" style="background:{bg}; border-color:{bdr};">'
+            f'  <div class="v11-sec-name" style="color:{txt_nm};">{s.get("name", "")}</div>'
+            f'  <div class="v11-sec-pct" style="color:{txt_pct};">{ps}</div>'
+            f'  <div class="v11-sec-meta" style="color:{txt_meta};">{s.get("flow_tag", "")} · {s.get("leader", "")}</div>'
             f'</div>'
         )
     st.markdown(f'<div class="v11-sec-grid">{"".join(tiles)}</div>', unsafe_allow_html=True)
