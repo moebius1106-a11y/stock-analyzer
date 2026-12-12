@@ -55,6 +55,11 @@ except Exception as _mc_exc:
         st.warning(
             f"⚠️ V11 艾略特波浪三維度模組尚未載入（請確認 `mobile_chip_hub.py` 位於根目錄）：{_MOBILE_CHIP_IMPORT_ERR}"
         )
+try:
+    from macro_weekly_radar import render_compact_weekly_radar_strip
+except Exception:
+    render_compact_weekly_radar_strip = None
+
 import streamlit.components.v1 as components
 from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
@@ -3945,7 +3950,7 @@ st.markdown(
     <div class="v113-topbar">
         <div class="v113-brand">
             <span class="v113-brand-title">📊 股期決策站</span>
-            <span class="v113-ver-pill">V11.3</span>
+            <span class="v113-ver-pill">V11.4</span>
         </div>
         <div class="v113-live-tag">
             <span class="v113-pulse-dot"></span>
@@ -4093,7 +4098,7 @@ else:
                     st.rerun()
 
 # 單一美股與焦點外電抽屜（預設收合，釋放首屏空間且絕不巢狀 Expander）
-with st.expander("🌐 美股夜盤・次日機率預測・焦點外電（點擊展開）", expanded=False):
+with st.expander("🌐 美股夜盤・全球週報防線・次日機率預測（點擊展開）", expanded=False):
     _brief_html_body = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", str(current_briefing['content'])).replace(chr(10), "<br>")
     st.markdown(
         f"""
@@ -4109,12 +4114,14 @@ with st.expander("🌐 美股夜盤・次日機率預測・焦點外電（點擊
         """,
         unsafe_allow_html=True,
     )
+    if render_compact_weekly_radar_strip is not None:
+        render_compact_weekly_radar_strip()
     render_us_live_dashboard(use_expander=False)
 
 # 單一系統中心抽屜（整併原本 5 個獨立折疊盒，首屏潔淨如原生 App）
-with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控・V11.3日誌）", expanded=False):
+with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控・V11.4日誌）", expanded=False):
     sys_tab_cfg, sys_tab_risk, sys_tab_bak, sys_tab_log, sys_tab_ext = st.tabs([
-        "🎨 主題與設定", "🛡️ 風控/LINE", "📦 備份還原", "📘 V11.3日誌", "🌐 外部站"
+        "🎨 主題與設定", "🛡️ 風控/LINE", "📦 備份還原", "📘 V11.4日誌", "🌐 外部站"
     ])
 
     with sys_tab_cfg:
@@ -4226,7 +4233,12 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
         st.markdown("""
         > ⚠️ **最高安全與免責宣告**：本系統**純粹提供量化分析與紀律檢核建議，非投資建議**；全面遵守**「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」**原則，僅供現股零股（ROD 限價）波段研究參考，最終決策由使用者自行負責。
 
-        ### 📝 V11.3 最新更新公告（2026/12/12 高科技機構終端 UI/UX × 首屏零捲動雙層導航）
+        ### 📝 V11.4 最新更新公告（2026/12/12 全球五維度週報雷達 × 資金流向 × 超級央行日曆）
+        - **🆕 新增全球跨市場週報總經分析引擎（`macro_weekly_radar.py`｜模組 39 & 40）**：
+          1. **模組 39｜📅 五維度跨市場週報分析（內嵌於「🏛️ 跨市研究台」第 0 頁）**：自動診斷標普 500 單日衝擊集中度（如週跌 `-3.2%` 中週四單日 `-2.91%` 之事件急殺結構）、偵測「升息（`4.00%–4.25%`）vs 長債殖利率（`4.88%`）與油價（`-6%`）背離」、追蹤資金避險流向（美元指數連漲 7 週、美債反彈、日圓 `161.4`、黃金與 BTC 流動性回吐）。
+          2. **模組 40｜🎯 全球雙防線監控 ＆ 超級央行週日曆（同步顯示於首頁戰情抽屜）**：即時對照 12/11 全球 9 大資產收盤基準表、監控「標普 `7,000 / 7,037`」與「BTC `46,000 / 46,400`」守位狀態，並追蹤下週三大高波動時點（`12/16` 美零售、`12/17` 台英歐央行、`12/18` 日本央行 BOJ `1.25%→估1.5%`），自動轉譯台股防禦燈號與操作紀律。
+
+        ### 📝 V11.3 更新日誌（2026/12/12 極淨白科技終端 UI/UX × 首屏零捲動雙層導航）
         - **🎨 極淨白高質感科技終端視覺升級（預設亮白科技・支援一鍵切換深空曜石深色）**：
           1. 全站預設升級為 `#F4F7FB` 霜白鈦金屬底色 ＋ 純白浮雕玻璃卡片 ＋ 電光冰藍（`#0284C7`）科技線條 ＋ 高辨識台股紅漲綠跌，無論室內或戶外強光下皆清晰銳利；於「⚙️ 系統中心 → 🎨 主題與設定」可隨時一鍵切換深色模式。
           2. 行動籌碼室全面升級亮白科技動態 Plotly 圖表，並導入 **Live 脈衝呼吸燈**、**雷射防線光點進度條**、**費波那契 `0.382～0.618` 黃金色帶**，以及**盤口五檔漸層能量條與委買賣失衡高亮**。
@@ -4243,10 +4255,10 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
         ### 📝 V11 更新日誌（2026/12/12 單檔扁平架構 × 艾略特波浪三維度）
         - 單檔扁平化 `mobile_chip_hub.py` 根除雲端部署缺檔錯誤，整合 **艾略特波浪三大鐵律 × 費波那契與修正波測距 × 均線／量能／MACD 三維度共振**。
 
-        ### 🌟 系統定位與 V11.3 核心架構（14 大主導覽介面・38 大核心模組）
+        ### 🌟 系統定位與 V11.4 核心架構（14 大主導覽介面・40 大核心模組）
         - **📡 即時域**：`📱 行動籌碼室`（V11.3 預設首頁）、`📺 大盤分時`、`📢 外電法說`
         - **🔍 診斷域**：`🇹🇼 台股診斷`、`🇺🇸 美股診斷`、`📊 ETF 專區`、`⚡ 台灣期貨`、`📈 美股期貨`
-        - **🧠 量化域**：`⚡ 67檔DCF`（V11.1 強化）、`🏛️ 跨市研究台`（V10.26）、`🧠 AI研究總部`、`💎 體質雷達`
+        - **🧠 量化域**：`⚡ 67檔DCF`（V11.1 強化）、`🏛️ 跨市研究台`（V11.4 升級 10 頁含全球週報雷達）、`🧠 AI研究總部`、`💎 體質雷達`
         - **🛡️ 風控域**：`🧭 交易員風控`（V10.27）、`💱 外匯與VIX`
         - **🔥 全天候保活**：GitHub Actions 雲端喚醒 ＋ `@st.fragment` 無感心跳。
         """)
