@@ -68,42 +68,158 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# 手機端雙平台 (Android / iOS) 零截斷響應式 CSS (V11.2)
+# V11.3 高科技機構終端・雙平台 (iPhone iOS / Android) 響應式 CSS
 st.markdown("""
 <style>
+    @keyframes v113Pulse {
+        0% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.75); opacity: 1; }
+        70% { box-shadow: 0 0 0 6px rgba(56, 189, 248, 0); opacity: 0.65; }
+        100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); opacity: 1; }
+    }
+
     html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
         overflow-x: hidden !important;
         max-width: 100vw !important;
         min-height: 100dvh;
         overscroll-behavior-y: contain;
         -webkit-text-size-adjust: 100%;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Noto Sans TC", "Roboto", sans-serif;
     }
     .block-container {
-        padding-top: calc(3.1rem + env(safe-area-inset-top, 0px)) !important;
-        padding-bottom: calc(4.8rem + env(safe-area-inset-bottom, 0px)) !important;
+        padding-top: calc(2.65rem + env(safe-area-inset-top, 0px)) !important;
+        padding-bottom: calc(5.0rem + env(safe-area-inset-bottom, 0px)) !important;
         padding-left: max(0.65rem, env(safe-area-inset-left, 0px)) !important;
         padding-right: max(0.65rem, env(safe-area-inset-right, 0px)) !important;
         max-width: 100% !important;
         overflow-x: hidden !important;
     }
     h1 {
-        font-size: 1.38rem !important;
+        font-size: 1.32rem !important;
         font-weight: 800 !important;
-        line-height: 1.28 !important;
-        margin-top: 0.15rem !important;
-        margin-bottom: 0.45rem !important;
+        line-height: 1.25 !important;
+        margin-top: 0.1rem !important;
+        margin-bottom: 0.35rem !important;
         padding: 0 !important;
-        letter-spacing: -0.01em !important;
+        letter-spacing: -0.015em !important;
     }
     h2 {
-        font-size: 1.15rem !important;
+        font-size: 1.12rem !important;
         font-weight: 700 !important;
-        margin-top: 0.35rem !important;
+        margin-top: 0.3rem !important;
         margin-bottom: 0.25rem !important;
     }
     h3 {
-        font-size: 1.02rem !important;
+        font-size: 1.0rem !important;
         font-weight: 700 !important;
+    }
+
+    /* V11.3 極簡 App 頂欄與單行脈動條 */
+    .v113-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(11, 17, 32, 0.88));
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border: 1px solid rgba(56, 189, 248, 0.24);
+        border-radius: 13px;
+        padding: 9px 13px;
+        margin-bottom: 7px;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+    .v113-brand {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+    }
+    .v113-brand-title {
+        font-size: 1.04rem;
+        font-weight: 800;
+        color: #F8FAFC;
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+    }
+    .v113-ver-pill {
+        font-size: 0.7rem;
+        font-weight: 800;
+        color: #38BDF8;
+        background: rgba(56, 189, 248, 0.15);
+        border: 1px solid rgba(56, 189, 248, 0.42);
+        border-radius: 999px;
+        padding: 1px 8px;
+        white-space: nowrap;
+        box-shadow: 0 0 8px rgba(56, 189, 248, 0.22);
+    }
+    .v113-live-tag {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 0.7rem;
+        font-weight: 700;
+        color: #94A3B8;
+        white-space: nowrap;
+    }
+    .v113-pulse-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #38BDF8;
+        animation: v113Pulse 2s infinite;
+        flex-shrink: 0;
+    }
+
+    /* 單行戰情脈動條（零捲動首屏重點） */
+    .v113-ticker-pill {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+        background: rgba(15, 23, 42, 0.74);
+        border: 1px solid rgba(148, 163, 184, 0.16);
+        border-radius: 10px;
+        padding: 6px 11px;
+        margin-bottom: 8px;
+        font-size: 0.76rem;
+        color: #CBD5E1;
+        font-variant-numeric: tabular-nums;
+    }
+    .v113-ticker-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        white-space: nowrap;
+    }
+
+    /* 兩層單手拇指導航：支援橫向平滑滑動膠囊列 */
+    div[data-testid="stButtonGroup"] {
+        width: 100% !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch !important;
+        scrollbar-width: none !important;
+        padding-bottom: 2px;
+    }
+    div[data-testid="stButtonGroup"]::-webkit-scrollbar {
+        display: none !important;
+    }
+    div[data-testid="stButtonGroup"] > div {
+        flex-wrap: nowrap !important;
+        width: max-content !important;
+        min-width: 100% !important;
+        gap: 5px !important;
+    }
+    div[data-testid="stButtonGroup"] button {
+        min-height: 42px !important;
+        padding: 0.35rem 0.72rem !important;
+        font-size: 0.86rem !important;
+        font-weight: 700 !important;
+        border-radius: 10px !important;
+        white-space: nowrap !important;
+        flex: 1 0 auto !important;
+        touch-action: manipulation !important;
+        -webkit-tap-highlight-color: transparent !important;
     }
 
     /* 允許走勢圖在手機橫向平滑滑動 */
@@ -117,7 +233,7 @@ st.markdown("""
         padding-bottom: 4px;
     }
 
-    /* V11.2 手機端響應式核心：允許 3/4 欄自動折行成雙欄或單欄，徹底杜絕文字與數字截斷 */
+    /* 手機端響應式核心：允許 3/4 欄自動折行成雙欄或單欄，徹底杜絕文字與數字截斷 */
     @media (max-width: 768px) {
         div[data-testid="stHorizontalBlock"] {
             display: flex !important;
@@ -144,13 +260,18 @@ st.markdown("""
             overflow-x: auto !important;
             flex-wrap: nowrap !important;
             -webkit-overflow-scrolling: touch !important;
+            scrollbar-width: none !important;
             padding-bottom: 4px !important;
+        }
+        div[data-testid="stTabs"] [role="tablist"]::-webkit-scrollbar {
+            display: none !important;
         }
         div[data-testid="stTabs"] [role="tab"] {
             flex: 0 0 auto !important;
             white-space: nowrap !important;
-            font-size: 0.86rem !important;
+            font-size: 0.85rem !important;
             padding: 0.38rem 0.65rem !important;
+            min-height: 42px !important;
         }
         div[data-testid="stDataFrame"], div[data-testid="stTable"] {
             width: 100% !important;
@@ -179,13 +300,13 @@ st.markdown("""
         max-width: 100% !important;
         min-height: 44px !important;
         height: auto !important;
-        font-size: 0.92rem !important;
+        font-size: 0.9rem !important;
         font-weight: 700 !important;
         border-radius: 10px !important;
         margin: 0 !important;
-        margin-bottom: 0.2rem !important;
-        padding: 0.45rem 0.6rem !important;
-        line-height: 1.32 !important;
+        margin-bottom: 0.18rem !important;
+        padding: 0.42rem 0.58rem !important;
+        line-height: 1.3 !important;
         white-space: normal !important;
         word-break: break-word !important;
         overflow: visible !important;
@@ -206,7 +327,7 @@ st.markdown("""
         word-break: break-word !important;
         overflow: visible !important;
         text-overflow: clip !important;
-        line-height: 1.32 !important;
+        line-height: 1.3 !important;
         margin: 0 !important;
     }
 
@@ -221,15 +342,15 @@ st.markdown("""
     div.stTextInput > div > div > input {
         height: 2.85rem !important;
         font-size: 16px !important;
-        border-radius: 9px !important;
+        border-radius: 10px !important;
     }
 
-    /* Metric 卡片零省略號截斷（100% / 115% / 130% 皆完整顯示） */
+    /* Metric 卡片零省略號截斷（玻璃擬態） */
     div[data-testid="stMetric"] {
-        background-color: rgba(128, 128, 128, 0.08);
-        border: 1px solid rgba(128, 128, 128, 0.18);
+        background: rgba(15, 23, 42, 0.74);
+        border: 1px solid rgba(148, 163, 184, 0.18);
         padding: 0.55rem 0.65rem !important;
-        border-radius: 11px;
+        border-radius: 12px;
         margin-bottom: 0.25rem;
         min-width: 0 !important;
         overflow: visible !important;
@@ -237,7 +358,7 @@ st.markdown("""
     }
     div[data-testid="stMetricLabel"],
     div[data-testid="stMetricLabel"] * {
-        font-size: 0.84rem !important;
+        font-size: 0.82rem !important;
         font-weight: 600 !important;
         white-space: normal !important;
         word-break: break-word !important;
@@ -247,7 +368,7 @@ st.markdown("""
     }
     div[data-testid="stMetricValue"],
     div[data-testid="stMetricValue"] * {
-        font-size: 1.16rem !important;
+        font-size: 1.15rem !important;
         font-weight: 800 !important;
         white-space: normal !important;
         word-break: break-word !important;
@@ -267,14 +388,18 @@ st.markdown("""
         font-variant-numeric: tabular-nums;
     }
 
-    .streamlit-expanderHeader {
-        font-size: 0.96rem !important;
-        font-weight: 600 !important;
-        border-radius: 10px !important;
-        background-color: rgba(128, 128, 128, 0.05) !important;
-        padding: 0.5rem 0.75rem !important;
+    div[data-testid="stExpander"] {
+        border: 1px solid rgba(148, 163, 184, 0.18) !important;
+        border-radius: 12px !important;
+        background: rgba(15, 23, 42, 0.55) !important;
     }
-    /* 保護摺疊箭頭圖示專用字型，嚴禁字型覆寫產生 _arrow_right / _arrow_down 文字 */
+    .streamlit-expanderHeader {
+        font-size: 0.94rem !important;
+        font-weight: 700 !important;
+        border-radius: 11px !important;
+        padding: 0.48rem 0.75rem !important;
+    }
+    /* 嚴格保護摺疊箭頭圖示專用字型，杜絕 _arrow_right / _arrow_down 文字異常 */
     [data-testid="stExpanderToggleIcon"],
     [data-testid="stExpanderToggleIcon"] * {
         font-family: "Material Symbols Rounded", "Material Icons" !important;
@@ -289,7 +414,7 @@ st.markdown("""
         text-rendering: optimizeLegibility !important;
     }
 
-    /* V11.2 行動自適應卡片網格（美股看板 & 次日預測專用，雙平台永不截字） */
+    /* 行動自適應卡片網格（美股看板 & 次日預測專用，雙平台永不截字） */
     .m-card-grid {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -299,19 +424,19 @@ st.markdown("""
         box-sizing: border-box;
     }
     .m-stat-card {
-        background: rgba(128, 128, 128, 0.07);
-        border: 1px solid rgba(128, 128, 128, 0.2);
-        border-radius: 11px;
-        padding: 0.6rem 0.7rem;
+        background: rgba(15, 23, 42, 0.82);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        border: 1px solid rgba(148, 163, 184, 0.18);
+        border-radius: 12px;
+        padding: 0.62rem 0.72rem;
         min-width: 0;
         box-sizing: border-box;
     }
-    .m-stat-wide {
-        grid-column: 1 / -1;
-    }
+    .m-stat-wide { grid-column: 1 / -1; }
     .m-stat-lbl {
-        font-size: 0.8rem;
-        color: #555;
+        font-size: 0.78rem;
+        color: #94A3B8;
         font-weight: 600;
         line-height: 1.3;
         word-break: break-word;
@@ -319,6 +444,7 @@ st.markdown("""
     .m-stat-val {
         font-size: 1.15rem;
         font-weight: 800;
+        color: #F8FAFC;
         line-height: 1.28;
         margin-top: 0.2rem;
         font-variant-numeric: tabular-nums;
@@ -333,14 +459,15 @@ st.markdown("""
         word-break: break-word;
     }
 
-    /* 大盤統計表：左右防斷詞對齊 */
+    /* 大盤統計表：深色玻璃擬態＋左右防斷詞對齊 */
     .yahoo-stat-box {
-        background-color: rgba(128, 128, 128, 0.05);
-        border: 1px solid rgba(128, 128, 128, 0.2);
-        border-radius: 12px;
-        padding: 0.65rem 0.8rem;
+        background: rgba(15, 23, 42, 0.82);
+        border: 1px solid rgba(148, 163, 184, 0.18);
+        border-radius: 13px;
+        padding: 0.65rem 0.85rem;
         font-size: 0.88rem;
         line-height: 1.5;
+        color: #F1F5F9;
     }
     .yahoo-stat-row {
         display: flex;
@@ -348,16 +475,14 @@ st.markdown("""
         align-items: baseline;
         flex-wrap: wrap;
         gap: 0.25rem 0.6rem;
-        border-bottom: 1px dashed rgba(128, 128, 128, 0.16);
-        padding: 0.34rem 0;
+        border-bottom: 1px dashed rgba(148, 163, 184, 0.18);
+        padding: 0.36rem 0;
     }
-    .yahoo-stat-row:last-child {
-        border-bottom: none;
-    }
+    .yahoo-stat-row:last-child { border-bottom: none; }
     .yahoo-stat-label {
         flex-shrink: 0;
         white-space: nowrap;
-        color: #475569;
+        color: #94A3B8;
         font-weight: 600;
     }
     .yahoo-stat-val {
@@ -367,59 +492,44 @@ st.markdown("""
         word-break: keep-all;
     }
 
-    .tw-up { color: #e53935; font-weight: 700; }
-    .tw-down { color: #16a34a; font-weight: 700; }
-    .tw-flat { color: #64748b; font-weight: 700; }
+    .tw-up { color: #FF4D4F; font-weight: 700; }
+    .tw-down { color: #00C087; font-weight: 700; }
+    .tw-flat { color: #94A3B8; font-weight: 700; }
 
     .macro-alert-card {
-        background: linear-gradient(135deg, rgba(229, 57, 53, 0.09), rgba(26, 115, 232, 0.06));
-        border-left: 4px solid #e53935;
-        border-top: 1px solid rgba(229, 57, 53, 0.24);
-        border-right: 1px solid rgba(229, 57, 53, 0.24);
-        border-bottom: 1px solid rgba(229, 57, 53, 0.24);
+        background: linear-gradient(135deg, rgba(255, 77, 79, 0.12), rgba(56, 189, 248, 0.08));
+        border-left: 4px solid #FF4D4F;
+        border-top: 1px solid rgba(255, 77, 79, 0.26);
+        border-right: 1px solid rgba(255, 77, 79, 0.26);
+        border-bottom: 1px solid rgba(255, 77, 79, 0.26);
         border-radius: 11px;
         padding: 0.7rem 0.85rem;
         margin-bottom: 0.6rem;
-        font-size: 0.9rem;
+        font-size: 0.88rem;
         line-height: 1.55;
         word-break: break-word;
     }
 
     .inst-report-box {
-        background: rgba(26, 115, 232, 0.05);
-        border: 1px solid rgba(26, 115, 232, 0.22);
-        border-left: 4px solid #1a73e8;
+        background: rgba(56, 189, 248, 0.08);
+        border: 1px solid rgba(56, 189, 248, 0.24);
+        border-left: 4px solid #38BDF8;
         border-radius: 10px;
         padding: 0.7rem 0.9rem;
         margin-bottom: 0.55rem;
-        font-size: 0.92rem;
+        font-size: 0.9rem;
         line-height: 1.55;
     }
 
     .daytrade-card {
-        background: linear-gradient(135deg, rgba(255, 152, 0, 0.08), rgba(244, 67, 54, 0.06));
-        border: 1px solid rgba(255, 152, 0, 0.3);
-        border-left: 5px solid #ff9800;
+        background: linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(255, 77, 79, 0.08));
+        border: 1px solid rgba(245, 158, 11, 0.34);
+        border-left: 4px solid #F59E0B;
         border-radius: 10px;
         padding: 0.65rem 0.85rem;
         margin-bottom: 0.55rem;
-        font-size: 0.92rem;
+        font-size: 0.9rem;
         line-height: 1.55;
-    }
-
-    /* 兩層分類導航列容器 */
-    .v11-nav-shell {
-        background: rgba(15, 82, 186, 0.05);
-        border: 1px solid rgba(15, 82, 186, 0.18);
-        border-radius: 12px;
-        padding: 0.5rem 0.65rem 0.35rem 0.65rem;
-        margin-bottom: 0.45rem;
-    }
-    .v11-nav-label {
-        font-size: 0.76rem;
-        font-weight: 700;
-        color: #475569;
-        margin-bottom: 0.25rem;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -534,6 +644,7 @@ def get_default_settings():
         "daytrade_fee_discount": 0.28,
         "personal_note": "",
         "font_scale": "標準字體 (100%)",
+        "ui_theme": "深空曜石 (機構深色・推薦)",
         "last_active": datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M")
     }
 
@@ -561,8 +672,12 @@ def validate_and_sanitize_settings(data, default_s=None):
     
     sanitized["personal_note"] = str(data.get("personal_note", ""))[:500]
     valid_scales = ["標準字體 (100%)", "舒適護眼大字 (115%・推薦)", "清晰長輩超大字 (130%)"]
-    raw_scale = str(data.get("font_scale", default_s.get("font_scale", "舒適護眼大字 (115%・推薦)")))
-    sanitized["font_scale"] = raw_scale if raw_scale in valid_scales else "舒適護眼大字 (115%・推薦)"
+    raw_scale = str(data.get("font_scale", default_s.get("font_scale", "標準字體 (100%)")))
+    sanitized["font_scale"] = raw_scale if raw_scale in valid_scales else "標準字體 (100%)"
+
+    valid_themes = ["深空曜石 (機構深色・推薦)", "日間清爽 (高對比淺色)"]
+    raw_theme = str(data.get("ui_theme", default_s.get("ui_theme", "深空曜石 (機構深色・推薦)")))
+    sanitized["ui_theme"] = raw_theme if raw_theme in valid_themes else "深空曜石 (機構深色・推薦)"
     
     for list_key in ["tw_favorites", "tw_recent", "us_favorites", "us_recent"]:
         raw_list = data.get(list_key, default_s[list_key])
@@ -2317,10 +2432,11 @@ def render_next_day_forecast_panel(us_data, tw_base_index: float = 0.0):
     # The live dashboard now exclusively uses `next_day_forecast_fragment` with the trained Ridge model.
     pass
 
-def render_us_live_dashboard():
-    """渲染美股夜盤與即時指標卡片看板（自適應雙欄，解決手機寬度擠壓問題）"""
-    with st.expander("🌐 【美股大盤、ADR 與三大關鍵指標即時監控】", expanded=True):
-        col_hdr1, col_hdr2 = st.columns([2.6, 1.4])
+def render_us_live_dashboard(use_expander: bool = True):
+    """渲染美股夜盤與即時指標卡片看板（支援外層收斂防巢狀 Expander 異常）"""
+    ctx = st.expander("🌐 【美股大盤、ADR 與三大關鍵指標即時監控】", expanded=False) if use_expander else st.container()
+    with ctx:
+        col_hdr1, col_hdr2 = st.columns([2.4, 1.4])
         with col_hdr1:
             st.caption("即時連線：台積電 ADR、費半、輝達、那指期貨與 10 年美債殖利率")
         with col_hdr2:
@@ -3122,14 +3238,14 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
                     f"<div style='display:flex; align-items:center; justify-content:space-between; margin-bottom:4px; font-size:0.92rem; height:28px;'>"
                     f"<div style='flex:1; display:flex; align-items:center; justify-content:flex-end; position:relative; background:rgba(229,57,53,0.06); border-radius:4px 0 0 4px; height:100%; padding-right:8px; overflow:hidden;'>"
                     f"<div style='position:absolute; right:0; top:0; bottom:0; width:{b_bar_pct:.1f}%; background:rgba(229,57,53,0.22); z-index:1;'></div>"
-                    f"<span style='position:relative; z-index:2; margin-right:8px; color:#555;'>{bv_str}張</span>"
+                    f"<span style='position:relative; z-index:2; margin-right:8px; opacity:0.78;'>{bv_str}張</span>"
                     f"<b style='position:relative; z-index:2; color:#e53935; font-size:0.96rem;'>{bp_str}</b>"
                     f"</div>"
                     f"<div style='width:36px; text-align:center; font-size:0.75rem; color:#888; font-weight:700;'>{i+1}</div>"
                     f"<div style='flex:1; display:flex; align-items:center; justify-content:flex-start; position:relative; background:rgba(67,160,71,0.06); border-radius:0 4px 4px 0; height:100%; padding-left:8px; overflow:hidden;'>"
                     f"<div style='position:absolute; left:0; top:0; bottom:0; width:{a_bar_pct:.1f}%; background:rgba(67,160,71,0.22); z-index:1;'></div>"
                     f"<b style='position:relative; z-index:2; color:#43a047; font-size:0.96rem;'>{ap_str}</b>"
-                    f"<span style='position:relative; z-index:2; margin-left:8px; color:#555;'>{av_str}張</span>"
+                    f"<span style='position:relative; z-index:2; margin-left:8px; opacity:0.78;'>{av_str}張</span>"
                     f"</div>"
                     f"</div>"
                 )
@@ -3137,7 +3253,7 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
 
             depth_board_html = (
                 f"<div style='background:rgba(128,128,128,0.04); border:1px solid rgba(128,128,128,0.18); border-radius:10px; padding:8px 10px; margin-top:6px;'>"
-                f"<div style='display:flex; justify-content:space-between; font-size:0.78rem; color:#777; margin-bottom:6px; padding:0 6px;'>"
+                f"<div style='display:flex; justify-content:space-between; font-size:0.78rem; opacity:0.75; margin-bottom:6px; padding:0 6px;'>"
                 f"<span>買進掛單 (張數 / 委買價)</span>"
                 f"<span>委賣價 / 張數 (賣出掛單)</span>"
                 f"</div>"
@@ -3608,7 +3724,7 @@ df_spx = bench_dict.get("^GSPC")
 global_forex = analyze_forex_data()
 
 if "main_mode" not in st.session_state:
-    st.session_state.main_mode = "live_watch"
+    st.session_state.main_mode = "mobile_chip_live"
 
 if "selected_tw_ticker" not in st.session_state:
     st.session_state.selected_tw_ticker = "2330.TW"
@@ -3763,276 +3879,120 @@ elif "115%" in curr_font_scale:
     </style>
     """, unsafe_allow_html=True)
 
+# ★ V11.3 雙主題即時切換（預設深空曜石機構深色；若使用者選用日間淺色則平滑切換）
+curr_ui_theme = user_memory.get("ui_theme", "深空曜石 (機構深色・推薦)")
+if "日間清爽" in curr_ui_theme:
+    st.markdown("""
+    <style>
+        html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
+            background-color: #F8FAFC !important;
+            color: #0F172A !important;
+        }
+        [data-testid="stHeader"] {
+            background-color: rgba(248, 250, 252, 0.9) !important;
+        }
+        .v113-topbar {
+            background: linear-gradient(135deg, #FFFFFF, #F1F5F9) !important;
+            border: 1px solid #CBD5E1 !important;
+        }
+        .v113-brand-title { color: #0F172A !important; }
+        .v113-ver-pill { color: #0369A1 !important; background: #E0F2FE !important; border-color: #7DD3FC !important; }
+        .v113-ticker-pill { background: #FFFFFF !important; border-color: #CBD5E1 !important; color: #334155 !important; }
+        div[data-testid="stExpander"] { background: #FFFFFF !important; border-color: #CBD5E1 !important; }
+        div[data-testid="stMetric"], .m-stat-card, .yahoo-stat-box {
+            background: #FFFFFF !important;
+            border-color: #CBD5E1 !important;
+            color: #0F172A !important;
+        }
+        .m-stat-val { color: #0F172A !important; }
+        .m-stat-lbl, .yahoo-stat-label { color: #475569 !important; }
+        .tw-up { color: #E53935 !important; }
+        .tw-down { color: #16A34A !important; }
+    </style>
+    """, unsafe_allow_html=True)
+
 # ★ 自動更新置頂戰情焦點（免手動釘選）
 current_briefing = get_auto_market_briefing(df_market, df_sox, global_forex)
 
-# ----------------- 頂部導航與功能設置 -----------------
-st.title("📊 股期決策旗艦站 V11.2")
-
-with st.expander("🛡️ 量化風控與 LINE 戰情輸出", expanded=False):
-    st.caption("依據 11/24 設定檔，動態計算紅黃綠燈可動用額度，並產生無 span 標籤之純文字 LINE 記事本內容。")
-    c_tw1, c_tw2, c_tw3 = st.columns(3)
-    idx_chg = c_tw1.number_input("大盤預估漲跌幅 (%)", value=0.0, step=0.1)
-    is_break = c_tw2.checkbox("是否跌破前低/支撐", value=False)
-    is_stand = c_tw3.checkbox("是否站穩 5MA", value=False)
-    
-    
-    vol_ratio = 1.0
-    if "df_market" in globals() and df_market is not None and not df_market.empty:
-        last_vol = df_market['Volume'].iloc[-1]
-        vol_ma5 = df_market['Vol_MA5'].iloc[-1] if 'Vol_MA5' in df_market.columns else df_market['Volume'].rolling(5).mean().iloc[-1]
-        if vol_ma5 > 0:
-            vol_ratio = last_vol / vol_ma5
-    light_res = determine_market_light(idx_chg, is_break, is_stand, vol_ratio)
-    st.info(f"**目前推演燈號**：{light_res['light']} ｜ **建議防禦現金**：{light_res['cash_target_range']} ｜ **動用上限**：{light_res['max_action_limit_pct']*100:.1f}%")
-    
-    c_f1, c_f2, c_f3 = st.columns(3)
-    u_tot = c_f1.number_input("台股總資金 (NTD)", value=int(user_memory.get("capital_tw", 1000000)), step=100000)
-    u_csh = c_f2.number_input("目前帳戶現金 (NTD)", value=300000, step=50000)
-    u_t2 = c_f3.number_input("T+2 已買未交割款", value=0, step=10000)
-    
-    floor_pct = float(light_res['cash_target_range'].split("%")[0])/100.0 if "紅燈" not in light_res['light'] else 0.35
-    fund_res = calc_available_fund(u_tot, u_csh, u_t2, light_res['max_action_limit_pct'], floor_pct)
-    
-    st.metric("✅ 今日淨可動用額度", f"{fund_res['available_ntd']:,} 元", f"佔比 {fund_res['available_pct']:.1f}%")
-    
-    if st.button("📝 產生 LINE 記事本純文字戰情", use_container_width=True):
-        memo_str = generate_line_memo(light_res, fund_res, "依據目前美股連動與均線推演", ["2330 台積電", "2317 鴻海", "2454 聯發科"])
-        st.code(memo_str, language="markdown")
-
-
-with st.expander("⚙️ 個人本金、字體縮放與設定", expanded=False):
-    st.caption(f"📌 **本地端設定提示**：目前偏好參數儲存於伺服器本地環境 ({SETTINGS_FILE})。若在雲端多人環境使用，請使用下方備份碼匯入/匯出保存個人專屬設定。")
-    p_c1, p_c2, p_c3, p_c4 = st.columns(4)
-    with p_c1:
-        u_cap_tw = st.number_input("台股預設本金(NTD)", value=int(user_memory.get("capital_tw", 1000000)), step=100000, key="prof_cap_tw")
-    with p_c2:
-        u_cap_fut = st.number_input("期貨預設本金(NTD)", value=int(user_memory.get("capital_fut", 1000000)), step=100000, key="prof_cap_fut")
-    with p_c3:
-        u_cap_us = st.number_input("美股預設本金(USD)", value=int(user_memory.get("capital_us", 50000)), step=5000, key="prof_cap_us")
-    with p_c4:
-        u_risk = st.number_input("單筆風險(%)", min_value=0.5, max_value=5.0, value=float(user_memory.get("risk_pct", 1.0)), step=0.1, key="prof_risk")
-
-    u_disc = st.slider("當沖券商手續費折讓（例如 2.8 折輸入 0.28）", min_value=0.10, max_value=1.00, value=float(user_memory.get("daytrade_fee_discount", 0.28)), step=0.01, key="prof_disc")
-    
-    font_scale_opts = ["舒適護眼大字 (115%・推薦)", "清晰長輩超大字 (130%)", "標準字體 (100%)"]
-    saved_font_scale = user_memory.get("font_scale", "舒適護眼大字 (115%・推薦)")
-    def_font_idx = font_scale_opts.index(saved_font_scale) if saved_font_scale in font_scale_opts else 0
-    u_font = st.selectbox("👀 雙系統手機專用字體縮放・護眼調節 (iOS / Android 通用)", options=font_scale_opts, index=def_font_idx, key="prof_font_scale_choice", help="專為 iPhone (iOS) 與安卓 (Android) 手機高解析螢幕量身打造：自動適配系統繁中字型，放大即時報價、指標與分析文字，不瞇眼長時間看盤更舒適")
-    
-    u_note = st.text_area("📝 個人看盤備忘錄", value=user_memory.get("personal_note", ""), height=68, key="prof_note")
-
-    st.write("---")
-    st.caption("🤖 **Gemini AI 操盤劇本設定（選填・僅保存在當前瀏覽器 Session 記憶體，絕不寫入公開檔案以防外洩）**：")
-    ai_c1, ai_c2 = st.columns([2.2, 1.8])
-    with ai_c1:
-        u_gemini_key = st.text_input(
-            "Gemini API Key (若已設於 Streamlit Secrets 可留空)",
-            value=st.session_state.get("session_gemini_api_key", ""),
-            type="password",
-            placeholder="AIzaSy...",
-            key="prof_gemini_key_in"
-        )
-    with ai_c2:
-        u_gemini_model = st.selectbox(
-            "首選推演模型版本",
-            options=["自動最佳模型 (推薦)", "gemini-2.5-flash", "gemini-2.0-flash"],
-            index=0,
-            key="gemini_model_choice",
-            help="預設自動向 Google 查詢並套用您金鑰可用之最佳模型；若失敗會自動平滑降級備援"
-        )
-    
-    if st.button("💾 儲存本機偏好設定", use_container_width=True, key="btn_save_profile"):
-        user_memory["capital_tw"] = u_cap_tw
-        user_memory["capital_fut"] = u_cap_fut
-        user_memory["capital_us"] = u_cap_us
-        user_memory["risk_pct"] = u_risk
-        user_memory["daytrade_fee_discount"] = u_disc
-        user_memory["font_scale"] = u_font
-        user_memory["personal_note"] = u_note
-        if u_gemini_key.strip():
-            st.session_state["session_gemini_api_key"] = u_gemini_key.strip()
-        save_user_data()
-        st.success("已儲存偏好參數！")
-
-with st.expander("📦 匯出 / 匯入設定備份碼", expanded=False):
-    backup_str = json.dumps(user_memory, ensure_ascii=False)
-    st.code(backup_str, language="json")
-    restore_str = st.text_input("貼上備份碼一鍵還原", placeholder='{"tw_favorites": ...}', key="restore_json_in")
-    if st.button("📥 確認還原設定", key="btn_restore_json"):
-        try:
-            restored = json.loads(restore_str)
-            if isinstance(restored, dict):
-                st.session_state.user_data = validate_and_sanitize_settings(restored)
-                save_user_data()
-                st.success("設定資料已通過完整 Schema 驗證並成功還原！")
-                st.rerun()
-            else:
-                st.error("備份碼非合法的 JSON 物件格式。")
-        except Exception as e:
-            logging.warning(f"還原備份碼解析失敗: {e}")
-            st.error(f"備份碼格式錯誤：{str(e)}")
-
-with st.expander("📘 系統更新日誌與 38 大模組總覽 (V11.2)", expanded=False):
-    st.markdown("""
-    > ⚠️ **最高安全與免責宣告**：本系統**純粹提供量化分析與紀律檢核建議，非投資建議**；全面遵守**「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」**原則，僅供現股零股（ROD 限價）波段研究參考，最終決策由使用者自行負責。
-
-    ### 📝 V11.2 最新更新公告（2026/12/12 行動版雙平台防截斷與潔淨分類導航升級）
-    - **📱 全面修復 Android / iPhone 手機顯示截斷與跑版（100% / 115% / 130% 全字級適用）**：
-      1. **頁首標題極簡化**：標題精簡為 `📊 股期決策旗艦站 V11.2`，完整亮點（67 檔即時 DCF、盤口五檔、艾略特波浪三大鐵律與三維度）收錄於本更新日誌中，手機首屏不再佔滿 3 行。
-      2. **修復 3/4 欄擠壓與數值省略號 (`...`)**：解除手機端強制不換行限制，將「美股即時監控」、「次日台股機率預測」全面升級為響應式卡片網格；修復 `NQ=F` 單位顯示與 `^TNX` 基點（`bps`）格式；`130%` 超大字體於窄手機自動切為單欄，杜絕文字擠壓。
-      3. **修復按鈕右側裁切與升級兩層單手導航**：解除按鈕單行裁切，並將 14 大功能收斂為「⚡ 常用直達 2 鍵 ＋ 4 大情境分類（即時看盤／標的診斷／量化研究／風控總經）」，單手大拇指一秒切換不截字。
-      4. **修復戰情廣播星號外露與大盤統計斷詞**：修正置頂廣播卡片內 `**...**` 未轉粗體問題；重構 `.yahoo-stat-row` 左右防斷詞對齊並增加底部安全距，避開雲端浮動圖示遮擋。
-
-    ### 📝 V11.1 更新日誌（2026/12/12 全模組修復與 67 檔即時 DCF 強化版）
-    - **🔧 修復「核心觀察清單 DCF 估值總表」缺失 `dcf_58_cache.json` 問題（`quant_enhancer.py`）**：
-      1. 內建完整 **67 檔核心觀察清單**（涵蓋 `★8039 台虹`、五大重點關注、台積電擴廠 6 檔供應鏈、核心權值、AI／PCB／光通訊與傳產／ETF），免外掛本地 JSON 快取檔即可自動執行平行即時 DCF 折現估值（含 `WACC 9%` 基準、`8%/3%` 樂觀、`10%/2%` 保守、潛在空間 %、預估 PE 與 P/B，快取 1 小時並附「🔄 重算全表 DCF」按鈕）。
-      2. 篩選器全面改為動態計數，新增「🏭 台積電擴廠供應鏈 (6檔)」快捷篩選，並統一加入 `76101` 隔離與 `.TW / .TWO` 上櫃自動備援。
-    - **🛡️ 全專案 11 支程式深度巡檢修復**：
-      1. 修復 `gemini_client.py` 預設模型名稱失效問題（改為 `gemini-2.5-flash` / `gemini-2.0-flash`）。
-      2. 全面消除 `quant_enhancer.py`、`research_desk.py` 與 `tradermonty_suite.py` 於多執行緒內呼叫快取函式之執行緒上下文風險，確保雲端穩定不噴警告。
-      3. 全站標題與介面維持 100% 自有專業術語，同步擴充 67 檔中文名稱映射。
-
-    ### 📝 V11 更新日誌（2026/12/12 旗艦行動升級版）
-    - **🆕 新增第 14 大主導覽介面「📱 V11 行動即時籌碼決策室」（`mobile_chip_hub.py` 單檔扁平架構，零子資料夾部署錯誤）**：
-      1. **模組 36｜📱 V11 行動即時籌碼與盤口五檔決策室**：整合首屏一秒定多空防線雷達卡、雙模式動態 Plotly 圖表（K 線量價雙層圖／波浪費波測距圖）、盤口上下五檔量能與委買賣比條、盤中逐筆／分時大單過濾、雙排緊湊自選股卡片（SVG 迷你走勢圖）與 8 大台股族群資金熱力格，搭配 `@st.fragment` 單一時間戳局部刷新不閃爍。
-      2. **模組 37｜🌊 艾略特波浪三大鐵律 × 費波那契與修正波測距引擎**：支援短波 `3.5%`／標準 `5.0%`／大波 `7.5%` 三段靈敏度，完整納入多空三大鐵律、延伸浪（`1.618×`）與末段反轉高風險警戒、擴大平台修正判讀，以及條件式費波那契回檔／滿足點與 C 浪測距（`0.382 / 0.500 / 0.618 / 1.000 / 1.382 / 1.618 / 2.618`）直繪於動態圖表。
-      3. **模組 38｜🎯 均線 × 量能 × MACD 三維度共振校驗與雙平台防呆**：將波浪結構強制與 `5/20/60MA`、5 日／20 日均量比及 `MACD OSC` 頂底背離交叉比對，附備選數法與主觀數浪防呆警示；全面強化 iPhone (iOS Safari `16px` 防放大、`100dvh`、Safe Area、`tabular-nums`) 與 Android 單手操作體驗，並同步內嵌於台股／美股／期貨診斷頁。
-
-    ### 📝 V10.27 更新日誌（2026/12/10 深夜旗艦升級）
-    - **🆕 新增第 13 大主導覽介面「🧭 V10.27 交易員風控與出場工具鏈」（`tradermonty_suite.py`）**，全面程式化整合 `tradermonty/claude-trading-skills` 78 項工具鏈五大實戰核心：
-      1. **模組 31｜🚦 曝險總教練 ✕ 做頭偵測 ✕ 跟進日 ✕ 下單前 6 項紀律閘門**（`exposure-coach` / `market-top-detector` / `ibd-distribution-day-monitor` / `ftd-detector` / `pre-trade-discipline-gate`）：自動統計台美股近 25 日機構出貨日、啟發式做頭風險評分（0～100）、跟進日進度與建議防禦現金水位（25%～40%），並內建互動式 6 項紅線攔截閘門。
-      2. **模組 32｜🚪 系統化現股分批出場與防守線管理**（`exit-manager`）：自動計算 `5/10/20/60MA`、`1.5x ATR` 短波段保護與 `2.0x ATR` 防插針底線，特別內建 `💎★ 00631L` 嚴禁加碼攤平與逢高調節檢核、永久禁區（`3443/3037/3374/5274`）與隔離股（`2314/76101`）紅框攔截。
-      3. **模組 33｜⚖️ 實現波動率目標權重與 2x ETF 控管**（`volatility-target-sizer`）：計算 20/60 日年化實現波動率、建議波動權重參考上限與無交易緩衝帶（±2%），嚴守不試算個人總資金隱私紅線。
-      4. **模組 34｜🎯 VCP 5 分 K 盤中量價結構純檢核**（`vcp-intraday-entry`）：比對最新 5 分 K 收盤與 20 日樞紐高點及相對量能（RVOL），提供過熱防追高警示（純結構研究，絕非當沖建議）。
-      5. **模組 35｜💰 高股息與低波動防禦領息榜**（`dividend-growth-ranker`）：平行掃描 12 檔台股高息與原型 ETF 防禦標的，依殖利率、月線位階、P/E 與年化波動產出 0～100 綜合評分排行。
-    - **📱 手機端優先（Mobile-First）閱讀強化**：全新 `.tm-grid` 雙欄響應式卡片、橫向滑動分頁列、橫向安全捲動表格與大按鈕觸控優化，手機開啟閱讀清晰不跑版。
-
-    ### 📝 V10.26 更新日誌（2026/12/10 晨間升級）
-    - **🆕 新增第 12 大主導覽介面「🏛️ 彭博平替 9 頁跨市場研究台」（`research_desk.py`）**：
-      1. 依華爾街「先看天氣（總經利率）→ 再看潮水（大盤與 11 大類股寬度）→ 最後看船（個股與持股）」架構打造 9 大分頁。
-      2. 新增 **市場溫度計**（VIX ＋ S&P500 200MA 乖離 ＋ 11 類股月線寬度 ➔ 偏冷／中性／偏熱）。
-      3. 新增 **FRED 美債 10Y / 2Y 殖利率與 10Y-2Y 利差倒掛圖**。
-      4. 新增 **三張紙研究卡**（核心論點支柱 / 推翻條件 / 市場預期差，對齊 `thesis-tracker` 與 `earnings-analysis`）。
-      5. 新增 **台灣投資人專頁**（台積電／日月光／聯電／中華電 **四大 ADR 即時折溢價 `%`** ＋ 美股 30% vs 愛爾蘭 15% 股利稅後試算）與 **純本機美元／台幣雙幣別匯率損益試算**。
-      6. 支援 **一句話換股票 Skill（`stock-research-desk`）**，透過 `data/research_desk_focus.json` 自動連動焦點標的。
-    - **📱 手機端 RWD 全面防跑版強化**：針對 `<= 768px` 手機螢幕優化 `stTabs` 橫向平滑滑動、`rd-grid` 雙欄自適應卡片、`stDataFrame` 橫向捲動與 Expander 長標題自動換行，確保手機開啟完全不跑版。
-    - **📊 同步 61 檔自選股與全量 108 項股市 SKILL 規格**：將 `7765 中華資安`、`6690 安碁資訊` 納入核心追蹤清單，並強制落實 `data-quality-checker`（查無即時資料一律標註 `★待核對`）。
-
-    ---
-    ### 🌟 系統定位與 V11.2 核心架構
-    本系統為**跨市場全維度機構級量化決策平台（V11.2 旗艦終極整合版）**，全面搭載 **14 大主導覽戰情介面** 與 **38 大底層分析／AI 研究員／量化風控／彭博研究台／tradermonty 工具鏈／行動籌碼與艾略特波浪三維度核心模組**，整合臺灣證券交易所 (TWSE) 盤中即時撮合與盤後總結算、臺灣銀行官方牌告匯率、FRED 美債殖利率、全球八大外電 RSS、八位機構級 AI 研究員工作站、以及 **V10.25 八大核心量化選股與熔斷風控引擎**，並配備 **24/7 全天候雙重防休眠隨時秒開機制**。
-
-    ---
-    ### 🖥️ 一、前台 14 大主導覽戰情介面
-    1. **📺 大盤即時看盤 (分時/戰情)**：TWSE 加權／未含金融／櫃買即時指數、分時 VWAP 走勢、盤中與關盤後官方委買委賣／成交統計／漲跌停家數同步、次日開盤預測與外電情報。
-    2. **🔍 台股診斷**：上市櫃個股即時五檔、日／週線結構、十大指標計分、法人研究套件、**單股 V10.25 量化強化套件**與 **AI 研究員工作站**。
-    3. **🇺🇸 美股診斷**：美股個股多時框技術面、財報驚奇度 Beat/Miss、DCF 折現估值與 AI 深度劇本。
-    4. **⚡ 台灣期貨**：台指期日夜盤結構與大盤避險情緒參照（純研究參考，不建議操作期貨）。
-    5. **📈 美股期貨**：小那斯達克 (NQ)、小標普 (ES)、小道瓊 (YM)、黃金與原油期貨即時情緒監控。
-    6. **📊 ETF 專區**：台美股高股息／市值型／債券 ETF 殖利率、Beta 防禦性與均線位階評分。
-    7. **💎 體質雷達**：權值與核心指標股多執行緒平行基本面（ROE / PE）＋技術面綜合評分排行。
-    8. **📢 法說與戰情導入**：置頂戰情廣播管理、全球八大外電頻道關鍵字檢索與指標龍頭法說會時程。
-    9. **💱 外匯大盤**：USD/TWD 臺銀牌告、美元指數 (DXY)、日圓平倉風險與 VIX 252 日歷史百分位恐慌溫度計。
-    10. **⚡ 八大核心量化選股、67 檔即時 DCF 估值與熔斷風控中心 [V11.1]**：獨立 5 大分頁整合全 67 檔即時平行 DCF 估值模型（免外掛 JSON 快取檔）、VCP 選股、CANSLIM 動能榜、跨資產宏觀體制、FinRL 亂流指數、回撤熔斷閘門、ATR 部位試算與 IS/OOS 滑價壓測回測。
-    11. **🧠 八大機構級 AI 研究員工作總部**：獨立提供投組 `-20%` 壓力測試、交易日誌行為審計、新聞轉交易研究與 Devil's Advocate 反方盲點審查。
-    12. **🏛️ 彭博平替 9 頁跨市場研究台 [V10.26]**：市場溫度計、FRED 10Y-2Y 美債利差、11 大類股寬度、個股大盤對比、三張紙研究卡、雙幣別匯率損益、四大 ADR 折溢價與股利稅後試算、每日晨報複製與資料來源品管頁。
-    13. **🧭 交易員風控與出場工具鏈 [V10.27]**：曝險總教練與 6 項紀律閘門、系統化分批出場防守線、實現波動率目標權重、VCP 5 分 K 盤中純結構檢核、高股息防禦領息榜（嚴守不建議做空、放空、當沖原則）。
-    14. **📱 V11 行動即時籌碼決策室 [V11 NEW]**：首屏多空防線雷達、K 線量價雙層圖、盤口上下五檔與逐筆大單、自選股緊湊卡片、8 大族群熱力格，並內建**艾略特波浪三大鐵律 × 費波那契與修正波測距 × 均線／量能／MACD 三維度共振**（iPhone iOS / Android 雙平台優化）。
-
-    ---
-    ### 🧩 二、底層 28 大核心程式與 SKILL 模組完整清單
-
-    #### A. 跨市場即時看盤、當沖與個股診斷模組（模組 1 ～ 11）
-    - **模組 1｜TWSE 盤中即時撮合 ＆ 關盤後官方總結算同步引擎**：串接 `getStockInfo`、`mis_ohlc_TSE` 與盤後 `MI_INDEX`，無論盤中、結算中或關盤後皆自動同步成交金額、委買委賣筆數／張數（均買均賣）與漲跌停家數。
-    - **模組 2｜當沖實戰決策室（VWAP 均價線・ORB 15分K突破・CDP 五關價・保本檔位計算機）**：精算 AH / NH / CDP / NL / AL 與減半證交稅折讓後之損益兩平跳動檔數。
-    - **模組 3｜美股對台股 Walk-Forward Ridge 無前視偏誤隔日預測模型**（`next_day_forecast.py`）：嚴格對齊美股收盤與台股開盤時序，動態輸出次日漲跌機率與預期區間。
-    - **模組 4｜台股大盤紅黃綠燈號 ＆ T+2 防禦可用資金控管模組**（`taiex_19modules.py`）：計算防禦現金底線與純文字潔淨 LINE 戰情記事輸出。
-    - **模組 5｜十大技術指標 Check-list 計分與日／週多時框均線結構引擎**：自動檢核 MA5 / MA20 / MA60、RSI14、MACD、量能與 20 週均線趨勢。
-    - **模組 6｜華爾街四大機構級財報三率、估值倍數與 EPS Beat/Miss 驚奇度套件**：整合毛利率、營益率、ROE、自由現金流、EV/EBITDA 與歷史季度財報驚奇度。
-    - **模組 7｜投資組合集中度審計 ＆ 大盤下跌 `-20%` Beta 線性壓力測試模組**。
-    - **模組 8｜最近 20 筆交易日誌統計與紀律違規損益歸因模組**。
-    - **模組 9｜全球外匯熱錢監控（臺銀牌告／DXY／日圓）＆ VIX 252 日歷史百分位模組**。
-    - **模組 10｜全球八大外電 RSS 即時情報匯流中心**（涵蓋彭博、路透、LINE TODAY 財經、半導體 AI 與總經利率）。
-    - **模組 11｜雙系統手機護眼字體縮放（100% / 115% / 130%）＆ Gemini 定性實戰劇本引擎**。
-
-    #### B. 八大機構級 AI 研究員角色模組（模組 12 ～ 19｜`ai_research_agents.py`）
-    - **模組 12｜🎯 1號：交易點子產生器**（列出 5 大多空／區間研究情境、觸發價與失效條件）
-    - **模組 13｜📐 2號：自動化技術分析師**（從日線與週線拆解支撐壓力與均線動能結構）
-    - **模組 14｜📰 3號：新聞轉交易研究員**（區分市場已知 Price-in 資訊、短長期影響與推翻條件）
-    - **模組 15｜🧪 4號：交易策略回測分析師**（審查勝率、獲利因子、前視偏誤與過擬合風險）
-    - **模組 16｜🛡️ 5號：投資組合風險管理師**（診斷產業／幣別集中度與 3 種再平衡方案比較）
-    - **模組 17｜📓 6號：交易日誌分析師**（分離客觀紀錄與行為偏誤推測，產出 3 條個人紀律規則）
-    - **模組 18｜📑 7號：財報與基本面研究員**（拆解三率、現金流品質與 5 道法說會追問問題）
-    - **模組 19｜😈 8號：投資論點反方審查員**（Devil's Advocate 壓力測試與論點失效追蹤清單）
-
-    #### C. V10.25 八大核心量化選股、估值與熔斷風控 SKILL 模組（模組 20 ～ 27｜`quant_enhancer.py`）
-    - **模組 20｜💰 `dcf-valuation` 5 年自由現金流折現估值 ＆ 全 67 檔即時平行估值總表 [V11.1]**：免本地 JSON 快取檔自動連線平行計算 67 檔觀察清單（含 `★8039 台虹` 與台積電擴廠 6 檔），具 `3×3` 敏感度矩陣、ETF 與高資本支出防呆標註。
-    - **模組 21｜🎯 `vcp-screener` Minervini Stage 2 波動收縮型態平行掃描器**：檢測多頭排列、近 10 日／前 30 日振幅收縮比（`<= 0.85`）與量能收斂，並自動攔截排除禁區股。
-    - **模組 22｜🚀 `canslim-screener` 動能與營收成長領頭羊排行榜（0～100 分）**：整合均線強弱、距半年高點距離、60 日相對報酬與營收成長率評分。
-    - **模組 23｜🌍 `macro-regime-detector` 跨資產 6 大比值與 5 種全球宏觀體制偵測器**：平行計算 `RSP/SPY`、`SHY/TLT`、`HYG/LQD`、`IWM/SPY`、`XLY/XLP` 與 `SPY/TLT` 60 日股債相關性，判定 `Broadening / Concentration / Contraction / Inflationary / Transitional` 體制。
-    - **模組 24｜🌪️ `finrl-stock-trading` 台美股市場亂流指數（Turbulence Index）**：對比近 5 日與 60 日年化波動率及單日報酬 Z-Score 平方，自動分級 `NORMAL / ELEVATED / HIGH_TURBULENCE`。
-    - **模組 25｜🛡️ `drawdown-circuit-breaker` 帳戶回撤與連虧冷卻熔斷風控閘門**：檢核單日（`-2%`）、單週（`-5%`）、單月（`-8%`）回撤與連虧 2 筆冷卻，動態切換 `TRADING_ALLOWED / COOLDOWN / HALTED` 與部位乘數。
-    - **模組 26｜📏 `position-sizer` 14 日 ATR 與 `2.0x ATR` 防插針警示下緣 ＋ 固定風險零股試算器**：預設嚴守算術隔離提供波動緩衝底線，並附選用式 Fixed Fractional 單筆風險股數計算機。
-    - **模組 27｜🧪 `backtest-expert` 無前視偏誤樣本內外切分（IS 60% / OOS 40%）＋ `1.5x` 滑價壓測回測實驗室**：完整輸出 Sharpe、Sortino、Calmar、Wilson 95% 信賴區間與過擬合自動警示。
-
-    #### D. 全天候高可用性基礎設施模組（模組 28）
-    - **模組 28｜🔥 24/7 雙重防休眠隨時秒開保活引擎**：結合雲端 GitHub Actions 每 25 分鐘真實無頭 Chromium 巡檢喚醒（直連 `/~/+/_stcore/health` 與 iframe 喚醒按鈕）＋ 前端 `@st.fragment` 每 4 分鐘無感 WebSocket 心跳保活，確保系統隨時秒開不休眠。
-    """)
-
-# ★ 置頂戰情廣播卡片（修正 **粗體** 語法於 HTML 內正常渲染）
-_brief_html_body = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", str(current_briefing['content'])).replace(chr(10), "<br>")
-st.markdown(f"""
-<div class="macro-alert-card">
-    <div style="margin-bottom:0.3rem;">
-        <b style="color:#e53935; font-size:0.98rem;">{current_briefing['title']}</b>
+# ----------------- V11.3 零捲動極簡頂欄・脈動條・兩層單手導航與系統中心 -----------------
+_now_hdr_str = datetime.now(TAIPEI_TZ).strftime("%H:%M")
+st.markdown(
+    f"""
+    <div class="v113-topbar">
+        <div class="v113-brand">
+            <span class="v113-brand-title">📊 股期決策站</span>
+            <span class="v113-ver-pill">V11.3</span>
+        </div>
+        <div class="v113-live-tag">
+            <span class="v113-pulse-dot"></span>
+            <span>機構終端 · {_now_hdr_str}</span>
+        </div>
     </div>
-    <div style="font-size:0.88rem; opacity:0.95;">
-        {_brief_html_body}
+    """,
+    unsafe_allow_html=True,
+)
+
+# 單行跨市脈動條（零捲動一眼掃描大盤／TSM／費半／匯率）
+_tw_pill = "加權 ★待核對"
+if df_market is not None and len(df_market) >= 2:
+    _m1 = safe_float(df_market["Close"].iloc[-1])
+    _m0 = safe_float(df_market["Close"].iloc[-2])
+    _mp = ((_m1 - _m0) / (_m0 + 1e-9)) * 100.0
+    _mc = "tw-up" if _mp > 0 else ("tw-down" if _mp < 0 else "tw-flat")
+    _tw_pill = f"加權 <span class='{_mc}'>{_m1:,.0f} ({_mp:+.2f}%)</span>"
+
+_us_pill = "費半 ★待核對"
+if df_sox is not None and len(df_sox) >= 2:
+    _s1 = safe_float(df_sox["Close"].iloc[-1])
+    _s0 = safe_float(df_sox["Close"].iloc[-2])
+    _sp = ((_s1 - _s0) / (_s0 + 1e-9)) * 100.0
+    _sc = "tw-up" if _sp > 0 else ("tw-down" if _sp < 0 else "tw-flat")
+    _us_pill = f"費半 <span class='{_sc}'>{_sp:+.2f}%</span>"
+
+_tsm_pill = ""
+if df_tsm is not None and len(df_tsm) >= 2:
+    _t1 = safe_float(df_tsm["Close"].iloc[-1])
+    _t0 = safe_float(df_tsm["Close"].iloc[-2])
+    _tp = ((_t1 - _t0) / (_t0 + 1e-9)) * 100.0
+    _tc = "tw-up" if _tp > 0 else ("tw-down" if _tp < 0 else "tw-flat")
+    _tsm_pill = f"<span class='v113-ticker-item'>TSM <span class='{_tc}'>{_tp:+.2f}%</span></span>"
+
+_fx_val = global_forex.get("twd_rate") if isinstance(global_forex, dict) else None
+_fx_pill = f"台幣 <b>{_fx_val:.2f}</b>" if _fx_val else "台幣 ★待核對"
+
+st.markdown(
+    f"""
+    <div class="v113-ticker-pill">
+        <span class="v113-ticker-item">{_tw_pill}</span>
+        {_tsm_pill}
+        <span class="v113-ticker-item">{_us_pill}</span>
+        <span class="v113-ticker-item">{_fx_pill}</span>
     </div>
-    <div style="font-size:0.76rem; color:#64748b; margin-top:0.4rem; text-align:right;">
-        {current_briefing['author']} ｜ {current_briefing['updated_at']}
-    </div>
-</div>
-""", unsafe_allow_html=True)
+    """,
+    unsafe_allow_html=True,
+)
 
-# ★ 美股大盤與核心指標即時監控看板
-render_us_live_dashboard()
-
-
-with st.expander("🌐 外部隔夜風險中心連結 ＆ LINE 開啟說明", expanded=False):
-    st.link_button(
-        "🌐 開啟外部量化風險中心 (Vercel)",
-        url="https://stocks-two-omega.vercel.app/?openExternalBrowser=1",
-        type="primary",
-        use_container_width=True,
-    )
-    st.caption(
-        "💡 LINE 內建瀏覽器若無法開啟外部連結，請點右上角或右下角「⋮」→「以預設瀏覽器開啟」，"
-        "或直接複製網址：`https://stocks-two-omega.vercel.app/`"
-    )
-
-# === V11.2 手機單手兩層式分類導航列（4 大情境群組 ＋ 精簡短按鈕，零截字） ===
+# === V11.3 兩層單手拇指導航列（4 大域 2 字短標籤 ＋ 水平平滑子功能膠囊列，零重複、零截字） ===
 _NAV_GROUPS = {
-    "📡 即時看盤": [
+    "📡 即時": [
         ("📱 行動籌碼室", "mobile_chip_live"),
         ("📺 大盤分時", "live_watch"),
-        ("📢 外電與法說", "events"),
+        ("📢 外電法說", "events"),
     ],
-    "🔍 標的診斷": [
+    "🔍 診斷": [
         ("🇹🇼 台股診斷", "tw_stock"),
         ("🇺🇸 美股診斷", "us_stock"),
         ("📊 ETF 專區", "etf"),
         ("⚡ 台灣期貨", "tw_futures"),
         ("📈 美股期貨", "us_futures"),
     ],
-    "🧠 量化研究": [
-        ("⚡ 67檔DCF/量化", "quant_suite"),
+    "🧠 量化": [
+        ("⚡ 67檔DCF", "quant_suite"),
         ("🏛️ 跨市研究台", "research_desk"),
         ("🧠 AI研究總部", "ai_agents"),
         ("💎 體質雷達", "market"),
     ],
-    "🛡️ 風控總經": [
+    "🛡️ 風控": [
         ("🧭 交易員風控", "tradermonty_suite"),
         ("💱 外匯與VIX", "forex"),
     ],
@@ -4044,68 +4004,246 @@ _MODE_TO_GROUP = {
     for _, mode_key in items
 }
 _cur_mode = st.session_state.main_mode
-_synced_grp = _MODE_TO_GROUP.get(_cur_mode, "📡 即時看盤")
-if st.session_state.get("_nav_last_mode") != _cur_mode:
-    st.session_state["v112_nav_group"] = _synced_grp
-    st.session_state["_nav_last_mode"] = _cur_mode
-elif "v112_nav_group" not in st.session_state:
-    st.session_state["v112_nav_group"] = _synced_grp
+_synced_grp = _MODE_TO_GROUP.get(_cur_mode, "📡 即時")
 
-# 常用 2 鍵直達 ＋ 自動刷新勾選
-q_c1, q_c2 = st.columns(2)
-with q_c1:
-    if st.button("📱 行動籌碼室", type="primary" if _cur_mode == "mobile_chip_live" else "secondary", use_container_width=True, key="m_quick_mobile_chip"):
-        st.session_state.main_mode = "mobile_chip_live"
-        st.rerun()
-with q_c2:
-    if st.button("📺 大盤分時", type="primary" if _cur_mode == "live_watch" else "secondary", use_container_width=True, key="m_quick_live_watch"):
-        st.session_state.main_mode = "live_watch"
-        st.rerun()
+if st.session_state.get("_v113_synced_mode") != _cur_mode:
+    st.session_state["v113_nav_grp"] = _synced_grp
+    st.session_state["_v113_synced_mode"] = _cur_mode
+elif "v113_nav_grp" not in st.session_state or st.session_state["v113_nav_grp"] not in _NAV_GROUPS:
+    st.session_state["v113_nav_grp"] = _synced_grp
 
-# 第一層：4 大情境分類切換（單手易點）
 _grp_opts = list(_NAV_GROUPS.keys())
 if hasattr(st, "segmented_control"):
-    _picked_grp = st.segmented_control(
-        "功能分類",
+    _raw_grp = st.segmented_control(
+        "主域分類",
         options=_grp_opts,
-        default=st.session_state["v112_nav_group"],
-        key="v112_nav_group",
+        key="v113_nav_grp",
         label_visibility="collapsed",
     )
-    if _picked_grp not in _grp_opts:
-        _picked_grp = _synced_grp
+    _picked_grp = _raw_grp if _raw_grp in _NAV_GROUPS else _synced_grp
 else:
-    _g_idx = _grp_opts.index(st.session_state["v112_nav_group"]) if st.session_state["v112_nav_group"] in _grp_opts else 0
     _picked_grp = st.radio(
-        "功能分類",
+        "主域分類",
         options=_grp_opts,
-        index=_g_idx,
         horizontal=True,
-        key="v112_nav_group",
+        key="v113_nav_grp",
         label_visibility="collapsed",
     )
 
-# 第二層：該分類下之精簡功能按鈕（每排 2 鍵，絕不截斷）
-_sub_items = _NAV_GROUPS.get(_picked_grp, _NAV_GROUPS["📡 即時看盤"])
-for _i in range(0, len(_sub_items), 2):
-    _pair = _sub_items[_i:_i + 2]
-    _cols = st.columns(len(_pair))
-    for _col, (_lbl, _mkey) in zip(_cols, _pair):
-        with _col:
-            if st.button(
-                _lbl,
-                type="primary" if st.session_state.main_mode == _mkey else "secondary",
-                use_container_width=True,
-                key=f"m_nav_{_mkey}",
-            ):
-                st.session_state.main_mode = _mkey
-                st.rerun()
+_sub_items = _NAV_GROUPS.get(_picked_grp, _NAV_GROUPS["📡 即時"])
+_sub_labels = [lbl for lbl, _ in _sub_items]
+_label_to_mode = {lbl: mk for lbl, mk in _sub_items}
+_cur_sub_lbl = next((lbl for lbl, mk in _sub_items if mk == _cur_mode), None)
 
-auto_refresh = st.checkbox("⏱️ 大盤分時 30 秒自動刷新", value=False, key="global_auto_refresh")
+if hasattr(st, "segmented_control"):
+    _sub_key = f"v113_sub_{_picked_grp}"
+    _sub_sync_key = f"_v113_sub_sync_{_picked_grp}"
+    if st.session_state.get(_sub_sync_key) != _cur_mode:
+        st.session_state[_sub_key] = _cur_sub_lbl
+        st.session_state[_sub_sync_key] = _cur_mode
+    elif _sub_key not in st.session_state:
+        st.session_state[_sub_key] = _cur_sub_lbl
+
+    _picked_sub = st.segmented_control(
+        "子功能切換",
+        options=_sub_labels,
+        key=_sub_key,
+        label_visibility="collapsed",
+    )
+    if _picked_sub in _label_to_mode and _label_to_mode[_picked_sub] != _cur_mode:
+        st.session_state.main_mode = _label_to_mode[_picked_sub]
+        st.rerun()
+else:
+    for _i in range(0, len(_sub_items), 2):
+        _pair = _sub_items[_i:_i + 2]
+        _cols = st.columns(len(_pair))
+        for _col, (_lbl, _mkey) in zip(_cols, _pair):
+            with _col:
+                if st.button(
+                    _lbl,
+                    type="primary" if st.session_state.main_mode == _mkey else "secondary",
+                    use_container_width=True,
+                    key=f"m_nav_{_mkey}",
+                ):
+                    st.session_state.main_mode = _mkey
+                    st.rerun()
+
+# 單一美股與焦點外電抽屜（預設收合，釋放首屏空間且絕不巢狀 Expander）
+with st.expander("🌐 美股夜盤・次日機率預測・焦點外電（點擊展開）", expanded=False):
+    _brief_html_body = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", str(current_briefing['content'])).replace(chr(10), "<br>")
+    st.markdown(
+        f"""
+        <div class="macro-alert-card">
+            <div style="margin-bottom:0.28rem;">
+                <b style="color:#FF4D4F; font-size:0.95rem;">{current_briefing['title']}</b>
+            </div>
+            <div style="font-size:0.86rem; opacity:0.95;">{_brief_html_body}</div>
+            <div style="font-size:0.74rem; opacity:0.72; margin-top:0.35rem; text-align:right;">
+                {current_briefing['author']} ｜ {current_briefing['updated_at']}
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    render_us_live_dashboard(use_expander=False)
+
+# 單一系統中心抽屜（整併原本 5 個獨立折疊盒，首屏潔淨如原生 App）
+with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控・V11.3日誌）", expanded=False):
+    sys_tab_cfg, sys_tab_risk, sys_tab_bak, sys_tab_log, sys_tab_ext = st.tabs([
+        "🎨 主題與設定", "🛡️ 風控/LINE", "📦 備份還原", "📘 V11.3日誌", "🌐 外部站"
+    ])
+
+    with sys_tab_cfg:
+        st.caption(f"📌 本機參數檔：`{SETTINGS_FILE}`（雲端建議搭配「備份還原」保存個人設定）")
+        theme_opts = ["深空曜石 (機構深色・推薦)", "日間清爽 (高對比淺色)"]
+        saved_theme = user_memory.get("ui_theme", "深空曜石 (機構深色・推薦)")
+        def_theme_idx = theme_opts.index(saved_theme) if saved_theme in theme_opts else 0
+        u_theme = st.selectbox("🎨 終端顯示主題", options=theme_opts, index=def_theme_idx, key="prof_ui_theme_choice")
+
+        font_scale_opts = ["標準字體 (100%)", "舒適護眼大字 (115%・推薦)", "清晰長輩超大字 (130%)"]
+        saved_font_scale = user_memory.get("font_scale", "標準字體 (100%)")
+        def_font_idx = font_scale_opts.index(saved_font_scale) if saved_font_scale in font_scale_opts else 0
+        u_font = st.selectbox("👀 雙平台手機字體縮放 (iOS / Android)", options=font_scale_opts, index=def_font_idx, key="prof_font_scale_choice")
+
+        p_c1, p_c2 = st.columns(2)
+        with p_c1:
+            u_cap_tw = st.number_input("台股預設本金(NTD)", value=int(user_memory.get("capital_tw", 1000000)), step=100000, key="prof_cap_tw")
+            u_cap_us = st.number_input("美股預設本金(USD)", value=int(user_memory.get("capital_us", 50000)), step=5000, key="prof_cap_us")
+        with p_c2:
+            u_cap_fut = st.number_input("期貨預設本金(NTD)", value=int(user_memory.get("capital_fut", 1000000)), step=100000, key="prof_cap_fut")
+            u_risk = st.number_input("單筆風險(%)", min_value=0.5, max_value=5.0, value=float(user_memory.get("risk_pct", 1.0)), step=0.1, key="prof_risk")
+
+        u_disc = st.slider("券商手續費折讓（2.8 折輸入 0.28）", min_value=0.10, max_value=1.00, value=float(user_memory.get("daytrade_fee_discount", 0.28)), step=0.01, key="prof_disc")
+        u_note = st.text_area("📝 個人看盤備忘錄", value=user_memory.get("personal_note", ""), height=68, key="prof_note")
+
+        st.write("---")
+        st.caption("🤖 **Gemini AI 操盤劇本設定（僅保存於當前 Session 記憶體）**：")
+        ai_c1, ai_c2 = st.columns([1.4, 1.0])
+        with ai_c1:
+            u_gemini_key = st.text_input(
+                "Gemini API Key (若已設於 Secrets 可留空)",
+                value=st.session_state.get("session_gemini_api_key", ""),
+                type="password",
+                placeholder="AIzaSy...",
+                key="prof_gemini_key_in"
+            )
+        with ai_c2:
+            u_gemini_model = st.selectbox(
+                "首選推演模型",
+                options=["自動最佳模型 (推薦)", "gemini-2.5-flash", "gemini-2.0-flash"],
+                index=0,
+                key="gemini_model_choice",
+            )
+
+        if st.button("💾 儲存並套用主題／偏好設定", type="primary", use_container_width=True, key="btn_save_profile"):
+            user_memory["ui_theme"] = u_theme
+            user_memory["capital_tw"] = u_cap_tw
+            user_memory["capital_fut"] = u_cap_fut
+            user_memory["capital_us"] = u_cap_us
+            user_memory["risk_pct"] = u_risk
+            user_memory["daytrade_fee_discount"] = u_disc
+            user_memory["font_scale"] = u_font
+            user_memory["personal_note"] = u_note
+            if u_gemini_key.strip():
+                st.session_state["session_gemini_api_key"] = u_gemini_key.strip()
+            save_user_data()
+            st.success("已儲存並套用偏好設定！")
+            st.rerun()
+
+    with sys_tab_risk:
+        st.caption("動態計算紅黃綠燈可動用額度，並產生無 HTML 標籤之純文字 LINE 記事本戰情。")
+        c_tw1, c_tw2, c_tw3 = st.columns(3)
+        idx_chg = c_tw1.number_input("大盤預估漲跌幅 (%)", value=0.0, step=0.1, key="sys_idx_chg")
+        is_break = c_tw2.checkbox("是否跌破前低/支撐", value=False, key="sys_is_break")
+        is_stand = c_tw3.checkbox("是否站穩 5MA", value=False, key="sys_is_stand")
+
+        vol_ratio = 1.0
+        if "df_market" in globals() and df_market is not None and not df_market.empty:
+            last_vol = df_market['Volume'].iloc[-1]
+            vol_ma5 = df_market['Vol_MA5'].iloc[-1] if 'Vol_MA5' in df_market.columns else df_market['Volume'].rolling(5).mean().iloc[-1]
+            if vol_ma5 > 0:
+                vol_ratio = last_vol / vol_ma5
+        light_res = determine_market_light(idx_chg, is_break, is_stand, vol_ratio)
+        st.info(f"**目前推演燈號**：{light_res['light']} ｜ **建議防禦現金**：{light_res['cash_target_range']} ｜ **動用上限**：{light_res['max_action_limit_pct']*100:.1f}%")
+
+        c_f1, c_f2, c_f3 = st.columns(3)
+        u_tot = c_f1.number_input("台股總資金 (NTD)", value=int(user_memory.get("capital_tw", 1000000)), step=100000, key="sys_u_tot")
+        u_csh = c_f2.number_input("目前帳戶現金 (NTD)", value=300000, step=50000, key="sys_u_csh")
+        u_t2 = c_f3.number_input("T+2 已買未交割款", value=0, step=10000, key="sys_u_t2")
+
+        floor_pct = float(light_res['cash_target_range'].split("%")[0])/100.0 if "紅燈" not in light_res['light'] else 0.35
+        fund_res = calc_available_fund(u_tot, u_csh, u_t2, light_res['max_action_limit_pct'], floor_pct)
+
+        st.metric("✅ 今日淨可動用額度", f"{fund_res['available_ntd']:,} 元", f"佔比 {fund_res['available_pct']:.1f}%")
+
+        if st.button("📝 產生 LINE 記事本純文字戰情", use_container_width=True, key="btn_gen_line_memo"):
+            memo_str = generate_line_memo(light_res, fund_res, "依據目前美股連動與均線推演", ["2330 台積電", "2317 鴻海", "2454 聯發科"])
+            st.code(memo_str, language="markdown")
+
+    with sys_tab_bak:
+        backup_str = json.dumps(user_memory, ensure_ascii=False)
+        st.code(backup_str, language="json")
+        restore_str = st.text_input("貼上備份碼一鍵還原", placeholder='{"tw_favorites": ...}', key="restore_json_in")
+        if st.button("📥 確認還原設定", use_container_width=True, key="btn_restore_json"):
+            try:
+                restored = json.loads(restore_str)
+                if isinstance(restored, dict):
+                    st.session_state.user_data = validate_and_sanitize_settings(restored)
+                    save_user_data()
+                    st.success("設定資料已通過完整 Schema 驗證並成功還原！")
+                    st.rerun()
+                else:
+                    st.error("備份碼非合法的 JSON 物件格式。")
+            except Exception as e:
+                logging.warning(f"還原備份碼解析失敗: {e}")
+                st.error(f"備份碼格式錯誤：{str(e)}")
+
+    with sys_tab_log:
+        st.markdown("""
+        > ⚠️ **最高安全與免責宣告**：本系統**純粹提供量化分析與紀律檢核建議，非投資建議**；全面遵守**「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」**原則，僅供現股零股（ROD 限價）波段研究參考，最終決策由使用者自行負責。
+
+        ### 📝 V11.3 最新更新公告（2026/12/12 高科技機構終端 UI/UX × 首屏零捲動雙層導航）
+        - **🎨 Obsidian FinTech Dark 深空曜石視覺升級（支援一鍵切回日間淺色）**：
+          1. 全站升級為 `#060913` 深空曜石基底＋玻璃擬態卡片（`backdrop-filter: blur(12px)`）＋高辨識台股紅漲綠跌語意色，OLED 螢幕顯示更銳利省電。
+          2. 行動籌碼室導入 **Live 脈衝呼吸燈**、**雷射防線光點進度條**、**費波那契 `0.382～0.618` 半透明黃金色帶**，以及**盤口五檔單向漸層能量條與委買賣失衡高亮**。
+        - **📱 首屏零捲動架構 × 兩層單手拇指導航（iPhone iOS / Android 雙平台優化）**：
+          1. 將首頁原本並列佔位的 5 個頂部折疊盒收斂進單一 **「⚙️ 系統中心」**，美股監控與焦點外電收斂至 **單行跨市脈動條＋可展開抽屜**，開啟瞬間 0 秒捲動直達主功能。
+          2. 14 大功能升級為 **4 大域短標籤（📡 即時 / 🔍 診斷 / 🧠 量化 / 🛡️ 風控）＋ 橫向平滑滑動子功能膠囊列**，全面移除重複按鈕並消除 Session State 狀態衝突警告，在 `100% / 115% / 130%` 三段字體與 `375px～430px` 雙平台螢幕皆零截字。
+
+        ### 📝 V11.2 更新日誌（2026/12/12 雙平台零截斷修正）
+        - 解除手機端多欄強制不換行擠壓與省略號截斷，重構美股與次日機率預測為響應式卡片網格，修正戰情廣播粗體渲染與大盤統計斷詞。
+
+        ### 📝 V11.1 更新日誌（2026/12/12 67 檔即時平行 DCF 估值）
+        - `quant_enhancer.py` 內建完整 **67 檔核心觀察清單**（含 `★8039 台虹` 與台積電擴廠 6 檔），免外掛 `dcf_58_cache.json` 自動執行平行即時 DCF 折現估值；修補 AI 預設模型名稱與多執行緒上下文安全。
+
+        ### 📝 V11 更新日誌（2026/12/12 單檔扁平架構 × 艾略特波浪三維度）
+        - 單檔扁平化 `mobile_chip_hub.py` 根除雲端部署缺檔錯誤，整合 **艾略特波浪三大鐵律 × 費波那契與修正波測距 × 均線／量能／MACD 三維度共振**。
+
+        ### 🌟 系統定位與 V11.3 核心架構（14 大主導覽介面・38 大核心模組）
+        - **📡 即時域**：`📱 行動籌碼室`（V11.3 預設首頁）、`📺 大盤分時`、`📢 外電法說`
+        - **🔍 診斷域**：`🇹🇼 台股診斷`、`🇺🇸 美股診斷`、`📊 ETF 專區`、`⚡ 台灣期貨`、`📈 美股期貨`
+        - **🧠 量化域**：`⚡ 67檔DCF`（V11.1 強化）、`🏛️ 跨市研究台`（V10.26）、`🧠 AI研究總部`、`💎 體質雷達`
+        - **🛡️ 風控域**：`🧭 交易員風控`（V10.27）、`💱 外匯與VIX`
+        - **🔥 全天候保活**：GitHub Actions 雲端喚醒 ＋ `@st.fragment` 無感心跳。
+        """)
+
+    with sys_tab_ext:
+        st.link_button(
+            "🌐 開啟外部量化風險中心 (Vercel)",
+            url="https://stocks-two-omega.vercel.app/?openExternalBrowser=1",
+            type="primary",
+            use_container_width=True,
+        )
+        st.caption(
+            "💡 LINE 內建瀏覽器若無法開啟外部連結，請點右上角或右下角「⋮」→「以預設瀏覽器開啟」，"
+            "或直接複製網址：`https://stocks-two-omega.vercel.app/`"
+        )
+
+auto_refresh = False
+if st.session_state.main_mode == "live_watch":
+    auto_refresh = st.checkbox("⏱️ 大盤分時 30 秒自動刷新", value=False, key="global_auto_refresh")
 
 st.caption("⚠️ 本系統純粹提供量化分析建議，非投資建議；不建議做空、放空、當沖與槓桿操作。")
-
-st.write("")
 
 # ================= 模式 0：📺 大盤即時分時看盤室 =================
 if st.session_state.main_mode == "live_watch":

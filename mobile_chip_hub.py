@@ -1,4 +1,4 @@
-"""V11 行動即時籌碼 × 盤口五檔 × 艾略特波浪三維度旗艦決策中心（單檔扁平架構・零子資料夾依賴）.
+"""V11.3 高科技機構終端・行動即時籌碼 × 盤口五檔 × 艾略特波浪三維度旗艦中心（單檔扁平架構）.
 
 核心分析技能模組（V11 強化版）：
 1. 艾略特波浪三大鐵律（三大定律引擎）：
@@ -146,41 +146,72 @@ def inject_mobile_v11_css() -> None:
             color: #B91C1C;
         }
 
-        /* 首屏一秒定多空雷達卡 */
+        @keyframes v11Pulse {
+            0% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.75); opacity: 1; }
+            70% { box-shadow: 0 0 0 6px rgba(56, 189, 248, 0); opacity: 0.65; }
+            100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); opacity: 1; }
+        }
+        .v11-pulse-dot {
+            display: inline-block;
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: #38BDF8;
+            margin-right: 5px;
+            vertical-align: middle;
+            animation: v11Pulse 2s infinite;
+        }
+        .v11-pulse-idle {
+            display: inline-block;
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: #64748B;
+            margin-right: 5px;
+            vertical-align: middle;
+        }
+
+        /* 首屏一秒定多空雷達卡（V11.3 玻璃擬態機構終端） */
         .v11-hero-top {
             display: flex;
             align-items: center;
             justify-content: space-between;
             gap: 8px;
-            background: linear-gradient(135deg, #0B1120 0%, #111C33 100%);
-            border: 1px solid #1E293B;
-            border-radius: 14px 14px 0 0;
+            background: linear-gradient(135deg, rgba(15, 23, 42, 0.94) 0%, rgba(17, 28, 51, 0.88) 100%);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(56, 189, 248, 0.22);
+            border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+            border-radius: 15px 15px 0 0;
             padding: 12px 14px;
             color: #F8FAFC;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
         }
-        .v11-hero-name { font-size: 1.05rem; font-weight: 800; color: #F8FAFC; letter-spacing: -0.01em; }
-        .v11-hero-sub { font-size: 0.73rem; color: #94A3B8; margin-top: 3px; }
+        .v11-hero-name { font-size: 1.06rem; font-weight: 800; color: #F8FAFC; letter-spacing: -0.01em; }
+        .v11-hero-sub { font-size: 0.72rem; color: #94A3B8; margin-top: 3px; }
         .v11-hero-right { text-align: right; flex-shrink: 0; }
-        .v11-price { font-size: 1.18rem; font-weight: 800; color: #FFFFFF; }
+        .v11-price { font-size: 1.2rem; font-weight: 800; color: #FFFFFF; }
         .v11-pct {
             display: inline-block;
             margin-left: 4px;
             font-size: 0.76rem;
             font-weight: 700;
-            padding: 2px 7px;
+            padding: 2px 8px;
             border-radius: 7px;
             color: #FFFFFF;
         }
-        .v11-up { background: #EF4444; }
-        .v11-dn { background: #10B981; }
-        .v11-fl { background: #4B5563; }
+        .v11-up { background: linear-gradient(135deg, #FF4D4F, #DC2626); }
+        .v11-dn { background: linear-gradient(135deg, #00C087, #059669); }
+        .v11-fl { background: #475569; }
 
         .v11-hero-body {
-            background: #0F172A;
-            border: 1px solid #1E293B;
+            background: rgba(11, 17, 32, 0.86);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(56, 189, 248, 0.22);
             border-top: none;
-            border-radius: 0 0 14px 14px;
-            padding: 10px 14px 13px 14px;
+            border-radius: 0 0 15px 15px;
+            padding: 11px 14px 13px 14px;
             margin-bottom: 10px;
             color: #E5E7EB;
         }
@@ -203,11 +234,29 @@ def inject_mobile_v11_css() -> None:
         .v11-pill-info { background: rgba(56,189,248,0.16); color: #7DD3FC; border: 1px solid rgba(56,189,248,0.38); }
 
         .v11-dist { font-size: 0.8rem; font-weight: 700; color: #F3F4F6; }
+        .v11-track-wrap {
+            position: relative;
+            width: 100%;
+            margin: 9px 0 6px 0;
+        }
         .v11-track {
-            width: 100%; height: 8px; background: #1E293B;
-            border-radius: 999px; overflow: hidden; margin: 7px 0 5px 0;
+            width: 100%; height: 8px; background: rgba(30, 41, 59, 0.95);
+            border-radius: 999px; overflow: hidden;
+            box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
         }
         .v11-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
+        .v11-cursor-dot {
+            position: absolute;
+            top: 50%;
+            width: 13px;
+            height: 13px;
+            border-radius: 50%;
+            background: #FFFFFF;
+            border: 2.5px solid #38BDF8;
+            box-shadow: 0 0 8px rgba(56, 189, 248, 0.85);
+            transform: translate(-50%, -50%);
+            transition: left 0.25s ease;
+        }
         .v11-scale {
             display: flex; justify-content: space-between;
             font-size: 0.7rem; color: #94A3B8; margin-bottom: 8px;
@@ -223,12 +272,15 @@ def inject_mobile_v11_css() -> None:
 
         /* 通用深色資訊卡片 */
         .v11-card {
-            background: #0F172A;
-            border: 1px solid #1E293B;
-            border-radius: 13px;
-            padding: 11px 13px;
+            background: rgba(15, 23, 42, 0.82);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            border-radius: 14px;
+            padding: 12px 13px;
             margin-top: 8px;
             color: #E5E7EB;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
         }
         .v11-card-hdr {
             display: flex;
@@ -357,8 +409,8 @@ def inject_mobile_v11_css() -> None:
         .v11-dom-ask { display: flex; align-items: center; justify-content: flex-start; gap: 5px; color: #6EE7B7; }
         .v11-dom-px { text-align: center; font-weight: 800; color: #F8FAFC; font-size: 0.8rem; }
         .v11-bar-bg { width: 46px; height: 6px; background: #1E293B; border-radius: 4px; overflow: hidden; }
-        .v11-bar-bid { height: 100%; background: rgba(239,68,68,0.75); margin-left: auto; }
-        .v11-bar-ask { height: 100%; background: rgba(16,185,129,0.75); }
+        .v11-bar-bid { height: 100%; background: linear-gradient(270deg, #FF4D4F, rgba(255,77,79,0.28)); margin-left: auto; }
+        .v11-bar-ask { height: 100%; background: linear-gradient(90deg, #00C087, rgba(0,192,135,0.28)); }
 
         /* 逐筆／分時成交明細 */
         .v11-tick-row {
@@ -430,15 +482,27 @@ def _safe_segmented_control(
     if default not in opts and opts:
         default = opts[0]
     if hasattr(st, "segmented_control"):
-        val = st.segmented_control(
-            label,
-            options=opts,
-            default=default,
-            key=key,
-            label_visibility="collapsed",
-        )
+        if key in st.session_state:
+            if st.session_state[key] not in opts:
+                st.session_state[key] = default
+            val = st.segmented_control(
+                label,
+                options=opts,
+                key=key,
+                label_visibility="collapsed",
+            )
+        else:
+            val = st.segmented_control(
+                label,
+                options=opts,
+                default=default,
+                key=key,
+                label_visibility="collapsed",
+            )
         return val if val in opts else default
     idx = opts.index(default) if default in opts else 0
+    if key in st.session_state and st.session_state[key] in opts:
+        return st.radio(label, options=opts, horizontal=True, key=key, label_visibility="collapsed")
     return st.radio(
         label,
         options=opts,
@@ -1071,8 +1135,20 @@ def _render_elliott_wave_chart(ew_res: dict[str, Any]) -> None:
         )
     )
 
+    # V11.3 費波那契黃金區間半透明色帶（0.382 ~ 0.618 或前兩條關鍵測距）
+    fib_list = ew_res.get("fib_targets", [])
+    z_382 = next((x["price"] for x in fib_list if "0.382" in x["label"] or "0.618×A" in x["label"]), None)
+    z_618 = next((x["price"] for x in fib_list if "0.618" in x["label"] and x["price"] != z_382), None)
+    if z_382 and z_618 and abs(z_382 - z_618) > 0:
+        fig.add_hrect(
+            y0=min(z_382, z_618),
+            y1=max(z_382, z_618),
+            fillcolor="rgba(245, 158, 11, 0.09)",
+            line_width=0,
+        )
+
     fib_palette = ["#F59E0B", "#38BDF8", "#A78BFA"]
-    for idx, f_item in enumerate(ew_res["fib_targets"][:3]):
+    for idx, f_item in enumerate(fib_list[:3]):
         c_hex = fib_palette[idx % len(fib_palette)]
         short_lbl = f_item["label"].split("（")[0]
         fig.add_hline(
@@ -1260,6 +1336,7 @@ def _render_hero_radar_card(
     target_price: float | None,
     updated_at: str,
     status_label: str = "",
+    is_live_auto: bool = False,
 ) -> None:
     code = str(symbol_info.get("code", "")).replace(".TW", "").replace(".TWO", "").strip()
     name = str(symbol_info.get("name", code))
@@ -1329,11 +1406,13 @@ def _render_hero_radar_card(
     tags_html = "".join(f'<span class="v11-tag {c}">{t}</span>' for t, c in tag_pairs[:4])
     sub_st = f" · {status_label}" if status_label else ""
 
+    pulse_cls = "v11-pulse-dot" if is_live_auto else "v11-pulse-idle"
+    dot_left = max(3.0, min(97.0, prog))
     st.markdown(
         f'<div class="v11-hero-top">'
         f'  <div>'
         f'    <div class="v11-hero-name">{name} ({code})</div>'
-        f'    <div class="v11-hero-sub">更新 {updated_at}{sub_st}</div>'
+        f'    <div class="v11-hero-sub"><span class="{pulse_cls}"></span>更新 {updated_at}{sub_st}</div>'
         f'  </div>'
         f'  <div class="v11-hero-right">'
         f'    <span class="v11-price">{px_str}</span>'
@@ -1345,7 +1424,10 @@ def _render_hero_radar_card(
         f'    <span class="v11-pill {bias_cls}">{bias_txt}</span>'
         f'    <span class="v11-dist">{dist_txt}</span>'
         f'  </div>'
-        f'  <div class="v11-track"><div class="v11-fill" style="width:{prog:.1f}%; background:{bar_col};"></div></div>'
+        f'  <div class="v11-track-wrap">'
+        f'    <div class="v11-track"><div class="v11-fill" style="width:{prog:.1f}%; background:{bar_col};"></div></div>'
+        f'    <div class="v11-cursor-dot" style="left:{dot_left:.1f}%; border-color:{bar_col};"></div>'
+        f'  </div>'
         f'  <div class="v11-scale">'
         f'    <span>防線 {def_str}</span>'
         f'    <span>{pos_txt}</span>'
@@ -1532,7 +1614,17 @@ def _render_orderbook_depth(bids: list[tuple[float, int]], asks: list[tuple[floa
 
     st.markdown(
         f'<div class="v11-card">'
-        f'  <div class="v11-card-hdr"><span>📊 盤口五檔量能與委買賣比</span><span class="v11-sub-badge">買 {b_pct:.1f}% / 賣 {a_pct:.1f}%</span></div>'
+        f'  <div class="v11-card-hdr"><span>📊 盤口五檔量能與委買賣比</span>'
+        + (
+            f'<span class="v11-pill v11-pill-bull">買盤強勢 {b_pct:.1f}%</span>'
+            if b_pct >= 65.0
+            else (
+                f'<span class="v11-pill v11-pill-bear">賣壓偏重 {a_pct:.1f}%</span>'
+                if a_pct >= 65.0
+                else f'<span class="v11-sub-badge">買 {b_pct:.1f}% / 賣 {a_pct:.1f}%</span>'
+            )
+        )
+        + f'</div>'
         f'  <div class="v11-io-bar"><div class="v11-io-out" style="width:{b_pct:.1f}%;"></div><div class="v11-io-in" style="width:{a_pct:.1f}%;"></div></div>'
         f'  <div class="v11-io-legend"><span>委買合計 {b_sum:,} 張</span><span>委賣合計 {a_sum:,} 張</span></div>'
         f'  {"".join(rows)}'
@@ -2156,6 +2248,7 @@ def render_mobile_chip_hub_mode(
             target_price=hp.get("target_price"),
             updated_at=st.session_state["mc_last_tick_str"],
             status_label=cur.get("status_label", ""),
+            is_live_auto=bool(live_auto),
         )
 
         # 官方三大法人簡潔列
