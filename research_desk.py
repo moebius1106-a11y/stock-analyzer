@@ -24,6 +24,11 @@ import requests
 import streamlit as st
 import yfinance as yf
 
+try:
+    from macro_weekly_radar import render_global_weekly_radar_panel
+except Exception:
+    render_global_weekly_radar_panel = None
+
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -484,7 +489,7 @@ def render_research_desk_hub_mode() -> None:
     """渲染 V10.26 彭博平替 9 頁跨市場研究台（100% 手機 RWD 防跑版）。"""
     _inject_research_desk_css()
 
-    st.subheader("🏛️ 彭博平替 9 頁跨市場研究台（天氣 → 潮水 → 船）")
+    st.subheader("🏛️ 跨市場 10 頁宏觀研究台（週報雷達 → 天氣 → 潮水 → 船）")
     st.caption("⚠️ 僅供量化研究與流程示範，非投資建議；所有數據即時連線，缺失一律標註 ★待核對。")
 
     # 初始化研究焦點標的（可與「一句話換股票 Skill」連動）
@@ -496,6 +501,7 @@ def render_research_desk_hub_mode() -> None:
         thermo = _fetch_market_thermometer()
 
     tabs = st.tabs([
+        "📅 0.全球週報雷達",
         "🌡️ 1.今日總覽",
         "🌦️ 2.總經利率",
         "🌊 3.大盤類股",
@@ -507,8 +513,15 @@ def render_research_desk_hub_mode() -> None:
         "🔍 9.資料來源",
     ])
 
-    # ==================== Page 1: 今日總覽（市場溫度計） ====================
+    # ==================== Page 0: V11.4 全球五維度週報雷達 ====================
     with tabs[0]:
+        if render_global_weekly_radar_panel is not None:
+            render_global_weekly_radar_panel()
+        else:
+            st.warning("⚠️ 尚未載入 `macro_weekly_radar.py`，請確認已完整上傳至根目錄。")
+
+    # ==================== Page 1: 今日總覽（市場溫度計） ====================
+    with tabs[1]:
         st.markdown(
             f"""
             <div class="rd-banner">
@@ -572,12 +585,12 @@ def render_research_desk_hub_mode() -> None:
         st.markdown("#### 📅 近期焦點總經與政策事件清單")
         st.info(
             "• **Fed 聯準會基準利率**：現行目標區間 `4.00%～4.25%`（關注點陣圖與通膨路徑）。\n"
-            "• **關鍵總經指標**：美國 CPI 消費者物價指數、非農就業報告、日本央行利率會議。\n"
+            "• **下週超級央行週（台灣時間）**：`12/16 21:30` 美國零售銷售、`12/17` 台／英／歐央行、`12/18` 日本央行 BOJ（1.25%→估1.5%）。\n"
             "• **台股防禦紀律**：維持 25%～40% 防禦現金、只做現股零股 ROD 限價、絕不做空與零槓桿。"
         )
 
     # ==================== Page 2: 總經與利率（天氣） ====================
-    with tabs[1]:
+    with tabs[2]:
         st.markdown("### 🌦️ 總經與利率（先看天氣：借錢貴不貴？）")
         dgs10 = _fetch_fred_series("DGS10")
         dgs2 = _fetch_fred_series("DGS2")
@@ -671,7 +684,7 @@ def render_research_desk_hub_mode() -> None:
         )
 
     # ==================== Page 3: 大盤與類股（潮水） ====================
-    with tabs[2]:
+    with tabs[3]:
         st.markdown("### 🌊 大盤與 11 大類股相對強弱（再看潮水往哪流）")
         sec_df = pd.DataFrame(thermo["sectors"])
         if not sec_df.empty:
@@ -700,7 +713,7 @@ def render_research_desk_hub_mode() -> None:
             st.info("暫時無法取得類股 ETF 數據（★待核對）。")
 
     # ==================== Page 4: 個股研究（船・一鍵換股） ====================
-    with tabs[3]:
+    with tabs[4]:
         st.markdown("### 🚢 個股研究（輸入代碼整頁換・對比大盤與類股）")
         st.caption("支援台股（如 `2330`、`3231`、`7765`、`6690`）與美股（如 `NVDA`、`AVGO`、`AMZN`、`MU`）")
 
@@ -788,7 +801,7 @@ def render_research_desk_hub_mode() -> None:
                 st.altair_chart(rel_chart, use_container_width=True)
 
     # ==================== Page 5: 三張紙研究（論點 / 推翻條件 / 預期差） ====================
-    with tabs[4]:
+    with tabs[5]:
         st.markdown("### 📝 三張紙研究卡（Thesis Tracker ✕ Earnings Analysis）")
         pack = _fetch_stock_research_pack(st.session_state.rd_active_symbol)
         if not pack.get("ok"):
@@ -835,7 +848,7 @@ def render_research_desk_hub_mode() -> None:
             )
 
     # ==================== Page 6: 我的持股（雙幣別匯率損益純本機試算） ====================
-    with tabs[5]:
+    with tabs[6]:
         st.markdown("### 💼 美元／台幣雙幣別匯率損益試算（純本機保密・不上雲）")
         st.caption("回答：「台幣升貶值時，我的美股到底是股票賺，還是匯率賠？」（資料僅在您手機／瀏覽器當下計算，不寫入任何伺服器或報告）")
 
@@ -888,7 +901,7 @@ def render_research_desk_hub_mode() -> None:
             st.warning("無法取得該美股現價，請確認代碼。")
 
     # ==================== Page 7: 台灣投資人專頁（ADR 溢價 ✕ 股利稅後） ====================
-    with tabs[6]:
+    with tabs[7]:
         st.markdown("### 🇹🇼 台灣投資人專頁：四大 ADR 即時折溢價 ✕ 美股股利稅後試算")
         fx_used, adr_rows = _fetch_adr_premiums(thermo["twd"]["price"] or 33.0)
         st.caption(f"換算匯率基準：USD/TWD = `{fx_used:.3f}`（正數代表 ADR 較台股現貨溢價，負數代表折價）")
@@ -922,7 +935,7 @@ def render_research_desk_hub_mode() -> None:
         )
 
     # ==================== Page 8: 每日推送到手機 ====================
-    with tabs[7]:
+    with tabs[8]:
         st.markdown("### 📲 每日 06:30 晨報精簡版（一鍵複製 LINE / Telegram）")
         st.caption("解決 LINE 免費額度上限：可搭配免費 Telegram Bot 每日 06:30 自動推送，或直接一鍵複製下方摘要。")
         line_digest = (
@@ -937,7 +950,7 @@ def render_research_desk_hub_mode() -> None:
         st.code(line_digest, language="text")
 
     # ==================== Page 9: 資料來源與品管稽核 ====================
-    with tabs[8]:
+    with tabs[9]:
         st.markdown("### 🔍 資料來源與品管稽核頁（Data Quality Checker）")
         src_table = pd.DataFrame([
             {"模組資料": "美股指數 / 11大類股 / 個股 / ADR", "權威來源": "Yahoo Finance 即時 API", "更新頻率": "每 5 分鐘快取刷新"},
