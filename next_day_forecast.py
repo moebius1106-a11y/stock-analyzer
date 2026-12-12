@@ -432,13 +432,11 @@ def _fetch_and_train_ridge_model() -> dict:
 
 @st.fragment(run_every=600)
 def next_day_forecast_fragment(us_data: list[dict] | None = None, tw_base_index: float = 0.0) -> None:
-    st.markdown("#### 📊 次日台股漲跌機率分布估計（每 10 分鐘局部更新・低負擔模式）")
-    manual_col, info_col = st.columns([1.2, 2.8])
-    with manual_col:
-        if st.button("🔄 立即更新預測", key="btn_refresh_next_day_forecast", use_container_width=True):
-            _fetch_forecast_snapshot.clear()
-            _fetch_and_train_ridge_model.clear()
-            st.session_state["forecast_manual_tick"] = st.session_state.get("forecast_manual_tick", 0) + 1
+    st.markdown("#### 📊 次日台股漲跌機率估計")
+    if st.button("🔄 立即更新次日預測", key="btn_refresh_next_day_forecast", use_container_width=True):
+        _fetch_forecast_snapshot.clear()
+        _fetch_and_train_ridge_model.clear()
+        st.session_state["forecast_manual_tick"] = st.session_state.get("forecast_manual_tick", 0) + 1
 
     bucket = int(time.time() // 600) + int(st.session_state.get("forecast_manual_tick", 0))
     now_ts = time.time()
@@ -506,27 +504,53 @@ def next_day_forecast_fragment(us_data: list[dict] | None = None, tw_base_index:
     ci68 = res["ci68"]
     ci90 = res["ci90"]
 
-    c1, c2, c3 = st.columns(3)
-    pts_delta = f"約 {res['pts_est']:+.0f} 點" if res.get("pts_est") is not None else "點位基準未提供"
-    c1.metric("預期次日漲跌幅 (μ)", f"{mu * 100:+.2f}%", delta=pts_delta)
-    c2.metric("上漲機率 / 下跌機率", f"{p_up * 100:.1f}% / {p_down * 100:.1f}%", delta=f"波動標準差 σ = {sigma * 100:.2f}%")
+    pts_delta = f"約 {res['pts_est']:+.0f} 點" if res.get("pts_est") is not None else "點位基準待同步"
+    mu_cls = "tw-up" if mu > 0 else ("tw-down" if mu < 0 else "tw-flat")
     if tw_base_index and tw_base_index > 0:
         lo68_pt = tw_base_index * (1.0 + ci68[0])
         hi68_pt = tw_base_index * (1.0 + ci68[1])
-        c3.metric("68% 信心點位區間", f"{lo68_pt:,.0f} ～ {hi68_pt:,.0f}", delta=f"{ci68[0]*100:+.2f}% ～ {ci68[1]*100:+.2f}%")
+        ci_title = "68% 信心點位區間"
+        ci_val = f"{lo68_pt:,.0f} ～ {hi68_pt:,.0f} 點"
+        ci_sub = f"幅度 {ci68[0]*100:+.2f}% ～ {ci68[1]*100:+.2f}%"
     else:
-        c3.metric("68% / 90% 區間", f"{ci68[0]*100:+.2f}% ~ {ci68[1]*100:+.2f}%", delta=f"90%: {ci90[0]*100:+.2f}% ~ {ci90[1]*100:+.2f}%")
+        ci_title = "68% / 90% 預期區間"
+        ci_val = f"{ci68[0]*100:+.2f}% ～ {ci68[1]*100:+.2f}%"
+        ci_sub = f"90% 區間：{ci90[0]*100:+.2f}% ～ {ci90[1]*100:+.2f}%"
+
+    st.markdown(
+        f"""
+        <div class="m-card-grid">
+            <div class="m-stat-card">
+                <div class="m-stat-lbl">預期次日漲跌幅 (μ)</div>
+                <div class="m-stat-val {mu_cls}">{mu * 100:+.2f}%</div>
+                <div class="m-stat-sub">{pts_delta}</div>
+            </div>
+            <div class="m-stat-card">
+                <div class="m-stat-lbl">上漲 / 回測機率</div>
+                <div class="m-stat-val">{p_up * 100:.1f}% / {p_down * 100:.1f}%</div>
+                <div class="m-stat-sub">波動 σ = {sigma * 100:.2f}%</div>
+            </div>
+            <div class="m-stat-card m-stat-wide">
+                <div class="m-stat-lbl">{ci_title}</div>
+                <div class="m-stat-val">{ci_val}</div>
+                <div class="m-stat-sub">{ci_sub}</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     # 視覺化機率條與特徵拆解
-    st.progress(max(0.0, min(1.0, p_up)), text=f"📈 次日收漲機率 {p_up*100:.1f}% ｜ 📉 震盪回測機率 {p_down*100:.1f}%（90% 極端區間：{ci90[0]*100:+.2f}% ～ {ci90[1]*100:+.2f}%）")
+    st.progress(
+        max(0.0, min(1.0, p_up)),
+        text=f"📈 收漲 {p_up*100:.1f}% ｜ 📉 回測 {p_down*100:.1f}%（90%：{ci90[0]*100:+.2f}%～{ci90[1]*100:+.2f}%）",
+    )
 
-    with info_col:
-        meta = bundle.get("metadata", {})
-        next_sec = 600 - int(time.time() % 600)
-        oos_r2 = res.get("oos_r2")
-        r2_str = f"{oos_r2:.4f}" if oos_r2 is not None else "N/A"
-        st.caption(f"🕒 特徵更新：{snap['fetched_at']} ｜ 下次自動刷新約 {next_sec} 秒後（每 10 分鐘局部更新、歷史模型 6 小時快取零負擔）")
-        st.caption(f"🧪 訓練樣本：{meta.get('train_samples', 0)} 個交易日（截至 {meta.get('last_tw_date', 'N/A')}）｜ 樣本外 OOS R²：{r2_str}")
+    meta = bundle.get("metadata", {})
+    next_sec = 600 - int(time.time() % 600)
+    oos_r2 = res.get("oos_r2")
+    r2_str = f"{oos_r2:.4f}" if oos_r2 is not None else "N/A"
+    st.caption(f"🕒 更新：{snap['fetched_at']}（約 {next_sec} 秒後局部更新）｜樣本：{meta.get('train_samples', 0)} 日｜OOS R²：{r2_str}")
 
     st.caption(
         f"📡 本次推論前瞻特徵：TSM `{feats['tsm_ret']*100:+.2f}%` ｜ SOXX `{feats['soxx_ret']*100:+.2f}%` ｜ "
