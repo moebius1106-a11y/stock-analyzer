@@ -69,6 +69,14 @@ except Exception as _wr_exc:
     def render_daily_warroom_report_mode(*args, **kwargs):
         st.error(f"⚠️ V11.5 一鍵全戰報模組尚未載入，請確認 `daily_warroom_report.py` 位於根目錄：{_WARROOM_IMPORT_ERR}")
 
+try:
+    from sim_monitor_panel import render_sim_monitor_panel_mode
+except Exception as _sm_exc:
+    _SM_IMPORT_ERR = str(_sm_exc)
+
+    def render_sim_monitor_panel_mode(*args, **kwargs):
+        st.error(f"⚠️ V11.6 模擬盤唯讀監控面板尚未載入，請確認 `sim_monitor_panel.py` 位於根目錄：{_SM_IMPORT_ERR}")
+
 import streamlit.components.v1 as components
 from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
@@ -3959,7 +3967,7 @@ st.markdown(
     <div class="v113-topbar">
         <div class="v113-brand">
             <span class="v113-brand-title">📊 股期決策站</span>
-            <span class="v113-ver-pill">V11.5</span>
+            <span class="v113-ver-pill">V11.6</span>
         </div>
         <div class="v113-live-tag">
             <span class="v113-pulse-dot"></span>
@@ -4036,6 +4044,7 @@ _NAV_GROUPS = {
     "🛡️ 風控": [
         ("🧭 交易員風控", "tradermonty_suite"),
         ("💱 外匯與VIX", "forex"),
+        ("🤖 模擬盤監控", "sim_monitor"),
     ],
 }
 
@@ -4138,9 +4147,9 @@ with st.expander("🌐 美股夜盤・全球週報防線・次日機率預測（
     render_us_live_dashboard(use_expander=False)
 
 # 單一系統中心抽屜（整併原本 5 個獨立折疊盒，首屏潔淨如原生 App）
-with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控・V11.5日誌）", expanded=False):
+with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控・V11.6日誌）", expanded=False):
     sys_tab_cfg, sys_tab_risk, sys_tab_bak, sys_tab_log, sys_tab_ext = st.tabs([
-        "🎨 主題與設定", "🛡️ 風控/LINE", "📦 備份還原", "📘 V11.5日誌", "🌐 外部站"
+        "🎨 主題與設定", "🛡️ 風控/LINE", "📦 備份還原", "📘 V11.6日誌", "🌐 外部站"
     ])
 
     with sys_tab_cfg:
@@ -4252,7 +4261,12 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
         st.markdown("""
         > ⚠️ **最高安全與免責宣告**：本系統**純粹提供量化分析與紀律檢核建議，非投資建議**；全面遵守**「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」**原則，僅供現股零股（ROD 限價）波段研究參考，最終決策由使用者自行負責。
 
-        ### 📝 V11.5 最新更新公告（2026/12/13 置頂『⚡ 一鍵戰報』直達 × 全日 54 時段 5 分鐘預測 × 全 67 檔 LINE 自動切篇）
+        ### 📝 V11.6 最新更新公告（2026/12/13 雙軌隔離・本機模擬自動交易唯讀監控面板）
+        - **🆕 新增第 16 模式「🤖 模擬盤監控」（`sim_monitor_panel.py`｜模組 43｜位於 `🛡️ 風控` 分類下）**：
+          1. 嚴格遵守雙軌隔離安全紅線，純唯讀檢視 `TWQuantAutoTrader` 本機模擬引擎匯出之 `state/live_status.json` 與 `daily_rounds_reconcile.csv`，絕不存放任何券商憑證。
+          2. 支援本機自動偵測與雲端手機上傳檢視，一眼掌握累計扣費淨損益、進行中虛擬籃子倉位、最近 20 局勝率並提供一鍵下載對帳 CSV。
+
+        ### 📝 V11.5 更新日誌（2026/12/13 置頂『⚡ 一鍵戰報』直達 × 全日 54 時段 5 分鐘預測 × 全 67 檔 LINE 自動切篇）
         - **🆕 頂部『📡 即時』旁新增置頂直達按鈕「⚡ 一鍵戰報」（`daily_warroom_report.py`｜模組 41 & 42）**：
           1. **模組 41｜⚡ 一鍵跨市連線與全日 54 時段（09:00–13:30）5 分鐘預測引擎**：按下即可免點次選單，平行即時連線最新華爾街終盤（費半、博通、美光、輝達、超微、谷哥、TSM ADR、那指期、VIX、美債、美元、日圓、油金、BTC）與台股基準，整合台灣時間 10:00 關鍵確認點、60 日波浪費波防線、四版本條件機率矩陣與全 54 時段每 5 分鐘漲跌機率表。
           2. **模組 42｜📋 2330 & ★8039 波浪三維度 ＋ 全 67 檔自選股 LINE 純文字自動切篇**：同步動態執行 2330 台積電與 ★8039 台虹之艾略特波浪三大鐵律、費波測距與三維度硬驗證，並平行掃描全 67 檔（含台積電擴廠 6 檔與禁區隔離攔截），自動切分為多篇純文字複製框（每篇嚴格 ≤ 5,000 字元、每篇附免責聲明），右上角 1 秒一鍵複製貼上 LINE 記事本。
@@ -4279,12 +4293,12 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
         ### 📝 V11 更新日誌（2026/12/12 單檔扁平架構 × 艾略特波浪三維度）
         - 單檔扁平化 `mobile_chip_hub.py` 根除雲端部署缺檔錯誤，整合 **艾略特波浪三大鐵律 × 費波那契與修正波測距 × 均線／量能／MACD 三維度共振**。
 
-        ### 🌟 系統定位與 V11.5 核心架構（15 大主導覽介面・42 大核心模組）
+        ### 🌟 系統定位與 V11.6 核心架構（16 大主導覽介面・43 大核心模組）
         - **📡 即時域**：`📱 行動籌碼室`（預設首頁）、`📺 大盤分時`、`📢 外電法說`
         - **⚡ 置頂直達**：`⚡ 一鍵戰報`（緊鄰即時置頂，1 鍵產出華爾街終盤＋54 時段 5 分鐘表＋2330/★8039 波浪三維度＋全 67 檔 LINE 自動切篇）
         - **🔍 診斷域**：`🇹🇼 台股診斷`、`🇺🇸 美股診斷`、`📊 ETF 專區`、`⚡ 台灣期貨`、`📈 美股期貨`
         - **🧠 量化域**：`⚡ 67檔DCF`（V11.1 強化）、`🏛️ 跨市研究台`（V11.4 升級 10 頁含全球週報雷達）、`🧠 AI研究總部`、`💎 體質雷達`
-        - **🛡️ 風控域**：`🧭 交易員風控`（V10.27）、`💱 外匯與VIX`
+        - **🛡️ 風控域**：`🧭 交易員風控`（V10.27）、`💱 外匯與VIX`、`🤖 模擬盤監控`（V11.6 模組 43｜雙軌唯讀）
         - **🔥 全天候保活**：GitHub Actions 雲端喚醒 ＋ `@st.fragment` 無感心跳。
         """)
 
@@ -5170,6 +5184,10 @@ elif st.session_state.main_mode == "mobile_chip_live":
 # ================= 模式 14：⚡ V11.5 一鍵全 67 檔跨市即時戰報 (54時段預測×LINE自動切篇) =================
 elif st.session_state.main_mode == "daily_warroom_report":
     render_daily_warroom_report_mode(fetch_twse_dashboard_fn=fetch_twse_market_dashboard)
+
+# ================= 模式 15：🤖 V11.6 本機模擬自動交易唯讀監控面板 =================
+elif st.session_state.main_mode == "sim_monitor":
+    render_sim_monitor_panel_mode()
 
 # 盤中 30 秒非阻塞式自動刷新控制器 (僅在即時看盤室且勾選時啟動前端計時，不阻塞 Python 執行緒)
 if auto_refresh and st.session_state.get("main_mode") == "live_watch":
