@@ -1,0 +1,473 @@
+"""V11.6.1 本機模擬自動交易唯讀監控面板（模組 43｜雙軌隔離・零憑證・相容 TWQuant v2.2 / LocalSim・亮白／深空雙主題）.
+
+升級重點（套用 Feynman / Ada / Aurelius / Kahneman / Web-App 審查修正）：
+1. 嚴格雙軌隔離：本面板「純唯讀」，絕不存放券商 API Key、憑證或下單函式，絕不開啟 SQLite 帳本。
+2. 三格式原生相容：
+   - **TWQuant v2.2 Unified 原生格式**：`data/A.json`、`data/B.json`、`data/A.csv`、`data/B.csv`、`data/A.audit.json`、`data/B.audit.json`（分帳監控 A 台股 2330 ＋ B 微型臺指 TMF）。
+   - **TWQuant v2 多帳戶快照**：`data/status_<plan>.json` 與 `data/equity_<plan>.csv`。
+   - **LocalSim 舊版格式**：`state/live_status.json` 與 `logs/daily_rounds_reconcile.csv`。
+3. 防誤導與嚴格資料驗證：
+   - 採嚴格 JSON 解析（拒絕 `NaN`/`Infinity`），壞檔顯示「檔案損毀」而非誤導性 0 元。
+   - 心跳超過 60 秒明確標示「⚠️ 心跳逾時（不可視為正常交易）」；支援 `PENDING_EXIT` 跨日待平原合約與 `MISMATCH · <reason>` 對帳異常警示。
+   - 損益附「盈 +／虧 -／平 0」高對比文字前綴（不只靠紅綠區分），消除 `-0` 顯示異常。
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+try:
+    import pandas as pd
+except ImportError:  # pragma: no cover
+    pd = None  # type: ignore[assignment]
+
+try:
+    import streamlit as st
+except ImportError:  # pragma: no cover
+    st = None  # type: ignore[assignment]
+
+BASE_DIR = Path(__file__).resolve().parent
+TAIPEI_TZ = timezone(timedelta(hours=8))
+HEARTBEAT_STALE_SECONDS = 60
+
+GATE_LABELS = {
+    "OK": "風控正常",
+    "HALT": "手動／系統停機鎖定 (HALT)",
+    "PENDING": "跨日待平倉鎖定 (PENDING)",
+    "FEED": "連續 3 次行情異常鎖定 (FEED)",
+    "DAY": "單日虧損達 -2% 熔斷 (DAY)",
+    "WEEK": "單週虧損達 -5% 熔斷 (WEEK)",
+    "STREAK": "週內連虧 2 局鎖定 (STREAK)",
+}
+
+
+def strict_json_loads(text: str) -> Any:
+    """Strictly parse JSON, rejecting NaN / Infinity / -Infinity."""
+    def _reject(token: str) -> Any:
+        raise ValueError(f"Non-standard JSON constant not allowed: {token}")
+
+    return json.loads(text, parse_constant=_reject)
+
+
+def normalize_number(val: Any) -> float | None:
+    """Parse finite float and normalize -0.0 to 0.0; return None if invalid."""
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(f):
+        return None
+    return 0.0 if abs(f) < 1e-12 else f
+
+
+def format_signed_ntd(val: Any) -> tuple[str, str]:
+    """Return (accessible_text, css_class) with explicit 盈/虧/平 prefix and no -0."""
+    num = normalize_number(val)
+    if num is None:
+        return "★待核對", ""
+    rounded = round(num)
+    if rounded == 0:
+        return "平 0 元", ""
+    if rounded > 0:
+        return f"盈 +{rounded:,} 元", "sm-up"
+    return f"虧 -{abs(rounded):,} 元", "sm-dn"
+
+
+def classify_heartbeat(ts_str: str | None, now_dt: datetime | None = None) -> dict[str, Any]:
+    """Classify heartbeat freshness without ever claiming normal trading when stale."""
+    ref = now_dt or datetime.now(TAIPEI_TZ)
+    if not ts_str:
+        return {"status": "MISSING", "badge": "🔴 缺心跳時間", "stale": True, "age_s": None}
+    try:
+        dt = datetime.fromisoformat(str(ts_str))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=TAIPEI_TZ)
+        age_s = int((ref.astimezone(TAIPEI_TZ) - dt.astimezone(TAIPEI_TZ)).total_seconds())
+    except (ValueError, TypeError):
+        return {"status": "INVALID", "badge": "🔴 心跳格式異常", "stale": True, "age_s": None}
+
+    if age_s < -5:
+        return {"status": "FUTURE", "badge": f"🔵 未來時間（重播／時鐘差 {abs(age_s)}s）", "stale": True, "age_s": age_s}
+    if age_s > HEARTBEAT_STALE_SECONDS:
+        return {"status": "STALE", "badge": f"⚠️ 心跳逾時（{age_s}s 前，不可視為正常交易）", "stale": True, "age_s": age_s}
+    return {"status": "OK", "badge": f"🟢 正常（{age_s}s 前）", "stale": False, "age_s": age_s}
+
+
+def parse_v22_account_status(
+    plan: str,
+    status_text: str | None,
+    audit_text: str | None = None,
+    now_dt: datetime | None = None,
+) -> dict[str, Any]:
+    """Pure read-only parser for TWQuant v2.2 data/A.json & data/B.json (+ optional audit.json)."""
+    audit_obj: dict[str, Any] | None = None
+    if audit_text is not None:
+        try:
+            parsed_audit = strict_json_loads(audit_text)
+            audit_obj = parsed_audit if isinstance(parsed_audit, dict) else {"status": "INVALID"}
+        except Exception:
+            audit_obj = {"status": "CORRUPT"}
+
+    if status_text is None:
+        return {
+            "plan": plan,
+            "unavailable": True,
+            "reason": "MISSING_STATUS",
+            "audit": audit_obj,
+        }
+
+    try:
+        st_obj = strict_json_loads(status_text)
+        if not isinstance(st_obj, dict):
+            raise ValueError("status JSON must be an object")
+    except Exception as exc:
+        return {
+            "plan": plan,
+            "unavailable": True,
+            "reason": f"CORRUPT_STATUS ({type(exc).__name__})",
+            "audit": audit_obj,
+        }
+
+    hb = classify_heartbeat(st_obj.get("time"), now_dt=now_dt)
+    gate_code = str(st_obj.get("gate") or "")
+    event_code = str(st_obj.get("event") or "")
+    pending = st_obj.get("pending") if isinstance(st_obj.get("pending"), list) else []
+    today = st_obj.get("today") if isinstance(st_obj.get("today"), dict) else {}
+
+    day_net = normalize_number(st_obj.get("day_net"))
+    week_net = normalize_number(st_obj.get("week_net"))
+    mark = normalize_number(today.get("mark")) or 0.0
+
+    audit_label = "無對帳檔"
+    if audit_obj:
+        fm = audit_obj.get("first_mismatch")
+        if isinstance(fm, dict) and fm.get("reason"):
+            audit_label = f"{audit_obj.get('status', 'UNKNOWN')} · {fm['reason']}"
+        else:
+            audit_label = str(audit_obj.get("status", "UNKNOWN"))
+
+    return {
+        "plan": plan,
+        "unavailable": False,
+        "heartbeat": hb,
+        "time": str(st_obj.get("time") or "★待核對"),
+        "event": event_code or "★待核對",
+        "gate": gate_code or "★待核對",
+        "gate_label": GATE_LABELS.get(gate_code, gate_code or "★待核對"),
+        "locked": bool(st_obj.get("locked")) or (gate_code not in ("", "OK")),
+        "errors": int(normalize_number(st_obj.get("errors")) or 0),
+        "issue": str(st_obj.get("issue") or ""),
+        "session": str(st_obj.get("session") or "休市／無"),
+        "pending": [str(x) for x in pending],
+        "day_net": day_net,
+        "week_net": week_net,
+        "mark": mark,
+        "symbol": str(today.get("symbol") or ""),
+        "side": int(normalize_number(today.get("side")) or 0),
+        "entry": normalize_number(today.get("entry")),
+        "audit": audit_obj,
+        "audit_label": audit_label,
+    }
+
+
+def _is_dark_mode() -> bool:
+    try:
+        ud = st.session_state.get("user_data", {})
+        if isinstance(ud, dict):
+            return "深空曜石" in str(ud.get("ui_theme", ""))
+    except Exception:
+        pass
+    return False
+
+
+def _inject_sim_monitor_css() -> None:
+    dark = _is_dark_mode()
+    if dark:
+        c = {
+            "bg": "rgba(15, 23, 42, 0.86)", "sub": "#111C33", "bdr": "rgba(56, 189, 248, 0.26)",
+            "sbdr": "#1E293B", "tp": "#F8FAFC", "ts": "#CBD5E1", "tm": "#94A3B8",
+            "acc": "#38BDF8", "up": "#FCA5A5", "dn": "#6EE7B7", "sh": "0 4px 16px rgba(0,0,0,0.28)",
+        }
+    else:
+        c = {
+            "bg": "linear-gradient(135deg, #FFFFFF 0%, #F0F7FF 100%)", "sub": "#FFFFFF",
+            "bdr": "rgba(2, 132, 199, 0.26)", "sbdr": "#E2E8F0", "tp": "#0F172A", "ts": "#334155",
+            "tm": "#64748B", "acc": "#0284C7", "up": "#DC2626", "dn": "#059669", "sh": "0 4px 14px rgba(15,23,42,0.05)",
+        }
+    st.markdown(
+        f"""
+        <style>
+        .sm-hero {{
+            background: {c['bg']}; border: 1px solid {c['bdr']}; border-radius: 14px;
+            padding: 12px 14px; margin-bottom: 10px; box-shadow: {c['sh']};
+        }}
+        .sm-title {{ font-size: 0.98rem; font-weight: 800; color: {c['tp']}; }}
+        .sm-sub {{ font-size: 0.75rem; color: {c['ts']}; margin-top: 3px; line-height: 1.48; }}
+        .sm-grid {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }}
+        .sm-box {{
+            background: {c['sub']}; border: 1px solid {c['sbdr']}; border-radius: 12px;
+            padding: 9px 11px; box-shadow: {c['sh']};
+        }}
+        .sm-lbl {{ font-size: 0.72rem; color: {c['tm']}; font-weight: 600; }}
+        .sm-val {{ font-size: 1.02rem; font-weight: 800; color: {c['tp']}; margin-top: 2px; font-variant-numeric: tabular-nums; }}
+        .sm-meta {{ font-size: 0.72rem; color: {c['ts']}; margin-top: 2px; font-variant-numeric: tabular-nums; }}
+        .sm-up {{ color: {c['up']}; }}
+        .sm-dn {{ color: {c['dn']}; }}
+        @media (max-width: 400px) {{ .sm-grid {{ grid-template-columns: 1fr; }} }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def _auto_find_local_file(rel_candidates: list[str]) -> Path | None:
+    for rel in rel_candidates:
+        p = (BASE_DIR / rel).resolve()
+        if p.exists() and p.is_file():
+            return p
+    return None
+
+
+def _auto_find_v22_data_dir() -> Path | None:
+    for rel in (
+        "../TWQuant-v2.2/data",
+        "../TWQuant-v2.2-unified/data",
+        "../TWQuant-v2.1-RC2/data",
+        "../TWQuant/data",
+        "data",
+    ):
+        p = (BASE_DIR / rel).resolve()
+        if p.exists() and p.is_dir() and ((p / "A.json").exists() or (p / "B.json").exists()):
+            return p
+    return None
+
+
+def _render_v22_accounts(data_dir: Path) -> bool:
+    """唯讀渲染 TWQuant v2.2 原生 A/B 雙帳戶狀態（data/A.json, B.json, A.csv, B.csv, *.audit.json）."""
+    found_any = False
+    for plan, title in (("A", "A 帳戶｜台股 2330 模擬放空"), ("B", "B 帳戶｜微型臺指 TMF 日夜盤")):
+        sp = data_dir / f"{plan}.json"
+        ap = data_dir / f"{plan}.audit.json"
+        cp = data_dir / f"{plan}.csv"
+        if not sp.exists() and not cp.exists():
+            continue
+        found_any = True
+        status_txt = sp.read_text(encoding="utf-8") if sp.exists() else None
+        audit_txt = ap.read_text(encoding="utf-8") if ap.exists() else None
+        view = parse_v22_account_status(plan, status_txt, audit_txt)
+
+        st.markdown(f"#### 🤖 {title}")
+        if view["unavailable"]:
+            st.error(f"⚠️ 無法讀取 `{plan}.json`（{view['reason']}），請勿誤判為零獲利或空帳。")
+            continue
+
+        hb = view["heartbeat"]
+        if hb["stale"]:
+            st.warning(f"{hb['badge']} — 過期快照不可視為正常交易。")
+        if view["pending"]:
+            st.warning(f"🔒 跨日待平倉（PENDING_EXIT）：原時段 {', '.join(view['pending'])}")
+        if view["audit"] and view["audit"].get("status") == "MISMATCH":
+            st.error(f"🚨 盤後一致性稽核異常：`{view['audit_label']}`")
+
+        d_txt, d_cls = format_signed_ntd(view["day_net"])
+        w_txt, w_cls = format_signed_ntd(view["week_net"])
+        m_txt, m_cls = format_signed_ntd(view["mark"])
+        st.markdown(
+            f"""
+            <div class="sm-grid">
+                <div class="sm-box">
+                    <div class="sm-lbl">當日 / 當週已實現淨損益</div>
+                    <div class="sm-val {d_cls}">{d_txt}</div>
+                    <div class="sm-meta">單週：<span class="{w_cls}">{w_txt}</span> ｜ 浮動：<span class="{m_cls}">{m_txt}</span></div>
+                </div>
+                <div class="sm-box">
+                    <div class="sm-lbl">風控狀態 / 對帳稽核</div>
+                    <div class="sm-val">{view['gate_label']}</div>
+                    <div class="sm-meta">事件：{view['event']} ｜ 稽核：{view['audit_label']} ｜ {hb['badge']}</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        if cp.exists() and pd is not None:
+            try:
+                df_c = pd.read_csv(cp)
+                if not df_c.empty:
+                    st.dataframe(df_c.tail(20), use_container_width=True, hide_index=True)
+                    st.download_button(
+                        f"💾 下載 {plan} 帳戶對帳 CSV",
+                        data=df_c.to_csv(index=False).encode("utf-8-sig"),
+                        file_name=f"{plan}.csv",
+                        mime="text/csv",
+                        use_container_width=True,
+                        key=f"v116_v22_dl_{plan}",
+                    )
+            except Exception as exc:
+                st.warning(f"⚠️ `{cp.name}` 讀取失敗：{exc}")
+    return found_any
+
+
+def render_sim_monitor_panel_mode() -> None:
+    """渲染 V11.6.1 本機模擬自動交易唯讀監控面板（模組 43｜相容 TWQuant v2.2 與 LocalSim）."""
+    _inject_sim_monitor_css()
+
+    st.markdown(
+        """
+        <div class="sm-hero">
+            <div class="sm-title">🤖 本機模擬自動交易・唯讀監控面板（V11.6.1 模組 43）</div>
+            <div class="sm-sub">
+                🛡️ <b>嚴格雙軌隔離</b>：本網頁僅唯讀檢視 <code>TWQuant</code> 匯出之狀態與對帳檔，不存放任何券商憑證、不開啟 SQLite 亦不觸發實盤下單。任何模擬結果均不作為實單啟用依據。
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # 1. 優先偵測 TWQuant v2.2 原生 A/B 帳本輸出
+    v22_dir = _auto_find_v22_data_dir()
+    rendered_v22 = False
+    if v22_dir is not None:
+        st.caption(f"🟢 已自動連線 TWQuant v2.2 唯讀資料夾：`{v22_dir.name}/`")
+        rendered_v22 = _render_v22_accounts(v22_dir)
+        if rendered_v22:
+            st.divider()
+
+    # 2. 相容 LocalSim live_status.json / daily_rounds_reconcile.csv 與雲端手機上傳
+    local_status = _auto_find_local_file([
+        "state/live_status.json",
+        "../TWQuantAutoTrader/state/live_status.json",
+    ])
+    local_csv = _auto_find_local_file([
+        "logs/daily_rounds_reconcile.csv",
+        "../TWQuantAutoTrader/logs/daily_rounds_reconcile.csv",
+    ])
+
+    c_up1, c_up2 = st.columns(2)
+    with c_up1:
+        up_json = st.file_uploader("📂 上傳 A.json / B.json / live_status.json（選填）", type=["json"], key="v116_sm_up_json")
+    with c_up2:
+        up_csv = st.file_uploader("📂 上傳 A.csv / B.csv / daily_rounds_reconcile.csv（選填）", type=["csv"], key="v116_sm_up_csv")
+
+    status_data: dict[str, Any] | None = None
+    if up_json is not None:
+        try:
+            raw_text = up_json.read().decode("utf-8")
+            status_data = strict_json_loads(raw_text)
+            if not isinstance(status_data, dict):
+                raise ValueError("JSON 根節點必須為物件")
+        except Exception as exc:
+            st.error(f"⚠️ JSON 解析失敗（已拒絕損毀或含 NaN/Infinity 檔案）：{exc}")
+    elif local_status is not None:
+        try:
+            status_data = strict_json_loads(local_status.read_text(encoding="utf-8"))
+            st.caption(f"🟢 已自動連線本機唯讀狀態檔：`{local_status.name}`")
+        except Exception as exc:
+            st.error(f"⚠️ 本機狀態檔損毀（不顯示誤導性零獲利）：{exc}")
+            status_data = None
+
+    df_rounds: Any = None
+    if up_csv is not None and pd is not None:
+        try:
+            df_rounds = pd.read_csv(up_csv)
+        except Exception as exc:
+            st.error(f"CSV 解析失敗：{exc}")
+    elif local_csv is not None and pd is not None:
+        try:
+            df_rounds = pd.read_csv(local_csv)
+        except Exception:
+            df_rounds = None
+
+    if status_data is None and df_rounds is None and not rendered_v22:
+        st.info(
+            "💡 尚未偵測到本機 `data/A.json`、`data/B.json` 或 `state/live_status.json`。\n\n"
+            "• **本機檢視**：將本專案與 `TWQuant` 置於同層目錄，即可唯讀自動顯示 A/B 雙帳戶狀態。\n"
+            "• **雲端手機檢視**：點擊上方按鈕上傳 `A.json`、`B.json`、`live_status.json` 或對帳 CSV 即可即時呈現。"
+        )
+        return
+
+    # 若上傳的是 TWQuant v2.2 格式（含 plan + gate + time）
+    if status_data is not None and "plan" in status_data and "gate" in status_data:
+        view = parse_v22_account_status(str(status_data.get("plan", "?")), json.dumps(status_data))
+        hb = view["heartbeat"]
+        if hb["stale"]:
+            st.warning(f"{hb['badge']} — 過期快照不可視為正常交易。")
+        d_txt, d_cls = format_signed_ntd(view["day_net"])
+        w_txt, w_cls = format_signed_ntd(view["week_net"])
+        st.markdown(
+            f"""
+            <div class="sm-grid">
+                <div class="sm-box">
+                    <div class="sm-lbl">帳戶 {view['plan']} 當日 / 當週已實現</div>
+                    <div class="sm-val {d_cls}">{d_txt}</div>
+                    <div class="sm-meta">單週：<span class="{w_cls}">{w_txt}</span></div>
+                </div>
+                <div class="sm-box">
+                    <div class="sm-lbl">風控 / 心跳狀態</div>
+                    <div class="sm-val">{view['gate_label']}</div>
+                    <div class="sm-meta">事件：{view['event']} ｜ {hb['badge']}</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    elif status_data is not None:
+        act_cnt = int(normalize_number(status_data.get("active_rounds_count")) or 0)
+        cls_cnt = int(normalize_number(status_data.get("closed_rounds_count")) or 0)
+        tot_txt, pnl_cls = format_signed_ntd(status_data.get("total_net_pnl_ntd"))
+        upd_at = str(status_data.get("updated_at") or "★待核對")
+        mode_lbl = str((status_data.get("meta") or {}).get("mode", "local_sim"))
+        hb = classify_heartbeat(status_data.get("updated_at"))
+        if hb["stale"]:
+            st.warning(f"{hb['badge']} — 過期快照不可視為正常交易。")
+
+        st.markdown(
+            f"""
+            <div class="sm-grid">
+                <div class="sm-box">
+                    <div class="sm-lbl">模擬盤累計淨損益（扣費）</div>
+                    <div class="sm-val {pnl_cls}">{tot_txt}</div>
+                    <div class="sm-meta">模式：{mode_lbl}</div>
+                </div>
+                <div class="sm-box">
+                    <div class="sm-lbl">進行中 / 已完成局數</div>
+                    <div class="sm-val">{act_cnt} 局 / {cls_cnt} 局</div>
+                    <div class="sm-meta">更新：{upd_at[:19]}</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        active_list = status_data.get("active_rounds", [])
+        st.markdown("##### 📌 進行中模擬倉位（虛擬籃子即時狀態）")
+        if active_list and pd is not None:
+            st.dataframe(pd.DataFrame(active_list), use_container_width=True, hide_index=True)
+        else:
+            st.caption("目前空手（無進行中模擬持倉）。")
+
+    if df_rounds is not None and not df_rounds.empty:
+        st.markdown("##### 📋 每日模擬對帳明細（最近 20 局與一鍵下載）")
+        pnl_col = "net_pnl_ntd" if "net_pnl_ntd" in df_rounds.columns else ("net" if "net" in df_rounds.columns else None)
+        if pnl_col is not None:
+            wins = int((df_rounds[pnl_col] > 0).sum())
+            tot = len(df_rounds)
+            wr = (wins / tot * 100.0) if tot > 0 else 0.0
+            sum_txt, _ = format_signed_ntd(df_rounds[pnl_col].sum())
+            st.caption(f"共 **{tot}** 局 ｜ 勝率 **{wr:.1f}%**（{wins} 勝 / {tot - wins} 負）｜ 扣費合計 **{sum_txt}**")
+
+        st.dataframe(df_rounds.tail(20), use_container_width=True, hide_index=True)
+        st.download_button(
+            "💾 一鍵下載當日模擬對帳 CSV",
+            data=df_rounds.to_csv(index=False).encode("utf-8-sig"),
+            file_name="daily_rounds_reconcile.csv",
+            mime="text/csv",
+            use_container_width=True,
+            key="v116_sm_dl_csv",
+        )
