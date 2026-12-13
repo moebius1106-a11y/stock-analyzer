@@ -20,7 +20,23 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
-STALE_DAYS = 5  # 最後一根日 K 超過幾個日曆天視為過期（涵蓋週末與連假）
+STALE_DAYS = 5  # 無休市日曆的年份才使用：超過幾個日曆天視為過期
+STALE_TRADING_DAYS = 3  # V11.8.2：最新日 K 之後、今天之前缺漏超過幾個交易日才視為過期
+
+# V11.8.2：證交所 2026–2027 平日休市日（含「市場無交易，僅辦理結算交割」日）。
+# 來源：https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule?response=json&date=20260101
+#       https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule?response=json&date=20270101
+# 原版以日曆天判斷，春節連假期間（2026/02/17–23、2027/02/07–11）會誤報「資料過期」並暫停判讀。
+TW_MARKET_CLOSURES = frozenset({
+    "2026-01-01", "2026-02-12", "2026-02-13", "2026-02-16", "2026-02-17", "2026-02-18",
+    "2026-02-19", "2026-02-20", "2026-02-27", "2026-04-03", "2026-04-06", "2026-05-01",
+    "2026-06-19", "2026-09-25", "2026-09-28", "2026-10-09", "2026-10-26", "2026-12-25",
+    "2027-01-01", "2027-02-02", "2027-02-03", "2027-02-04", "2027-02-05", "2027-02-08",
+    "2027-02-09", "2027-02-10", "2027-03-01", "2027-04-05", "2027-04-06", "2027-04-30",
+    "2027-06-09", "2027-09-15", "2027-09-28", "2027-10-11", "2027-10-25", "2027-12-24",
+    "2027-12-31",
+})
+TW_CALENDAR_YEARS = frozenset({2026, 2027})
 
 try:
     import pandas as pd
@@ -694,10 +710,42 @@ def data_age_days(last_date: str, today: date | None = None) -> int | None:
     return ((today or datetime.now(TAIPEI_TZ).date()) - d).days
 
 
+def _is_tw_trading_day(d: date) -> bool:
+    return d.weekday() < 5 and d.isoformat() not in TW_MARKET_CLOSURES
+
+
+def missed_trading_days(last_date: str, today: date | None = None) -> int | None:
+    """V11.8.2：最新日 K 之後、今天之前（不含今天）缺漏的交易日數.
+
+    日期無效或任一端不在 TW_CALENDAR_YEARS 時回傳 None（由呼叫端改用日曆天規則）。
+    """
+    try:
+        last = date.fromisoformat(str(last_date)[:10])
+    except ValueError:
+        return None
+    ref = today or datetime.now(TAIPEI_TZ).date()
+    if last.year not in TW_CALENDAR_YEARS or ref.year not in TW_CALENDAR_YEARS:
+        return None
+    d, missed = last + timedelta(days=1), 0
+    while d < ref:
+        missed += _is_tw_trading_day(d)
+        d += timedelta(days=1)
+    return missed
+
+
 def is_date_stale(last_date: str, today: date | None = None) -> tuple[bool, int | None]:
-    """V11.8.1：日期無效、超過 STALE_DAYS 或為異常未來日期（age < -1）皆視為不可信。"""
+    """日期無效、異常未來日期（age < -1）或缺漏超過 STALE_TRADING_DAYS 個交易日皆視為不可信.
+
+    V11.8.2：有證交所日曆的年份改以「交易日」計算，連假不再誤判；
+    其他年份沿用 V11.8.1 的日曆天規則（超過 STALE_DAYS）。
+    """
     age = data_age_days(last_date, today=today)
-    return (age is None or age > STALE_DAYS or age < -1), age
+    if age is None or age < -1:
+        return True, age
+    missed = missed_trading_days(last_date, today=today)
+    if missed is None:
+        return age > STALE_DAYS, age
+    return missed > STALE_TRADING_DAYS, age
 
 
 # V11.8：快取 5 分鐘。原版每次勾選圖表項目都會重新抓一年日 K、三檔美股與 VIX。
@@ -746,8 +794,9 @@ def _render_plotly_chart(bars: list[dict[str, Any]], series: dict[str, list[Any]
             fig.add_trace(go.Scatter(x=dates, y=series["macd_sig"], name="訊號線", line=dict(color="#D97706", width=1.4)), row=idx, col=1)
             fig.add_trace(go.Bar(x=dates, y=series["macd_hist"], name="柱狀圖", marker_color="#94A3B8"), row=idx, col=1)
         elif key == "RSI":
-            # V11.8.1：避免深色主題下紫色對比偏低，改用高對比亮青色
-            fig.add_trace(go.Scatter(x=dates, y=series["rsi"], name="RSI", line=dict(color="#06B6D4", width=1.5)), row=idx, col=1)
+            # V11.8.2（dataviz 驗證）：V11.8.1 的亮青 #06B6D4 在預設亮色白底對比僅 2.43:1（< 3:1），
+            # 且深色超出亮度區間；#8B5CF6 白底 4.23:1、深色 4.46:1，兩種主題皆通過
+            fig.add_trace(go.Scatter(x=dates, y=series["rsi"], name="RSI", line=dict(color="#8B5CF6", width=1.5)), row=idx, col=1)
         elif key == "KD":
             # V11.8（dataviz）：紅／綠保留給漲跌語意，K／D 改用已驗證的分類色（藍、橘）
             fig.add_trace(go.Scatter(x=dates, y=series["k"], name="K值", line=dict(color="#0284C7", width=1.4)), row=idx, col=1)
@@ -759,17 +808,22 @@ def _render_plotly_chart(bars: list[dict[str, Any]], series: dict[str, list[Any]
         height=380 + 170 * len(sub_keys),
         xaxis_rangeslider_visible=False,
         template="plotly_dark" if dark else "plotly_white",
+        # V11.8.2：明確指定背景與文字色。深空曜石是自訂 CSS 深色，Streamlit 預設圖表主題仍是亮色，
+        # 原版在深色頁面上會出現一整塊白底圖表
+        paper_bgcolor="#0B1120" if dark else "#FFFFFF",
+        plot_bgcolor="#0B1120" if dark else "#FFFFFF",
+        font=dict(color="#E2E8F0" if dark else "#1E293B"),
         margin=dict(l=12, r=12, t=86, b=16),
         # V11.8（dataviz）：圖例移到頂端，貼近價格圖；原版在所有子圖最下方，距資料逾千像素
         legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0, xanchor="left", font=dict(size=11)),
     )
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, use_container_width=True, theme=None)  # V11.8.2：不讓 Streamlit 主題覆蓋深色設定
 
 
 def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -> None:
-    """渲染 V11.8.1 深度個股技術分析與風險決策輔助面板（模組 44）."""
+    """渲染 V11.8.2 深度個股技術分析與風險決策輔助面板（模組 44）."""
     dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
-    st.markdown("### 🔬 深度個股技術分析 × 葛蘭碧八大法則（V11.8.1 模組 44）")
+    st.markdown("### 🔬 深度個股技術分析 × 葛蘭碧八大法則（V11.8.2 模組 44）")
     st.caption("⚠️ 本系統僅提供技術面與市場風險輔助分析，所有內容皆由固定規則計算產生，不構成投資建議，亦不保證獲利；嚴守不做空、不放空、不當沖、零槓桿原則。")
 
     with st.form("v117_stock_analysis_form"):

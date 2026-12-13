@@ -4015,7 +4015,7 @@ st.markdown(
     <div class="v113-topbar">
         <div class="v113-brand">
             <span class="v113-brand-title">📊 股期決策站</span>
-            <span class="v113-ver-pill">V11.8</span>
+            <span class="v113-ver-pill">V11.8.2</span>
         </div>
         <div class="v113-live-tag">
             <span class="{_hdr_dot_cls}"></span>
