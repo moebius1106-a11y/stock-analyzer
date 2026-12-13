@@ -62,6 +62,19 @@ UPCOMING_MACRO_EVENTS: list[dict[str, str]] = [
     },
 ]
 
+def events_calendar_expired(now_dt: datetime | None = None) -> bool:
+    """V11.7：寫死的「下週事件」日曆在最後一個事件結束後即過期，不可再以「下週」呈現."""
+    ref = now_dt or datetime.now(TAIPEI_TZ)
+    last = max(datetime.strptime(ev["dt"], "%Y-%m-%d %H:%M").replace(tzinfo=TAIPEI_TZ) for ev in UPCOMING_MACRO_EVENTS)
+    return ref > last + timedelta(hours=12)
+
+
+def calendar_status_note(now_dt: datetime | None = None) -> str:
+    if events_calendar_expired(now_dt):
+        return f"⚠️ 事件日曆已過期（內容為 {WEEKLY_BASELINE_DATE} 週報整理），★待更新，請勿視為下週事件。"
+    return ""
+
+
 # 本週核心宏觀事實摘要（12/7–12/11 全球市場筆記整合）
 WEEKLY_MACRO_CONTEXT: dict[str, Any] = {
     "period": "2026/12/07 – 12/11",
@@ -387,7 +400,25 @@ def fetch_global_weekly_radar_snapshot() -> dict[str, Any]:
         tw_light = "🟢 綠燈常態控管（建議保留 25%～30% 防禦現金）"
         tw_rule = "跨市場波動受控，可依月線與 2.0×ATR 防守線分批布局具基本面支撐之權值與 AI 供應鏈。"
 
+    # V11.7：任何判讀若用到未取得即時值的基準價（12/11 收盤），一律明確標示，不可呈現為即時結論
+    live = {k: row["live_price"] is not None for k, row in by_key.items()}
+    stale_tag = f"（★待核對：部分即時報價未取得，以 {WEEKLY_BASELINE_DATE} 基準推估）"
+    if not live["SPX"] or not spx.get("daily_rets") or spx.get("week_pct") is None:
+        shock_diag += stale_tag
+    if not (live["TNX"] and live["WTI"]):
+        div_signal += stale_tag
+    if not (live["DXY"] and live["TNX"] and live["BTC"] and live["VIX"]):
+        flow_diag += stale_tag
+    if not live["SPX"]:
+        spx_guard = (f"⚪ 標普即時報價★待核對（{WEEKLY_BASELINE_DATE} 基準 {spx_px:,.1f}）", "acc")
+    if not live["BTC"]:
+        btc_guard = (f"⚪ BTC 即時報價★待核對（{WEEKLY_BASELINE_DATE} 基準 {btc_px:,.0f}）", "acc")
+    if not (live["VIX"] and live["SPX"] and live["JPY"]):
+        tw_light += stale_tag
+
     return {
+        "live": live,
+        "all_live": all(live.values()),
         "updated_at": datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M CST"),
         "bench_rows": bench_rows,
         "by_key": by_key,
@@ -413,31 +444,40 @@ def render_compact_weekly_radar_strip() -> None:
     spx_txt, spx_tone = snap["spx_guard"]
     btc_txt, btc_tone = snap["btc_guard"]
     vix_row = snap["by_key"]["VIX"]
-    vix_val = vix_row["live_price"] if vix_row["live_price"] is not None else vix_row["base"]
     jpy_row = snap["by_key"]["JPY"]
-    jpy_val = jpy_row["live_price"] if jpy_row["live_price"] is not None else jpy_row["base"]
+    # V11.7：即時值未取得時顯示 ★待核對，不再以 12/11 基準值冒充即時報價
+    vix_txt = f"{vix_row['live_price']:.1f}" if vix_row["live_price"] is not None else "★待核對"
+    jpy_txt = f"{jpy_row['live_price']:.1f}" if jpy_row["live_price"] is not None else "★待核對"
+    live = snap.get("live", {})
+    spx_val_txt = (f"{snap['spx_px']:,.1f} <span style=\"font-size:0.74rem;\">(距 7,000 {snap['spx_gap_7000']:+.2f}%)</span>"
+                   if live.get("SPX") else "★待核對")
+    btc_val_txt = (f"${snap['btc_px']:,.0f} <span style=\"font-size:0.74rem;\">(距 46,000 {snap['btc_gap_46k']:+.2f}%)</span>"
+                   if live.get("BTC") else "★待核對")
+    cal_note = calendar_status_note()
+    cal_html = (f"<b>{cal_note}</b>" if cal_note else
+                "<b>📆 下週三大高波動時點（台灣時間）</b>：12/16 (三) 21:30 美國零售銷售 ｜ 12/17 (四) 台灣／英國／歐洲央行 ｜ 12/18 (五) 日本央行 BOJ（1.25%→估1.5%）。")
 
     st.markdown(
         f"""
         <div class="mw-card">
             <div class="mw-hdr">
                 <span>📅 全球關鍵防線與下週三大事件雷達</span>
-                <span class="mw-pill mw-pill-wn">VIX {vix_val:.1f} · 日圓 {jpy_val:.1f}</span>
+                <span class="mw-pill mw-pill-wn">VIX {vix_txt} · 日圓 {jpy_txt}</span>
             </div>
             <div class="mw-grid-2">
                 <div class="mw-box">
                     <div class="mw-lbl">標普 500 關鍵防線 (7,000)</div>
-                    <div class="mw-val">{snap['spx_px']:,.1f} <span style="font-size:0.74rem;">({snap['spx_gap_7000']:+.2f}%)</span></div>
+                    <div class="mw-val">{spx_val_txt}</div>
                     <div class="mw-sub"><span class="mw-pill mw-pill-{spx_tone}">{spx_txt}</span></div>
                 </div>
                 <div class="mw-box">
                     <div class="mw-lbl">BTC 流動性防線 (46,000)</div>
-                    <div class="mw-val">${snap['btc_px']:,.0f} <span style="font-size:0.74rem;">({snap['btc_gap_46k']:+.2f}%)</span></div>
+                    <div class="mw-val">{btc_val_txt}</div>
                     <div class="mw-sub"><span class="mw-pill mw-pill-{btc_tone}">{btc_txt}</span></div>
                 </div>
             </div>
             <div class="mw-note">
-                <b>📆 下週三大高波動時點（台灣時間）</b>：12/16 (三) 21:30 美國零售銷售 ｜ 12/17 (四) 台灣／英國／歐洲央行 ｜ 12/18 (五) 日本央行 BOJ（1.25%→估1.5%）。<br>
+                {cal_html}<br>
                 <b>🛡️ 台股定調</b>：{snap['tw_light']}
             </div>
         </div>
@@ -542,6 +582,9 @@ def render_global_weekly_radar_panel() -> None:
     )
 
     # 4. 下週三大高衝擊事件日曆（台灣時間）
+    _cal_note = calendar_status_note()
+    if _cal_note:
+        st.warning(_cal_note)
     ev_html = []
     for ev in UPCOMING_MACRO_EVENTS:
         imp_cls = "mw-pill-up" if ev["impact"] == "極高" else "mw-pill-wn"

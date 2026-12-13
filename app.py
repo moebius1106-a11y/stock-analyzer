@@ -7,6 +7,7 @@ import numpy as np
 import altair as alt
 import requests
 import xml.etree.ElementTree as ET
+import html as _html
 import math
 import csv
 import logging
@@ -77,7 +78,29 @@ except Exception as _sm_exc:
     def render_sim_monitor_panel_mode(*args, **kwargs):
         st.error(f"⚠️ V11.6 模擬盤唯讀監控面板尚未載入，請確認 `sim_monitor_panel.py` 位於根目錄：{_SM_IMPORT_ERR}")
 
-import streamlit.components.v1 as components
+try:
+    from stock_analysis_v117 import render_stock_analysis_v117_mode
+except Exception as _sa117_exc:
+    _SA117_IMPORT_ERR = str(_sa117_exc)
+
+    def render_stock_analysis_v117_mode(*args, **kwargs):
+        st.error(f"⚠️ V11.7 深度個股分析模組尚未載入，請確認 `stock_analysis_v117.py` 位於根目錄：{_SA117_IMPORT_ERR}")
+
+
+
+def _run_hidden_script(script_html: str) -> None:
+    """V11.7：執行不可見的前端小腳本（自動刷新、保活心跳）。
+
+    `st.components.v1.html` 已標示 2026-06-01 後移除；requirements 允許任何 1.x 版，
+    Streamlit Cloud 重新部署時可能裝到已移除的版本，屆時整站無法啟動。
+    新版改用同源 srcdoc 的 `st.iframe`（高度最小 1px），舊版才退回 components.html。
+    """
+    if hasattr(st, "iframe"):
+        st.iframe(script_html, width=1, height=1)
+    else:  # Streamlit < 1.5x
+        import streamlit.components.v1 as _components
+        _components.html(script_html, height=0, width=0)
+
 from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
@@ -198,6 +221,17 @@ st.markdown("""
         background: #0284C7;
         animation: v113Pulse 2s infinite;
         flex-shrink: 0;
+    }
+    /* V11.7：行情未連線時改為靜止灰點，不再假裝 Live */
+    .v113-pulse-dot.v113-idle { background: #94A3B8 !important; animation: none !important; }
+    /* V11.7：尊重系統「減少動態效果」設定；鍵盤操作時保留清楚焦點框 */
+    @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+    }
+    button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible,
+    [role="tab"]:focus-visible, [role="radio"]:focus-visible {
+        outline: 2px solid #0284C7 !important;
+        outline-offset: 2px !important;
     }
 
     /* 單行戰情脈動條（零捲動首屏重點・純白高對比） */
@@ -979,27 +1013,37 @@ def get_auto_market_briefing(df_market_obj, df_sox_obj, forex_obj):
     rss_list = fetch_live_macro_rss("台股 OR 費半 OR 台積電 OR 聯準會 OR 外資")
     top_news = rss_list[0] if rss_list else None
 
-    tw_p = safe_float(df_market_obj.iloc[-1]['Close']) if df_market_obj is not None and not df_market_obj.empty else 0.0
-    tw_ma20 = safe_float(df_market_obj['MA20'].iloc[-1]) if df_market_obj is not None and not df_market_obj.empty else 0.0
-    sox_chg = 0.0
+    # V11.7：取不到即時資料時一律顯示 ★待核對，不再以 0 點、0.00% 或 32.00 代入
+    tw_txt, ma20_txt, tw_short = "★待核對", "★待核對", "★待核對"
+    if df_market_obj is not None and not df_market_obj.empty:
+        tw_p = safe_float(df_market_obj.iloc[-1]['Close'])
+        if tw_p > 0:
+            tw_txt, tw_short = f"{tw_p:,.2f}", f"{tw_p:,.0f}"
+        if 'MA20' in df_market_obj.columns:
+            tw_ma20 = safe_float(df_market_obj['MA20'].iloc[-1])
+            if tw_ma20 > 0:
+                ma20_txt = f"{tw_ma20:,.2f}"
+    sox_txt = "★待核對"
     if df_sox_obj is not None and len(df_sox_obj) >= 2:
         sox_chg = ((df_sox_obj['Close'].iloc[-1] - df_sox_obj['Close'].iloc[-2]) / (df_sox_obj['Close'].iloc[-2] + 1e-9)) * 100.0
+        sox_txt = f"{sox_chg:+.2f}%"
 
-    twd_r = forex_obj.get('twd_rate') or 32.0
+    twd_r = forex_obj.get('twd_rate') if isinstance(forex_obj, dict) else None
+    twd_txt = f"{twd_r:.2f}" if twd_r else "★待核對"
 
     if top_news:
         auto_title = f"🔥 即時焦點外電：{top_news['title'][:32]}..."
         auto_content = (
             f"【最新外電】**{top_news['title']}**（來源：{top_news['source']} ｜ {top_news['pub_date']}）\n\n"
-            f"📊 **即時盤勢連動**：加權指數報 **{tw_p:,.2f}** 點（月線 20MA 防守點：**{tw_ma20:,.2f}** 點），"
-            f"費半波動 **{sox_chg:+.2f}%**，美元兌新台幣報 **{twd_r:.2f}**。\n\n"
-            f"📌 **操作指引**：短線請緊盯開盤跳空幅度與分時 VWAP 均價線支撐，順勢操作，嚴格執行當日平倉紀律。"
+            f"📊 **即時盤勢連動**：加權指數報 **{tw_txt}** 點（月線 20MA 防守點：**{ma20_txt}** 點），"
+            f"費半波動 **{sox_txt}**，美元兌新台幣報 **{twd_txt}**。\n\n"
+            f"📌 **操作指引**：留意開盤跳空幅度與分時 VWAP 均價線支撐，嚴守停損與部位紀律（不建議追高、放空或當沖）。"
         )
     else:
-        auto_title = f"🔥 即時量化戰情：台股現報 {tw_p:,.0f} 點 vs 費半連動 ({sox_chg:+.2f}%)"
+        auto_title = f"🔥 即時量化戰情：台股現報 {tw_short} 點 vs 費半連動 ({sox_txt})"
         auto_content = (
-            f"加權指數目前報 **{tw_p:,.2f}** 點，月線 20MA 生命線位於 **{tw_ma20:,.2f}** 點。\n\n"
-            f"📌 **操作指引**：若守穩月線生命線，震盪後易有反彈；若跌破則嚴格控管曝險與當沖部位。"
+            f"加權指數目前報 **{tw_txt}** 點，月線 20MA 生命線位於 **{ma20_txt}** 點。\n\n"
+            f"📌 **操作指引**：若守穩月線生命線，震盪後易有反彈；若跌破則嚴格控管曝險與現金水位。"
         )
 
     return {
@@ -3962,16 +4006,20 @@ current_briefing = get_auto_market_briefing(df_market, df_sox, global_forex)
 
 # ----------------- V11.3 零捲動極簡頂欄・脈動條・兩層單手導航與系統中心 -----------------
 _now_hdr_str = datetime.now(TAIPEI_TZ).strftime("%H:%M")
+# V11.7：只有加權指數確實取得時才顯示閃爍 Live 燈，否則改為靜止灰點並標示待核對
+_hdr_live = df_market is not None and len(df_market) >= 2
+_hdr_dot_cls = "v113-pulse-dot" if _hdr_live else "v113-pulse-dot v113-idle"
+_hdr_status = _now_hdr_str if _hdr_live else f"{_now_hdr_str} · 行情★待核對"
 st.markdown(
     f"""
     <div class="v113-topbar">
         <div class="v113-brand">
             <span class="v113-brand-title">📊 股期決策站</span>
-            <span class="v113-ver-pill">V11.6</span>
+            <span class="v113-ver-pill">V11.8</span>
         </div>
         <div class="v113-live-tag">
-            <span class="v113-pulse-dot"></span>
-            <span>亮白科技終端 · {_now_hdr_str}</span>
+            <span class="{_hdr_dot_cls}"></span>
+            <span>亮白科技終端 · {_hdr_status}</span>
         </div>
     </div>
     """,
@@ -4006,17 +4054,12 @@ if df_tsm is not None and len(df_tsm) >= 2:
 _fx_val = global_forex.get("twd_rate") if isinstance(global_forex, dict) else None
 _fx_pill = f"台幣 <b>{_fx_val:.2f}</b>" if _fx_val else "台幣 ★待核對"
 
-st.markdown(
-    f"""
-    <div class="v113-ticker-pill">
-        <span class="v113-ticker-item">{_tw_pill}</span>
-        {_tsm_pill}
-        <span class="v113-ticker-item">{_us_pill}</span>
-        <span class="v113-ticker-item">{_fx_pill}</span>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+# V11.7：組成單行 HTML。舊版在 TSM 缺資料時留下空白縮排行，被 Markdown 誤判為程式碼區塊而把 HTML 原始碼印在首頁。
+_ticker_items = [f'<span class="v113-ticker-item">{_tw_pill}</span>']
+if _tsm_pill:
+    _ticker_items.append(_tsm_pill)
+_ticker_items += [f'<span class="v113-ticker-item">{_us_pill}</span>', f'<span class="v113-ticker-item">{_fx_pill}</span>']
+st.markdown('<div class="v113-ticker-pill">' + "".join(_ticker_items) + "</div>", unsafe_allow_html=True)
 
 # === V11.5 置頂單手直達導航列（『⚡ 一鍵戰報』緊鄰『📡 即時』置頂，按下去立即產出全 67 檔戰報） ===
 _NAV_GROUPS = {
@@ -4030,6 +4073,7 @@ _NAV_GROUPS = {
     ],
     "🔍 診斷": [
         ("🇹🇼 台股診斷", "tw_stock"),
+        ("🔬 十大指標×葛蘭碧", "stock_analysis_v117"),
         ("🇺🇸 美股診斷", "us_stock"),
         ("📊 ETF 專區", "etf"),
         ("⚡ 台灣期貨", "tw_futures"),
@@ -4127,16 +4171,20 @@ else:
 
 # 單一美股與焦點外電抽屜（預設收合，釋放首屏空間且絕不巢狀 Expander）
 with st.expander("🌐 美股夜盤・全球週報防線・次日機率預測（點擊展開）", expanded=False):
-    _brief_html_body = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", str(current_briefing['content'])).replace(chr(10), "<br>")
+    # V11.7：外電標題等外來文字一律先跳脫，再套用 **粗體**，避免外部 HTML 混入頁面
+    _brief_html_body = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", _html.escape(str(current_briefing['content']))).replace(chr(10), "<br>")
+    _brief_title_safe = _html.escape(str(current_briefing['title']))
+    _brief_author_safe = _html.escape(str(current_briefing.get('author', '')))
+    _brief_time_safe = _html.escape(str(current_briefing.get('updated_at', '')))
     st.markdown(
         f"""
         <div class="macro-alert-card">
             <div style="margin-bottom:0.28rem;">
-                <b style="color:#FF4D4F; font-size:0.95rem;">{current_briefing['title']}</b>
+                <b style="color:#FF4D4F; font-size:0.95rem;">{_brief_title_safe}</b>
             </div>
             <div style="font-size:0.86rem; opacity:0.95;">{_brief_html_body}</div>
             <div style="font-size:0.74rem; opacity:0.72; margin-top:0.35rem; text-align:right;">
-                {current_briefing['author']} ｜ {current_briefing['updated_at']}
+                {_brief_author_safe} ｜ {_brief_time_safe}
             </div>
         </div>
         """,
@@ -5026,6 +5074,8 @@ elif st.session_state.main_mode == "events":
         try:
             admin_env_key = str(st.secrets.get("ADMIN_PIN", "")).strip()
         except Exception:
+            admin_env_key = ""
+        if not admin_env_key:
             admin_env_key = os.environ.get("ADMIN_PIN", "").strip()
 
         b_admin_in = st.text_input(
@@ -5047,16 +5097,20 @@ elif st.session_state.main_mode == "events":
                     st.rerun()
         with b_btn2:
             if st.button("🤖 結合即時指標生成草稿", use_container_width=True, key="btn_auto_synth_brief"):
-                tw_p = safe_float(df_market.iloc[-1]['Close']) if (df_market is not None and not df_market.empty) else 0.0
-                tw_ma20 = safe_float(df_market['MA20'].iloc[-1], tw_p) if (df_market is not None and not df_market.empty) else 0.0
-                sox_chg = ((safe_float(df_sox['Close'].iloc[-1]) - safe_float(df_sox['Close'].iloc[-2])) / (safe_float(df_sox['Close'].iloc[-2]) + 1e-9) * 100.0) if (df_sox is not None and len(df_sox) >= 2) else 0.0
-                synth_title = f"🔥 即時量化戰情：台股現報 {tw_p:,.0f} 點 vs 費半連動 ({sox_chg:+.2f}%) 關鍵位階解析"
+                # V11.7：草稿同樣不以 0 點或 32.00 代入缺失資料，並移除當沖劇本（與全站「不建議當沖」紅線一致）
+                _has_tw = df_market is not None and not df_market.empty and safe_float(df_market.iloc[-1]['Close']) > 0
+                tw_txt = f"{safe_float(df_market.iloc[-1]['Close']):,.2f}" if _has_tw else "★待核對"
+                ma20_txt = (f"{safe_float(df_market['MA20'].iloc[-1]):,.2f}" if _has_tw and 'MA20' in df_market.columns and safe_float(df_market['MA20'].iloc[-1]) > 0 else "★待核對")
+                sox_txt = (f"{((safe_float(df_sox['Close'].iloc[-1]) - safe_float(df_sox['Close'].iloc[-2])) / (safe_float(df_sox['Close'].iloc[-2]) + 1e-9) * 100.0):+.2f}%" if (df_sox is not None and len(df_sox) >= 2) else "★待核對")
+                _twd = global_forex.get('twd_rate') if isinstance(global_forex, dict) else None
+                twd_txt = f"{_twd:.2f}" if _twd else "★待核對"
+                synth_title = f"🔥 即時量化戰情：台股現報 {tw_txt} 點 vs 費半連動 ({sox_txt}) 關鍵位階解析"
                 synth_body = (
-                    f"台股加權指數目前位於 {tw_p:,.2f} 點（月線 20MA 支撐/壓力位階：{tw_ma20:,.2f} 點），"
-                    f"美股費城半導體指數近期變動 {sox_chg:+.2f}%，新台幣匯率現報 {global_forex.get('twd_rate') or 32.0:.2f}。\n\n"
+                    f"台股加權指數目前位於 {tw_txt} 點（月線 20MA 支撐/壓力位階：{ma20_txt} 點），"
+                    f"美股費城半導體指數近期變動 {sox_txt}，新台幣匯率現報 {twd_txt}。\n\n"
                     f"📌 **關鍵總經與操作劇本**：\n"
-                    f"• 緊盯外資買賣超與台指期夜盤動態，若守穩 {tw_ma20:,.0f} 點生命線，洗盤後易有反彈。\n"
-                    f"• 當沖嚴守 ORB 與 VWAP 均價線紀律，尾盤 13:20 前無條件平倉。"
+                    f"• 緊盯外資買賣超與台指期夜盤動態，若守穩月線生命線（{ma20_txt}），洗盤後易有反彈。\n"
+                    f"• 嚴守停損與部位紀律，不追高、不放空、不當沖，缺失數據一律以 ★待核對 處理。"
                 )
                 save_market_briefing(synth_title, synth_body, "系統策略中心", is_manual=True, force_local=True)
                 st.success("已產生預覽草稿（僅供個人畫面觀看，尚未發布至全域）")
@@ -5064,6 +5118,10 @@ elif st.session_state.main_mode == "events":
                 st.rerun()
         with b_btn3:
             if st.button("🔄 恢復全自動同步外電", use_container_width=True, key="btn_reset_auto_brief"):
+                # V11.7：刪除全站置頂戰情與發布相同，部署環境設有 ADMIN_PIN 時必須驗證
+                if admin_env_key and b_admin_in.strip() != admin_env_key:
+                    st.error("🚫 需輸入正確的管理員發布通行碼，才能清除全站置頂戰情。")
+                    st.stop()
                 if os.path.exists(BRIEFING_FILE):
                     try:
                         os.remove(BRIEFING_FILE)
@@ -5189,9 +5247,13 @@ elif st.session_state.main_mode == "daily_warroom_report":
 elif st.session_state.main_mode == "sim_monitor":
     render_sim_monitor_panel_mode()
 
+# ================= 模式 16：🔬 V11.7 深度個股技術分析 × 葛蘭碧八大法則 =================
+elif st.session_state.main_mode == "stock_analysis_v117":
+    render_stock_analysis_v117_mode(stock_names=GLOBAL_STOCK_NAMES)
+
 # 盤中 30 秒非阻塞式自動刷新控制器 (僅在即時看盤室且勾選時啟動前端計時，不阻塞 Python 執行緒)
 if auto_refresh and st.session_state.get("main_mode") == "live_watch":
-    components.html(
+    _run_hidden_script(
         """
         <script>
         (function() {
@@ -5208,16 +5270,14 @@ if auto_refresh and st.session_state.get("main_mode") == "live_watch":
             }, 30000);
         })();
         </script>
-        """,
-        height=0,
-        width=0
+        """
     )
 
 
 # ================= 全天候雙重防休眠保活引擎 (Session WebSocket + Health Ping) =================
 def _render_keep_alive_heartbeat() -> None:
     st.session_state["_keep_alive_ts"] = datetime.now(TAIPEI_TZ).strftime("%H:%M:%S")
-    components.html(
+    _run_hidden_script(
         """
         <script>
         (function() {
@@ -5231,9 +5291,7 @@ def _render_keep_alive_heartbeat() -> None:
             }
         })();
         </script>
-        """,
-        height=0,
-        width=0,
+        """
     )
 
 
