@@ -1,6 +1,6 @@
 """本機／伺服器端可選用之 24/7 Streamlit 防休眠守護腳本.
 
-除了雲端 GitHub Actions (.github/workflows/keep_alive.yml) 每 25 分鐘自動喚醒外，
+除了雲端 GitHub Actions (.github/workflows/keep_alive.yml) 每 4 小時自動喚醒外，
 若您希望在本機電腦背景額外雙重守護線上站台永不休眠，可直接執行：
     python keep_alive_daemon.py
 單次立即測試喚醒則執行：
@@ -34,7 +34,7 @@ def ping_streamlit_app(app_url: str) -> bool:
             r_health = requests.get(f"{base}/_stcore/health", headers=headers, timeout=15)
         health_txt = r_health.text.strip()[:40]
         is_awake = r_health.text.strip().lower() == "ok"
-        ok = (r_main.status_code == 200) and (r_health.status_code == 200)
+        ok = (r_main.status_code == 200) and (r_health.status_code == 200) and is_awake
         now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         print(
             f"[{now_s}] KeepAlive Ping -> main={r_main.status_code}, "

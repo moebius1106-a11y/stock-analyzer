@@ -64,7 +64,7 @@ SECTOR_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
     ("晶圓代工", [("2330.TW", "2330 台積電"), ("2303.TW", "2303 聯電")]),
     ("AI 伺服器", [("2317.TW", "2317 鴻海"), ("2382.TW", "2382 廣達"), ("3231.TW", "3231 緯創")]),
     ("IC 設計", [("2454.TW", "2454 聯發科"), ("2379.TW", "2379 瑞昱"), ("3034.TW", "3034 聯詠")]),
-    ("散熱電源", [("2308.TW", "2308 台達電"), ("3017.TW", "3017 奇鋐"), ("3324.TW", "3324 雙鴻")]),
+    ("散熱電源", [("2308.TW", "2308 台達電"), ("3017.TW", "3017 奇鋐"), ("3324.TWO", "3324 雙鴻")]),
     ("重電能源", [("1519.TW", "1519 華城"), ("1513.TW", "1513 中興電")]),
     ("航運族群", [("2603.TW", "2603 長榮"), ("2609.TW", "2609 陽明"), ("2615.TW", "2615 萬海")]),
     ("金控權值", [("2881.TW", "2881 富邦金"), ("2882.TW", "2882 國泰金"), ("2891.TW", "2891 中信金")]),
@@ -1468,7 +1468,7 @@ def _render_hero_radar_card(
     status_label: str = "",
     is_live_auto: bool = False,
 ) -> None:
-    code = str(symbol_info.get("code", "")).replace(".TW", "").replace(".TWO", "").strip()
+    code = str(symbol_info.get("code", "")).removesuffix(".TWO").removesuffix(".TW").strip()
     name = str(symbol_info.get("name", code))
     live_price = symbol_info.get("price")
     pct = symbol_info.get("pct_change")
@@ -1933,7 +1933,7 @@ def _render_sector_heatmap(sectors: list[dict]) -> None:
 # 四、 即時與盤後真實資料管線（TWSE T86 / yfinance 日線與 .TWO 備援）
 # ==============================================================================
 def _clean_code(ticker: str) -> str:
-    return str(ticker or "").strip().upper().replace(".TW", "").replace(".TWO", "")
+    return str(ticker or "").strip().upper().removesuffix(".TWO").removesuffix(".TW")
 
 
 def _to_yf_ticker(code: str, stock_names: dict[str, str]) -> str:
@@ -2258,11 +2258,17 @@ def render_mobile_chip_hub_mode(
     _init_mobile_state(default_code=default_code, initial_watchlist=initial_wl)
 
     # 頂部精簡操作列：輸入代號 ＋ 切換
+    # V11.8.3：輸入框顯示後不得再改寫它綁定的狀態（StreamlitWidgetAlreadyInstantiatedError）。
+    # 自選籌碼卡點選時只寫入 mc_pending_quick_code，於下一輪、輸入框建立「之前」才套用。
+    _pending_code = st.session_state.pop("mc_pending_quick_code", None)
+    if _pending_code:
+        st.session_state["mc_quick_code_input"] = _pending_code
+    elif "mc_quick_code_input" not in st.session_state:
+        st.session_state["mc_quick_code_input"] = st.session_state["mc_selected_code"]
     c_in, c_btn = st.columns([1.4, 1.0])
     with c_in:
         custom_in = st.text_input(
             "台股代號",
-            value=st.session_state["mc_selected_code"],
             key="mc_quick_code_input",
             label_visibility="collapsed",
             placeholder="輸入台股代號如 2330",
@@ -2483,7 +2489,7 @@ def render_mobile_chip_hub_mode(
             )
             if picked and picked != sel_code:
                 st.session_state["mc_selected_code"] = picked
-                st.session_state["mc_quick_code_input"] = picked
+                st.session_state["mc_pending_quick_code"] = picked  # V11.8.3：延後到輸入框建立前套用
                 st.rerun()
 
         with tab_sec:
