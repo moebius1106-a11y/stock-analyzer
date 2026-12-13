@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+from html import escape
 import math
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -50,7 +51,21 @@ def strict_json_loads(text: str) -> Any:
     def _reject(token: str) -> Any:
         raise ValueError(f"Non-standard JSON constant not allowed: {token}")
 
-    return json.loads(text, parse_constant=_reject)
+    def _number(token):
+        value = float(token)
+        return value if math.isfinite(value) else _reject(token)
+
+    def _unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("Duplicate JSON field")
+        return obj
+
+    obj = json.loads(text.lstrip("\ufeff"), parse_constant=_reject, parse_float=_number,
+                     object_pairs_hook=_unique)
+    if not isinstance(obj, dict):
+        raise ValueError("Expected a JSON object")
+    return obj
 
 
 def normalize_number(val: Any) -> float | None:
@@ -59,7 +74,7 @@ def normalize_number(val: Any) -> float | None:
         return None
     try:
         f = float(val)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(f):
         return None
@@ -71,12 +86,13 @@ def format_signed_ntd(val: Any) -> tuple[str, str]:
     num = normalize_number(val)
     if num is None:
         return "★待核對", ""
-    rounded = round(num)
+    rounded = round(num, 2)
     if rounded == 0:
         return "平 0 元", ""
+    amount = f"{abs(rounded):,.2f}" if not rounded.is_integer() else f"{int(abs(rounded)):,}"
     if rounded > 0:
-        return f"盈 +{rounded:,} 元", "sm-up"
-    return f"虧 -{abs(rounded):,} 元", "sm-dn"
+        return f"盈 +{amount} 元", "sm-up"
+    return f"虧 -{amount} 元", "sm-dn"
 
 
 def classify_heartbeat(ts_str: str | None, now_dt: datetime | None = None) -> dict[str, Any]:
@@ -124,8 +140,14 @@ def parse_v22_account_status(
 
     try:
         st_obj = strict_json_loads(status_text)
-        if not isinstance(st_obj, dict):
-            raise ValueError("status JSON must be an object")
+        if plan not in ("A", "B") or st_obj.get("plan", plan) != plan:
+            raise ValueError("Unexpected account")
+        if not isinstance(st_obj.get("locked", False), bool):
+            raise ValueError("Invalid lock")
+        if not isinstance(st_obj.get("today", {}), dict) or not isinstance(st_obj.get("pending", []), list):
+            raise ValueError("Invalid snapshot")
+        if not st_obj.get("gate") or not st_obj.get("time"):
+            raise ValueError("Incomplete heartbeat")
     except Exception as exc:
         return {
             "plan": plan,
@@ -142,7 +164,9 @@ def parse_v22_account_status(
 
     day_net = normalize_number(st_obj.get("day_net"))
     week_net = normalize_number(st_obj.get("week_net"))
-    mark = normalize_number(today.get("mark")) or 0.0
+    mark = normalize_number(today.get("mark"))
+    if "mark" not in today and not today.get("side") and not pending:
+        mark = 0.0
 
     audit_label = "無對帳檔"
     if audit_obj:
@@ -152,6 +176,17 @@ def parse_v22_account_status(
         else:
             audit_label = str(audit_obj.get("status", "UNKNOWN"))
 
+    locked = bool(st_obj.get("locked")) or bool(pending) or gate_code != "OK"
+    gate_label = GATE_LABELS.get(gate_code, gate_code or "★待核對")
+    if gate_code == "OK":
+        if locked:
+            gate_label = "已鎖定，請核對狀態"
+        elif hb["stale"]:
+            gate_label = "心跳異常，風控待核對"
+        elif audit_obj and audit_obj.get("status") not in ("MATCH", "EMPTY"):
+            gate_label = "對帳異常，風控待核對"
+        elif st_obj.get("issue") or st_obj.get("errors"):
+            gate_label = "有告警，請核對行情"
     return {
         "plan": plan,
         "unavailable": False,
@@ -159,8 +194,8 @@ def parse_v22_account_status(
         "time": str(st_obj.get("time") or "★待核對"),
         "event": event_code or "★待核對",
         "gate": gate_code or "★待核對",
-        "gate_label": GATE_LABELS.get(gate_code, gate_code or "★待核對"),
-        "locked": bool(st_obj.get("locked")) or (gate_code not in ("", "OK")),
+        "gate_label": gate_label,
+        "locked": locked,
         "errors": int(normalize_number(st_obj.get("errors")) or 0),
         "issue": str(st_obj.get("issue") or ""),
         "session": str(st_obj.get("session") or "休市／無"),
@@ -202,6 +237,29 @@ def round_stats(df: Any, pnl_col: str) -> dict[str, Any]:
         "net": float(finite.sum()) if len(finite) else None,
         "skipped": int(len(df) - len(finite)),
     }
+
+
+def valid_legacy(data):
+    if not isinstance(data, dict) or not isinstance(data.get("meta", {}), dict):
+        return False
+    active = data.get("active_rounds", [])
+    if not isinstance(active, list) or not all(isinstance(item, dict) for item in active):
+        return False
+    counts = [normalize_number(data.get(k)) for k in ("active_rounds_count", "closed_rounds_count")]
+    return (all(v is not None and v.is_integer() and v >= 0 for v in counts)
+            and counts[0] == len(active) and normalize_number(data.get("total_net_pnl_ntd")) is not None)
+
+
+def csv_download(df):
+    """Keep numbers numeric while exporting user text as plain spreadsheet cells."""
+    def plain(value):
+        if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+            if normalize_number(value) is None:
+                return "'" + value
+        return value
+    clean = df.map(plain)
+    clean.columns = [plain(col) for col in clean.columns]
+    return clean.to_csv(index=False).encode("utf-8-sig")
 
 
 def _read_text_or_error(path: Path) -> tuple[str | None, str | None]:
@@ -275,10 +333,12 @@ def _auto_find_local_file(rel_candidates: list[str]) -> Path | None:
 
 def _auto_find_v22_data_dir() -> Path | None:
     for rel in (
+        "../TWQuant/data",
+        "../TWQuant-v2.4-RC/data",
+        "../TWQuant-v2.3-RC/data",
         "../TWQuant-v2.2/data",
         "../TWQuant-v2.2-unified/data",
         "../TWQuant-v2.1-RC2/data",
-        "../TWQuant/data",
         "data",
     ):
         p = (BASE_DIR / rel).resolve()
@@ -316,7 +376,7 @@ def _render_v22_accounts(data_dir: Path) -> bool:
         if view["pending"]:
             st.warning(f"🔒 跨日待平倉（PENDING_EXIT）：原時段 {', '.join(view['pending'])}")
         if view["audit"] and view["audit"].get("status") == "MISMATCH":
-            st.error(f"🚨 盤後一致性稽核異常：`{view['audit_label']}`")
+            st.error(f"🚨 盤後一致性稽核異常：`{escape(view['audit_label'])}`")
 
         d_txt, d_cls = format_signed_ntd(view["day_net"])
         w_txt, w_cls = format_signed_ntd(view["week_net"])
@@ -331,8 +391,8 @@ def _render_v22_accounts(data_dir: Path) -> bool:
                 </div>
                 <div class="sm-box">
                     <div class="sm-lbl">風控狀態 / 對帳稽核</div>
-                    <div class="sm-val">{view['gate_label']}</div>
-                    <div class="sm-meta">事件：{view['event']} ｜ 稽核：{view['audit_label']} ｜ {hb['badge']}</div>
+                    <div class="sm-val">{escape(view['gate_label'])}</div>
+                    <div class="sm-meta">事件：{escape(view['event'])} ｜ 稽核：{escape(view['audit_label'])} ｜ {hb['badge']}</div>
                 </div>
             </div>
             """,
@@ -346,7 +406,7 @@ def _render_v22_accounts(data_dir: Path) -> bool:
                     st.dataframe(df_c.tail(20), use_container_width=True, hide_index=True)
                     st.download_button(
                         f"💾 下載 {plan} 帳戶對帳 CSV",
-                        data=df_c.to_csv(index=False).encode("utf-8-sig"),
+                        data=csv_download(df_c),
                         file_name=f"{plan}.csv",
                         mime="text/csv",
                         use_container_width=True,
@@ -364,7 +424,7 @@ def render_sim_monitor_panel_mode() -> None:
     st.markdown(
         """
         <div class="sm-hero">
-            <div class="sm-title">🤖 本機模擬自動交易・唯讀監控面板（V11.6.1 模組 43）</div>
+            <div class="sm-title">🤖 本機模擬自動交易・唯讀監控面板（V11.8.2 模組 43）</div>
             <div class="sm-sub">
                 🛡️ <b>嚴格雙軌隔離</b>：本網頁僅唯讀檢視 <code>TWQuant</code> 匯出之狀態與對帳檔，不存放任何券商憑證、不開啟 SQLite 亦不觸發實盤下單。任何模擬結果均不作為實單啟用依據。
             </div>
@@ -377,7 +437,7 @@ def render_sim_monitor_panel_mode() -> None:
     v22_dir = _auto_find_v22_data_dir()
     rendered_v22 = False
     if v22_dir is not None:
-        st.caption(f"🟢 已自動連線 TWQuant v2.2 唯讀資料夾：`{v22_dir.name}/`")
+        st.caption(f"🟢 已自動連線 TWQuant 唯讀資料夾：`{v22_dir.parent.name}/data/`")
         rendered_v22 = _render_v22_accounts(v22_dir)
         if rendered_v22:
             st.divider()
@@ -401,11 +461,12 @@ def render_sim_monitor_panel_mode() -> None:
     status_data: dict[str, Any] | None = None
     if up_json is not None:
         try:
-            raw_text = up_json.read().decode("utf-8")
+            raw_text = up_json.getvalue().decode("utf-8-sig")
             status_data = strict_json_loads(raw_text)
             if not isinstance(status_data, dict):
                 raise ValueError("JSON 根節點必須為物件")
         except Exception as exc:
+            status_data = None
             st.error(f"⚠️ JSON 解析失敗（已拒絕損毀或含 NaN/Infinity 檔案）：{exc}")
     elif local_status is not None:
         try:
@@ -418,6 +479,7 @@ def render_sim_monitor_panel_mode() -> None:
     df_rounds: Any = None
     if up_csv is not None and pd is not None:
         try:
+            up_csv.seek(0)
             df_rounds = pd.read_csv(up_csv)
         except Exception as exc:
             st.error(f"CSV 解析失敗：{exc}")
@@ -436,8 +498,11 @@ def render_sim_monitor_panel_mode() -> None:
         return
 
     # 若上傳的是 TWQuant v2.2 格式（含 plan + gate + time）
-    if status_data is not None and "plan" in status_data and "gate" in status_data:
+    if status_data is not None and ("plan" in status_data or "gate" in status_data):
         view = parse_v22_account_status(str(status_data.get("plan", "?")), json.dumps(status_data))
+        if view["unavailable"]:
+            st.error("狀態格式異常，請核對帳戶與欄位。")
+            return
         hb = view["heartbeat"]
         if hb["stale"]:
             st.warning(f"{hb['badge']} — 過期快照不可視為正常交易。")
@@ -447,20 +512,23 @@ def render_sim_monitor_panel_mode() -> None:
             f"""
             <div class="sm-grid">
                 <div class="sm-box">
-                    <div class="sm-lbl">帳戶 {view['plan']} 當日 / 當週已實現</div>
+                    <div class="sm-lbl">帳戶 {escape(view['plan'])} 當日 / 當週已實現</div>
                     <div class="sm-val {d_cls}">{d_txt}</div>
                     <div class="sm-meta">單週：<span class="{w_cls}">{w_txt}</span></div>
                 </div>
                 <div class="sm-box">
                     <div class="sm-lbl">風控 / 心跳狀態</div>
-                    <div class="sm-val">{view['gate_label']}</div>
-                    <div class="sm-meta">事件：{view['event']} ｜ {hb['badge']}</div>
+                    <div class="sm-val">{escape(view['gate_label'])}</div>
+                    <div class="sm-meta">事件：{escape(view['event'])} ｜ {hb['badge']}</div>
                 </div>
             </div>
             """,
             unsafe_allow_html=True,
         )
     elif status_data is not None:
+        if not valid_legacy(status_data):
+            st.error("無法辨識模擬狀態或欄位異常，請確認來源。")
+            return
         act_cnt = int(normalize_number(status_data.get("active_rounds_count")) or 0)
         cls_cnt = int(normalize_number(status_data.get("closed_rounds_count")) or 0)
         tot_txt, pnl_cls = format_signed_ntd(status_data.get("total_net_pnl_ntd"))
@@ -476,12 +544,12 @@ def render_sim_monitor_panel_mode() -> None:
                 <div class="sm-box">
                     <div class="sm-lbl">模擬盤累計淨損益（扣費）</div>
                     <div class="sm-val {pnl_cls}">{tot_txt}</div>
-                    <div class="sm-meta">模式：{mode_lbl}</div>
+                    <div class="sm-meta">模式：{escape(mode_lbl)}</div>
                 </div>
                 <div class="sm-box">
                     <div class="sm-lbl">進行中 / 已完成局數</div>
                     <div class="sm-val">{act_cnt} 局 / {cls_cnt} 局</div>
-                    <div class="sm-meta">更新：{upd_at[:19]}</div>
+                    <div class="sm-meta">更新：{escape(upd_at[:19])}</div>
                 </div>
             </div>
             """,
@@ -514,7 +582,7 @@ def render_sim_monitor_panel_mode() -> None:
         st.dataframe(df_rounds.tail(20), use_container_width=True, hide_index=True)
         st.download_button(
             "💾 一鍵下載當日模擬對帳 CSV",
-            data=df_rounds.to_csv(index=False).encode("utf-8-sig"),
+            data=csv_download(df_rounds),
             file_name="daily_rounds_reconcile.csv",
             mime="text/csv",
             use_container_width=True,

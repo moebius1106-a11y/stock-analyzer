@@ -447,7 +447,7 @@ def next_day_forecast_fragment(us_data: list[dict] | None = None, tw_base_index:
         bundle = _fetch_and_train_ridge_model()
     except Exception as data_err:
         logging.warning(f"Failed to fetch and train model: {data_err}")
-        st.error(f"❌ 歷史訓練資料抓取與對齊失敗：{data_err}")
+        st.warning("歷史行情不足或無法對齊，本次暫停次日預測（★待核對）。")
         return
 
     if not bundle or not bundle.get("model"):

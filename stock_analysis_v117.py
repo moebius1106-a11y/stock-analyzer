@@ -3,7 +3,7 @@
 完整收錄 6 大核心分析引擎（純函式計算核心，支援零外部依賴離線單元測試）：
 1. 十大技術指標評分與衝突偵測（SMA 20/60、MACD、ADX/DI、RSI、KD、CCI、BBANDS、ATR、OBV、MFI）
 2. 產業權重美股隔夜分數（半導體/電子/科技 vs 一般產業）＋ VIX 風險濾網 ＋ 建議部位試算
-3. 估值指標五卡（本益比、股價淨值比、每股淨值、殖利率、當季 EPS；缺值標註 ★待核對）
+3. 估值指標五卡（本益比、股價淨值比、每股淨值、殖利率、近四季 EPS；缺值標註 ★待核對）
 4. 價量進出場時機規則（4 進場 ＋ 3 出場 ＋ 方向矛盾警示）
 5. 風險管理停損停利試算（固定 -8%/+16%、2×ATR、高點回落 10% 移動停損、本機總資金試算）
 6. 葛蘭碧八大法則三均線分頁（月線 20MA ±8%、季線 60MA ±12%、年線 200MA ±20% 含 20 日量比）
@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
@@ -116,11 +117,17 @@ def _wilder(vals: list[float], n: int, start: int = 0) -> list[float | None]:
 
 
 def _clean_code(ticker: str) -> str:
-    return str(ticker or "").strip().upper().replace(".TW", "").replace(".TWO", "")
+    value = str(ticker or "").strip().upper()
+    match = re.fullmatch(r"([0-9]{4,6}[A-Z]?)(?:[.]TWO?)?", value)
+    return match.group(1) if match else ""
 
 
 def _fmt_num(v: float | None, dec: int = 2) -> str:
-    if v is None or not math.isfinite(v):
+    try:
+        v = float(v) if not isinstance(v, bool) else math.nan
+    except (ValueError, TypeError, OverflowError):
+        v = math.nan
+    if not math.isfinite(v):
         return "★待核對"
     val = 0.0 if abs(v) < 1e-12 else v
     return f"{val:,.{dec}f}"
@@ -537,6 +544,10 @@ def compute_final_decision(
     use_vix: bool,
 ) -> dict[str, Any]:
     """Combine technical score, optional US overnight score, and optional VIX risk filter."""
+    if overnight_score is not None and not math.isfinite(overnight_score):
+        overnight_score = None
+    if vix_level is not None and (not math.isfinite(vix_level) or vix_level <= 0):
+        vix_level = None
     if use_overnight and overnight_score is not None:
         final_score = round(tech_score * 0.75 + overnight_score * 0.25, 1)
     else:
@@ -545,7 +556,7 @@ def compute_final_decision(
     if not use_vix:
         vix_status, vix_mult = "未啟用", 1.0
     elif vix_level is None:
-        vix_status, vix_mult = "★待核對", 0.5
+        vix_status, vix_mult = "★待核對", 0.0
     elif vix_level >= 30.0:
         vix_status, vix_mult = f"極端波動 ({vix_level:.1f})", 0.0
     elif vix_level >= 22.0:
@@ -564,6 +575,8 @@ def compute_final_decision(
     else:
         base_pos, badge, banner = 0, "🔴 偏空觀察", "🔴 偏空，不建議買進（嚴守不追跌、不做空原則）"
 
+    if use_vix and vix_level is None:
+        badge, banner = "暫停判讀", "VIX 待核對，暫停判讀與部位建議"
     suggested_pos_pct = int(round(base_pos * vix_mult))
     return {
         "final_score": final_score,
@@ -625,10 +638,45 @@ def dividend_yield_pct(info: dict[str, Any], price: float | None) -> float | Non
     return round(out, 2) if 0.0 <= out <= 30.0 else None
 
 
+def valid_daily_bars(bars):
+    """Reject impossible prices, non-finite values or ambiguous date order."""
+    previous = None
+    try:
+        for bar in bars:
+            day = date.fromisoformat(str(bar["date"]))
+            if previous is not None and previous >= day:
+                return False
+            previous = day
+            values = [float(bar[k]) for k in ("open", "high", "low", "close", "volume")]
+            op, high, low, close, volume = values
+            if not all(math.isfinite(v) for v in values) or volume < 0:
+                return False
+            # V11.8.3：容許百萬分之一的浮點誤差（資料源四捨五入），明顯錯誤仍拒絕
+            tol = 1e-6 * max(abs(high), 1.0)
+            if not (0 < low and low <= min(op, close) + tol and max(op, close) <= high + tol):
+                return False
+    except (TypeError, KeyError, ValueError, OverflowError):
+        return False
+    return previous is not None
+
+
+def _recent_closes(frame, n):
+    if frame is None or len(frame) < n:
+        return None
+    dates = [i.date() for i in frame.index[-n:]]
+    values = [float(v) for v in frame["Close"].iloc[-n:]]
+    if (dates != sorted(set(dates)) or is_date_stale(dates[-1].isoformat())[0]
+            or any(not math.isfinite(v) or v <= 0 for v in values)):
+        return None
+    return values
+
+
 def _fetch_stock_ohlcv_and_valuation(code: str) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
     if yf is None or pd is None:
         return [], {}, "未安裝 yfinance/pandas"
-    for suffix in (".TW", ".TWO"):
+    if code in RESTRICTED_CODES or code == "76101":
+        return [], {}, ""
+    for suffix in ((".TWO", ".TW") if code in {"3324", "8042"} else (".TW", ".TWO")):
         sym = f"{code}{suffix}"
         try:
             tk = yf.Ticker(sym)
@@ -637,8 +685,16 @@ def _fetch_stock_ohlcv_and_valuation(code: str) -> tuple[list[dict[str, Any]], d
                 continue
             if isinstance(df.columns, pd.MultiIndex):
                 df.columns = df.columns.get_level_values(0)
-            df = df.dropna(subset=["Open", "High", "Low", "Close"])
-            if len(df) < 5:
+            if not df.index.is_unique or not df.index.is_monotonic_increasing:
+                continue
+            if "Volume" not in df:
+                continue
+            # V11.8.3：單列缺值（例如盤中未完成的當日列、資料源偶發缺漏）先刪除，不再整檔放棄；
+            # 刪除比例超過 5% 才視為資料不可信。刪除列數顯示於畫面。
+            total_rows = len(df)
+            df = df.dropna(subset=["Open", "High", "Low", "Close", "Volume"])
+            dropped_rows = total_rows - len(df)
+            if len(df) < 5 or dropped_rows > 0.05 * total_rows:
                 continue
             bars = [
                 {
@@ -651,6 +707,8 @@ def _fetch_stock_ohlcv_and_valuation(code: str) -> tuple[list[dict[str, Any]], d
                 }
                 for idx, r in df.iterrows()
             ]
+            if not valid_daily_bars(bars):
+                continue
             info = {}
             try:
                 info = tk.info or {}
@@ -663,6 +721,7 @@ def _fetch_stock_ohlcv_and_valuation(code: str) -> tuple[list[dict[str, Any]], d
                 "yield_pct": dividend_yield_pct(info, bars[-1]["close"] if bars else None),
                 "eps_ttm": info.get("trailingEps"),
                 "name": info.get("shortName") or code,
+                "dropped_rows": dropped_rows,
             }
             return bars, val, sym
         except Exception:
@@ -680,8 +739,8 @@ def _fetch_overnight_and_vix(industry: str, use_overnight: bool, use_vix: bool) 
         for sym, w in weights.items():
             try:
                 h = yf.Ticker(sym).history(period="5d", interval="1d")
-                if h is not None and len(h) >= 2:
-                    c0, c1 = float(h["Close"].iloc[-1]), float(h["Close"].iloc[-2])
+                if (closes := _recent_closes(h, 2)):
+                    c1, c0 = closes
                     if c1 > 0:
                         weighted_ret += ((c0 - c1) / c1 * 100.0) * w
                         w_sum += w
@@ -694,8 +753,8 @@ def _fetch_overnight_and_vix(industry: str, use_overnight: bool, use_vix: bool) 
     if use_vix:
         try:
             vh = yf.Ticker("^VIX").history(period="5d", interval="1d")
-            if vh is not None and not vh.empty:
-                vix_level = round(float(vh["Close"].iloc[-1]), 2)
+            if (closes := _recent_closes(vh, 1)):
+                vix_level = round(closes[0], 2)
         except Exception:
             vix_level = None
     return overnight_score, vix_level
@@ -734,13 +793,13 @@ def missed_trading_days(last_date: str, today: date | None = None) -> int | None
 
 
 def is_date_stale(last_date: str, today: date | None = None) -> tuple[bool, int | None]:
-    """日期無效、異常未來日期（age < -1）或缺漏超過 STALE_TRADING_DAYS 個交易日皆視為不可信.
+    """日期無效、未來日期（age < 0）或缺漏超過 STALE_TRADING_DAYS 個交易日皆視為不可信.
 
     V11.8.2：有證交所日曆的年份改以「交易日」計算，連假不再誤判；
     其他年份沿用 V11.8.1 的日曆天規則（超過 STALE_DAYS）。
     """
     age = data_age_days(last_date, today=today)
-    if age is None or age < -1:
+    if age is None or age < 0:  # V11.8.3：採 Codex 嚴格判斷，日 K 不可能晚於今天
         return True, age
     missed = missed_trading_days(last_date, today=today)
     if missed is None:
@@ -821,9 +880,9 @@ def _render_plotly_chart(bars: list[dict[str, Any]], series: dict[str, list[Any]
 
 
 def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -> None:
-    """渲染 V11.8.2 深度個股技術分析與風險決策輔助面板（模組 44）."""
+    """渲染 V11.8.3 深度個股技術分析與風險決策輔助面板（模組 44）."""
     dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
-    st.markdown("### 🔬 深度個股技術分析 × 葛蘭碧八大法則（V11.8.2 模組 44）")
+    st.markdown("### 🔬 深度個股技術分析 × 葛蘭碧八大法則（V11.8.3 模組 44）")
     st.caption("⚠️ 本系統僅提供技術面與市場風險輔助分析，所有內容皆由固定規則計算產生，不構成投資建議，亦不保證獲利；嚴守不做空、不放空、不當沖、零槓桿原則。")
 
     with st.form("v117_stock_analysis_form"):
@@ -851,8 +910,14 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
         chart_opts = {k: tc[i].checkbox(k, value=k in chart_default, key=f"v117_c_{k.lower()}") for i, k in enumerate(chart_keys)}
 
     code = _clean_code(raw_code)
+    if not code:
+        st.warning("請輸入台股代號，可附 .TW 或 .TWO。")
+        return
     if code in RESTRICTED_CODES:
         st.error(f"⛔ `{code}` 屬於系統永久禁區標的（3443/3037/3374/5274），依風控紅線攔截分析與進場建議。")
+        return
+    if code == "76101":
+        st.warning("此代號屬隔離清單，個股分析不套用普通股行情。")
         return
     if code in ISOLATED_CODES:
         st.warning(f"⚠️ `{code}` 屬於風險隔離標的（2314/76101），僅供結構觀察，嚴禁加碼攤平。")
@@ -869,14 +934,13 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
         bars, val, sym_used = _fetch_stock_cached(code)
         overnight_score, vix_level = _fetch_overnight_cached(industry, use_overnight, use_vix)
 
-    if len(bars) < 25:
+    if len(bars) < 25 or not valid_daily_bars(bars):
         st.error(f"無法取得 `{code}` 足夠歷史 K 線資料（★待核對），請確認代號或網路連線。")
         return
 
     series = compute_series(bars)
     ind_rows, tech_score = evaluate_ten_indicators(series)
     dec = compute_final_decision(tech_score, overnight_score, use_overnight, vix_level, use_vix)
-    timing = evaluate_entry_exit_rules(series)
     disp_name = (stock_names or {}).get(code) or val.get("name") or code
     close_now = series["close"][-1]
     atr_now = series["atr"][-1]
@@ -890,17 +954,24 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
         age_desc = f"距今 {age} 天" if age is not None else "日期格式異常"
         st.warning(f"⚠️ 最新日 K 為 `{bars[-1]['date']}`（{age_desc}，可能停牌、資料源延遲或時鐘異常）；"
                    "以下分數僅供結構檢視，★待核對，不可視為今日訊號。")
+    paused = stale or code in ISOLATED_CODES or (use_vix and dec["vix_status"] == "★待核對")
+    if paused and not stale:
+        reason = "隔離標的，僅供結構觀察" if code in ISOLATED_CODES else "啟用的 VIX 濾網缺少有效資料"
+        dec = dict(dec, suggested_pos_pct=0, badge="暫停判讀",
+                   banner=f"⏸️ {reason}，暫停方向與部位建議（★待核對）")
     st.info(f"**{dec['banner']}** ｜ `{disp_name}（{code}）` ｜ 資料日期：`{bars[-1]['date']}`")
+    if val.get("dropped_rows"):
+        st.caption(f"ℹ️ 資料源有 {val['dropped_rows']} 列缺值已略過（未超過 5%，其餘日 K 照常分析）。")
     if use_overnight and overnight_score is None:
         st.caption("ℹ️ 美股隔夜分數未取得（★待核對），最終方向分數僅採個股技術分數。")
     k1, k2, k3 = st.columns(3)
     k1.metric("收盤價", f"{close_now:,.2f}")
-    k2.metric("最終方向分數", f"{dec['final_score']:+.1f}")
+    k2.metric("參考分數（暫停判讀）" if paused else "最終方向分數", f"{dec['final_score']:+.1f}")
     k3.metric("個股技術分數", f"{tech_score:+.1f}")
     k4, k5, k6 = st.columns(3)
     k4.metric("美股隔夜分數", f"{overnight_score:+.1f}" if (use_overnight and overnight_score is not None) else ("未啟用" if not use_overnight else "★待核對"))
     k5.metric("VIX 風險狀態", dec["vix_status"])
-    k6.metric("建議部位（佔標準部位）", "暫停（★待核對）" if stale else f"{dec['suggested_pos_pct']}%")
+    k6.metric("建議部位（佔標準部位）", "暫停（★待核對）" if paused else f"{dec['suggested_pos_pct']}%")
 
     # 中文判斷說明
     risks = [f"{r['指標']} 呈「{r['方向']}」（{r['目前數值']}）" for r in ind_rows if r["方向"] == "偏空"][:4]
@@ -908,7 +979,7 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     st.markdown(
         f"- **綜合分數**：最終方向分數 `{dec['final_score']:+.1f}`（個股技術 `{tech_score:+.1f}`；VIX `{dec['vix_status']}`）。\n"
         + ("- **主要風險**：" + "、".join(risks) + "\n" if risks else "- **主要風險**：目前技術面未見明顯偏空集中警示。\n")
-        + (f"- **最終判斷**：{dec['badge']}（資料過期，不提供部位建議）。" if stale
+        + (f"- **最終判斷**：{dec['badge']}（僅供檢視，不提供部位建議）。" if paused
            else f"- **最終判斷**：{dec['badge']}，建議部位佔標準部位 `{dec['suggested_pos_pct']}%`。")
     )
 
@@ -928,6 +999,12 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     vc[3].metric("殖利率", f"{val['yield_pct']:.2f}%" if val.get("yield_pct") is not None else "★待核對")
     vc[4].metric("近四季 EPS（TTM）", _fmt_num(val.get("eps_ttm"), 2))
 
+    if paused:
+        st.caption("僅顯示歷史圖表，暫停進出場規則、風險金額試算與葛蘭碧訊號。")
+        _render_plotly_chart(bars[-120:], {k: v[-120:] for k, v in series.items()}, chart_opts, dark=dark)
+        return
+
+    timing = evaluate_entry_exit_rules(series)
     # 進出場時機建議
     st.markdown("#### 🎯 進出場時機建議（價量技術面）")
     st.caption(timing["summary"])
@@ -943,7 +1020,7 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
 
     # 風險管理停損停利試算
     st.markdown("#### 🛡️ 風險管理建議（停損停利試算）")
-    total_cap = st.number_input("總資金（元，僅本機試算，不會送出至伺服器）", min_value=10_000, max_value=500_000_000, value=1_000_000, step=50_000, key="v117_cap")
+    total_cap = st.number_input("試算資金（元，由執行網站的主機計算，請使用假設金額）", min_value=10_000, max_value=500_000_000, value=1_000_000, step=50_000, key="v117_cap")
     rp = compute_risk_plan(close_now, atr_now, float(total_cap), dec["suggested_pos_pct"])
     rc = st.columns(5)
     rc[0].metric("固定停損 (-8%)", f"{rp['fixed_stop_8']:,.2f}")

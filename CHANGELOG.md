@@ -1,4 +1,18 @@
-# 更新日誌（Changelog）
+# 更新日誌
+
+## v11.8.3｜2026/12/13
+
+合併 Codex v11.8.2 與 Claude v11.8.2，修正線上回報錯誤。
+
+- **行動籌碼室自選卡錯誤**：點選另一檔自選籌碼卡時拋出 `StreamlitWidgetAlreadyInstantiatedError`（`mobile_chip_hub.py` 在輸入框建立後改寫 `mc_quick_code_input`）。兩份 v11.8.2 皆可重現；改為 `mc_pending_quick_code` 待處理值，於下一輪輸入框建立前套用。手動切換、自選卡、10 秒局部刷新開關皆已驗證；全站另掃描無其他同類寫法。
+- 資料時效以證交所 2026–2027 交易日計算（Claude）；未來日期採 Codex 的嚴格判斷（age < 0）。
+- 保留 Codex 的上櫃代號解析、市場後綴核對（`review/watchlist.csv`）、K 棒合法性檢查、VIX 缺值暫停、模擬監控檢查。
+- 保留 Claude 的 RSI 配色、深色圖表底色、`tests/test_v118_2.py`、`tests/test_v118_2_properties.py`。
+
+## v11.8.2｜2026/12/13
+
+修補 4 個代碼的市場後綴、上櫃代號解析、監控帳別及資料時效。加入 Windows 可攜測試、隔離行情與 17 頁導覽回歸。沿用 v11.8.1 的中性指標修正。
+
 
 ## V11.8.2（2026/12/13）— 交叉驗證修正（Claude，以 Antigravity V11.8.1 為基準）
 
