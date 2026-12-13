@@ -111,10 +111,10 @@ def inject_mobile_v11_css() -> None:
             "accent_txt": "#7DD3FC",
             "bull_bg": "rgba(239, 68, 68, 0.18)",
             "bull_border": "rgba(239, 68, 68, 0.42)",
-            "bull_txt": "#FCA5A5",
+            "bull_txt": "#F87171",  # V11.7：紅綠色盲 ΔE 3.5→6.5（多／空文字輔助辨識）
             "bear_bg": "rgba(16, 185, 129, 0.18)",
             "bear_border": "rgba(16, 185, 129, 0.42)",
-            "bear_txt": "#6EE7B7",
+            "bear_txt": "#34D399",
             "warn_bg": "rgba(245, 158, 11, 0.18)",
             "warn_border": "rgba(245, 158, 11, 0.42)",
             "warn_txt": "#FCD34D",

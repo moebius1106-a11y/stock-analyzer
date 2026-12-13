@@ -1,5 +1,7 @@
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+
+TAIPEI_TZ = timezone(timedelta(hours=8))
 
 def determine_market_light(twii_chg_pct, is_break_support, is_stand_ma5, volume_ratio):
     # volume_ratio 未提供明顯量增 (>=1.2) 時，漲勢預設打折
@@ -43,7 +45,7 @@ def calc_available_fund(total_capital, current_cash, t2_payable, light_limit_pct
     }
 
 def generate_line_memo(light_status, available_info, index_forecast, group1_stocks):
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    now_str = datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M")
     p1 = f"🚨【一、總指令】\n"
     p1 += f"• 更新時間：{now_str}\n"
     p1 += f"• 燈號狀態：{light_status['light']}（{light_status['reason']}）\n"

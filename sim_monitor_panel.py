@@ -176,6 +176,44 @@ def parse_v22_account_status(
     }
 
 
+def round_stats(df: Any, pnl_col: str) -> dict[str, Any]:
+    """V11.7：只統計真正已平倉的局。
+
+    TWQuant v2.x 的 ``A.csv``／``B.csv`` 由 ``ledger.report`` 匯出，每個交易時段一列，
+    包含整天未進場或被風控鎖住的時段（net=0、closed 空白）。若把每列都當成一局，
+    未交易時段會被算成虧損，勝率被嚴重低估。損益非數字的列一律排除，平手單獨計數。
+    """
+    if pd is None or df is None or pnl_col not in getattr(df, "columns", []):
+        return {"total": 0, "wins": 0, "losses": 0, "ties": 0, "net": None, "skipped": 0}
+    rows = df
+    if "closed" in rows.columns:
+        closed = rows["closed"].astype(str).str.strip()
+        rows = rows[rows["closed"].notna() & (closed != "") & (closed.str.lower() != "nan")]
+    pnl = pd.to_numeric(rows[pnl_col], errors="coerce")
+    finite = pnl[pnl.notna() & pnl.abs().lt(float("inf"))]
+    wins = int((finite > 0).sum())
+    losses = int((finite < 0).sum())
+    ties = int((finite == 0).sum())
+    return {
+        "total": int(len(finite)),
+        "wins": wins,
+        "losses": losses,
+        "ties": ties,
+        "net": float(finite.sum()) if len(finite) else None,
+        "skipped": int(len(df) - len(finite)),
+    }
+
+
+def _read_text_or_error(path: Path) -> tuple[str | None, str | None]:
+    """唯讀讀檔；權限或編碼錯誤回傳原因，不讓整個頁面崩潰."""
+    if not path.exists():
+        return None, None
+    try:
+        return path.read_text(encoding="utf-8"), None
+    except (OSError, UnicodeDecodeError) as exc:
+        return None, f"UNREADABLE ({type(exc).__name__})"
+
+
 def _is_dark_mode() -> bool:
     try:
         ud = st.session_state.get("user_data", {})
@@ -192,7 +230,8 @@ def _inject_sim_monitor_css() -> None:
         c = {
             "bg": "rgba(15, 23, 42, 0.86)", "sub": "#111C33", "bdr": "rgba(56, 189, 248, 0.26)",
             "sbdr": "#1E293B", "tp": "#F8FAFC", "ts": "#CBD5E1", "tm": "#94A3B8",
-            "acc": "#38BDF8", "up": "#FCA5A5", "dn": "#6EE7B7", "sh": "0 4px 16px rgba(0,0,0,0.28)",
+            # V11.7：深色多空色改為 #F87171／#34D399（dataviz 驗證：紅綠色盲 ΔE 3.5→6.5，對比 ≥5.3:1，並以盈／虧文字輔助）
+            "acc": "#38BDF8", "up": "#F87171", "dn": "#34D399", "sh": "0 4px 16px rgba(0,0,0,0.28)",
         }
     else:
         c = {
@@ -258,9 +297,13 @@ def _render_v22_accounts(data_dir: Path) -> bool:
         if not sp.exists() and not cp.exists():
             continue
         found_any = True
-        status_txt = sp.read_text(encoding="utf-8") if sp.exists() else None
-        audit_txt = ap.read_text(encoding="utf-8") if ap.exists() else None
+        status_txt, status_err = _read_text_or_error(sp)
+        audit_txt, audit_err = _read_text_or_error(ap)
+        if audit_err:
+            audit_txt = "{"  # 交給嚴格解析標成 CORRUPT
         view = parse_v22_account_status(plan, status_txt, audit_txt)
+        if status_err:
+            view = {"plan": plan, "unavailable": True, "reason": status_err, "audit": view.get("audit")}
 
         st.markdown(f"#### 🤖 {title}")
         if view["unavailable"]:
@@ -456,11 +499,17 @@ def render_sim_monitor_panel_mode() -> None:
         st.markdown("##### 📋 每日模擬對帳明細（最近 20 局與一鍵下載）")
         pnl_col = "net_pnl_ntd" if "net_pnl_ntd" in df_rounds.columns else ("net" if "net" in df_rounds.columns else None)
         if pnl_col is not None:
-            wins = int((df_rounds[pnl_col] > 0).sum())
-            tot = len(df_rounds)
-            wr = (wins / tot * 100.0) if tot > 0 else 0.0
-            sum_txt, _ = format_signed_ntd(df_rounds[pnl_col].sum())
-            st.caption(f"共 **{tot}** 局 ｜ 勝率 **{wr:.1f}%**（{wins} 勝 / {tot - wins} 負）｜ 扣費合計 **{sum_txt}**")
+            rs = round_stats(df_rounds, pnl_col)
+            sum_txt, _ = format_signed_ntd(rs["net"])
+            if rs["total"]:
+                wr = rs["wins"] / rs["total"] * 100.0
+                skip_txt = f"｜ 未平倉／無效列 {rs['skipped']} 列不計" if rs["skipped"] else ""
+                st.caption(
+                    f"已平倉 **{rs['total']}** 局 ｜ 勝率 **{wr:.1f}%**（{rs['wins']} 勝 / {rs['losses']} 負 / {rs['ties']} 平）"
+                    f"｜ 扣費合計 **{sum_txt}** {skip_txt}"
+                )
+            else:
+                st.caption("尚無已平倉局數，勝率 ★待核對。")
 
         st.dataframe(df_rounds.tail(20), use_container_width=True, hide_index=True)
         st.download_button(
