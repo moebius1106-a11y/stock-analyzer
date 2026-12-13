@@ -60,6 +60,15 @@ try:
 except Exception:
     render_compact_weekly_radar_strip = None
 
+_WARROOM_IMPORT_ERR = ""
+try:
+    from daily_warroom_report import render_daily_warroom_report_mode
+except Exception as _wr_exc:
+    _WARROOM_IMPORT_ERR = str(_wr_exc)
+
+    def render_daily_warroom_report_mode(*args, **kwargs):
+        st.error(f"⚠️ V11.5 一鍵全戰報模組尚未載入，請確認 `daily_warroom_report.py` 位於根目錄：{_WARROOM_IMPORT_ERR}")
+
 import streamlit.components.v1 as components
 from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
@@ -3950,7 +3959,7 @@ st.markdown(
     <div class="v113-topbar">
         <div class="v113-brand">
             <span class="v113-brand-title">📊 股期決策站</span>
-            <span class="v113-ver-pill">V11.4</span>
+            <span class="v113-ver-pill">V11.5</span>
         </div>
         <div class="v113-live-tag">
             <span class="v113-pulse-dot"></span>
@@ -4001,12 +4010,15 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# === V11.3 兩層單手拇指導航列（4 大域 2 字短標籤 ＋ 水平平滑子功能膠囊列，零重複、零截字） ===
+# === V11.5 置頂單手直達導航列（『⚡ 一鍵戰報』緊鄰『📡 即時』置頂，按下去立即產出全 67 檔戰報） ===
 _NAV_GROUPS = {
     "📡 即時": [
         ("📱 行動籌碼室", "mobile_chip_live"),
         ("📺 大盤分時", "live_watch"),
         ("📢 外電法說", "events"),
+    ],
+    "⚡ 一鍵戰報": [
+        ("📋 全67檔LINE戰報", "daily_warroom_report"),
     ],
     "🔍 診斷": [
         ("🇹🇼 台股診斷", "tw_stock"),
@@ -4059,43 +4071,50 @@ else:
         label_visibility="collapsed",
     )
 
-_sub_items = _NAV_GROUPS.get(_picked_grp, _NAV_GROUPS["📡 即時"])
-_sub_labels = [lbl for lbl, _ in _sub_items]
-_label_to_mode = {lbl: mk for lbl, mk in _sub_items}
-_cur_sub_lbl = next((lbl for lbl, mk in _sub_items if mk == _cur_mode), None)
-
-if hasattr(st, "segmented_control"):
-    _sub_key = f"v113_sub_{_picked_grp}"
-    _sub_sync_key = f"_v113_sub_sync_{_picked_grp}"
-    if st.session_state.get(_sub_sync_key) != _cur_mode:
-        st.session_state[_sub_key] = _cur_sub_lbl
-        st.session_state[_sub_sync_key] = _cur_mode
-    elif _sub_key not in st.session_state:
-        st.session_state[_sub_key] = _cur_sub_lbl
-
-    _picked_sub = st.segmented_control(
-        "子功能切換",
-        options=_sub_labels,
-        key=_sub_key,
-        label_visibility="collapsed",
-    )
-    if _picked_sub in _label_to_mode and _label_to_mode[_picked_sub] != _cur_mode:
-        st.session_state.main_mode = _label_to_mode[_picked_sub]
+# 若點擊置頂『⚡ 一鍵戰報』，免點第二層直接 1 秒啟動全 67 檔即時戰報模式！
+if _picked_grp == "⚡ 一鍵戰報":
+    if st.session_state.main_mode != "daily_warroom_report":
+        st.session_state.main_mode = "daily_warroom_report"
+        st.session_state["_v113_synced_mode"] = "daily_warroom_report"
         st.rerun()
 else:
-    for _i in range(0, len(_sub_items), 2):
-        _pair = _sub_items[_i:_i + 2]
-        _cols = st.columns(len(_pair))
-        for _col, (_lbl, _mkey) in zip(_cols, _pair):
-            with _col:
-                if st.button(
-                    _lbl,
-                    type="primary" if st.session_state.main_mode == _mkey else "secondary",
-                    use_container_width=True,
-                    key=f"m_nav_{_mkey}",
-                ):
-                    st.session_state.main_mode = _mkey
-                    st.rerun()
+    _sub_items = _NAV_GROUPS.get(_picked_grp, _NAV_GROUPS["📡 即時"])
+    _sub_labels = [lbl for lbl, _ in _sub_items]
+    _label_to_mode = {lbl: mk for lbl, mk in _sub_items}
+    _cur_sub_lbl = next((lbl for lbl, mk in _sub_items if mk == _cur_mode), None)
+
+    if hasattr(st, "segmented_control"):
+        _sub_key = f"v113_sub_{_picked_grp}"
+        _sub_sync_key = f"_v113_sub_sync_{_picked_grp}"
+        if st.session_state.get(_sub_sync_key) != _cur_mode:
+            st.session_state[_sub_key] = _cur_sub_lbl
+            st.session_state[_sub_sync_key] = _cur_mode
+        elif _sub_key not in st.session_state:
+            st.session_state[_sub_key] = _cur_sub_lbl
+
+        _picked_sub = st.segmented_control(
+            "子功能切換",
+            options=_sub_labels,
+            key=_sub_key,
+            label_visibility="collapsed",
+        )
+        if _picked_sub in _label_to_mode and _label_to_mode[_picked_sub] != _cur_mode:
+            st.session_state.main_mode = _label_to_mode[_picked_sub]
+            st.rerun()
+    else:
+        for _i in range(0, len(_sub_items), 2):
+            _pair = _sub_items[_i:_i + 2]
+            _cols = st.columns(len(_pair))
+            for _col, (_lbl, _mkey) in zip(_cols, _pair):
+                with _col:
+                    if st.button(
+                        _lbl,
+                        type="primary" if st.session_state.main_mode == _mkey else "secondary",
+                        use_container_width=True,
+                        key=f"m_nav_{_mkey}",
+                    ):
+                        st.session_state.main_mode = _mkey
+                        st.rerun()
 
 # 單一美股與焦點外電抽屜（預設收合，釋放首屏空間且絕不巢狀 Expander）
 with st.expander("🌐 美股夜盤・全球週報防線・次日機率預測（點擊展開）", expanded=False):
@@ -4119,9 +4138,9 @@ with st.expander("🌐 美股夜盤・全球週報防線・次日機率預測（
     render_us_live_dashboard(use_expander=False)
 
 # 單一系統中心抽屜（整併原本 5 個獨立折疊盒，首屏潔淨如原生 App）
-with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控・V11.4日誌）", expanded=False):
+with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控・V11.5日誌）", expanded=False):
     sys_tab_cfg, sys_tab_risk, sys_tab_bak, sys_tab_log, sys_tab_ext = st.tabs([
-        "🎨 主題與設定", "🛡️ 風控/LINE", "📦 備份還原", "📘 V11.4日誌", "🌐 外部站"
+        "🎨 主題與設定", "🛡️ 風控/LINE", "📦 備份還原", "📘 V11.5日誌", "🌐 外部站"
     ])
 
     with sys_tab_cfg:
@@ -4233,7 +4252,12 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
         st.markdown("""
         > ⚠️ **最高安全與免責宣告**：本系統**純粹提供量化分析與紀律檢核建議，非投資建議**；全面遵守**「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」**原則，僅供現股零股（ROD 限價）波段研究參考，最終決策由使用者自行負責。
 
-        ### 📝 V11.4 最新更新公告（2026/12/12 全球五維度週報雷達 × 資金流向 × 超級央行日曆）
+        ### 📝 V11.5 最新更新公告（2026/12/13 置頂『⚡ 一鍵戰報』直達 × 全日 54 時段 5 分鐘預測 × 全 67 檔 LINE 自動切篇）
+        - **🆕 頂部『📡 即時』旁新增置頂直達按鈕「⚡ 一鍵戰報」（`daily_warroom_report.py`｜模組 41 & 42）**：
+          1. **模組 41｜⚡ 一鍵跨市連線與全日 54 時段（09:00–13:30）5 分鐘預測引擎**：按下即可免點次選單，平行即時連線最新華爾街終盤（費半、博通、美光、輝達、超微、谷哥、TSM ADR、那指期、VIX、美債、美元、日圓、油金、BTC）與台股基準，整合台灣時間 10:00 關鍵確認點、60 日波浪費波防線、四版本條件機率矩陣與全 54 時段每 5 分鐘漲跌機率表。
+          2. **模組 42｜📋 2330 & ★8039 波浪三維度 ＋ 全 67 檔自選股 LINE 純文字自動切篇**：同步動態執行 2330 台積電與 ★8039 台虹之艾略特波浪三大鐵律、費波測距與三維度硬驗證，並平行掃描全 67 檔（含台積電擴廠 6 檔與禁區隔離攔截），自動切分為多篇純文字複製框（每篇嚴格 ≤ 5,000 字元、每篇附免責聲明），右上角 1 秒一鍵複製貼上 LINE 記事本。
+
+        ### 📝 V11.4 更新日誌（2026/12/12 全球五維度週報雷達 × 資金流向 × 超級央行日曆）
         - **🆕 新增全球跨市場週報總經分析引擎（`macro_weekly_radar.py`｜模組 39 & 40）**：
           1. **模組 39｜📅 五維度跨市場週報分析（內嵌於「🏛️ 跨市研究台」第 0 頁）**：自動診斷標普 500 單日衝擊集中度（如週跌 `-3.2%` 中週四單日 `-2.91%` 之事件急殺結構）、偵測「升息（`4.00%–4.25%`）vs 長債殖利率（`4.88%`）與油價（`-6%`）背離」、追蹤資金避險流向（美元指數連漲 7 週、美債反彈、日圓 `161.4`、黃金與 BTC 流動性回吐）。
           2. **模組 40｜🎯 全球雙防線監控 ＆ 超級央行週日曆（同步顯示於首頁戰情抽屜）**：即時對照 12/11 全球 9 大資產收盤基準表、監控「標普 `7,000 / 7,037`」與「BTC `46,000 / 46,400`」守位狀態，並追蹤下週三大高波動時點（`12/16` 美零售、`12/17` 台英歐央行、`12/18` 日本央行 BOJ `1.25%→估1.5%`），自動轉譯台股防禦燈號與操作紀律。
@@ -4255,8 +4279,9 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
         ### 📝 V11 更新日誌（2026/12/12 單檔扁平架構 × 艾略特波浪三維度）
         - 單檔扁平化 `mobile_chip_hub.py` 根除雲端部署缺檔錯誤，整合 **艾略特波浪三大鐵律 × 費波那契與修正波測距 × 均線／量能／MACD 三維度共振**。
 
-        ### 🌟 系統定位與 V11.4 核心架構（14 大主導覽介面・40 大核心模組）
-        - **📡 即時域**：`📱 行動籌碼室`（V11.3 預設首頁）、`📺 大盤分時`、`📢 外電法說`
+        ### 🌟 系統定位與 V11.5 核心架構（15 大主導覽介面・42 大核心模組）
+        - **📡 即時域**：`📱 行動籌碼室`（預設首頁）、`📺 大盤分時`、`📢 外電法說`
+        - **⚡ 置頂直達**：`⚡ 一鍵戰報`（緊鄰即時置頂，1 鍵產出華爾街終盤＋54 時段 5 分鐘表＋2330/★8039 波浪三維度＋全 67 檔 LINE 自動切篇）
         - **🔍 診斷域**：`🇹🇼 台股診斷`、`🇺🇸 美股診斷`、`📊 ETF 專區`、`⚡ 台灣期貨`、`📈 美股期貨`
         - **🧠 量化域**：`⚡ 67檔DCF`（V11.1 強化）、`🏛️ 跨市研究台`（V11.4 升級 10 頁含全球週報雷達）、`🧠 AI研究總部`、`💎 體質雷達`
         - **🛡️ 風控域**：`🧭 交易員風控`（V10.27）、`💱 外匯與VIX`
@@ -5141,6 +5166,10 @@ elif st.session_state.main_mode == "mobile_chip_live":
         stock_names=GLOBAL_STOCK_NAMES,
         tw_favorites=user_memory.get("tw_favorites", []),
     )
+
+# ================= 模式 14：⚡ V11.5 一鍵全 67 檔跨市即時戰報 (54時段預測×LINE自動切篇) =================
+elif st.session_state.main_mode == "daily_warroom_report":
+    render_daily_warroom_report_mode(fetch_twse_dashboard_fn=fetch_twse_market_dashboard)
 
 # 盤中 30 秒非阻塞式自動刷新控制器 (僅在即時看盤室且勾選時啟動前端計時，不阻塞 Python 執行緒)
 if auto_refresh and st.session_state.get("main_mode") == "live_watch":

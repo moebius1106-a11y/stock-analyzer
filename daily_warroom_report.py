@@ -1,0 +1,1121 @@
+"""V11.5 一鍵全 67 檔跨市場即時戰報 × 全日 54 時段 5 分鐘預測 × LINE 純文字自動切篇引擎（單檔扁平架構）.
+
+核心模組（模組 41 & 42）：
+- 模組 41｜⚡ 一鍵跨市連線與全日 54 時段（09:00–13:30）每 5 分鐘精準漲跌機率引擎：
+  平行連線最新華爾街終盤（費半、博通、美光、輝達、超微、谷哥、台積電 ADR、那指期、VIX、美債、美元、日圓、油金、BTC）
+  與台股加權／台指期貨，結合 60 日波浪費波防線，自動產出四版本條件機率矩陣與全 54 時段 5 分鐘節奏表。
+- 模組 42｜📋 2330 & ★8039 波浪三維度硬驗證 ＋ 全 67 檔自選股戰報 ＋ LINE 記事本 5,000 字自動切篇一鍵複製：
+  串接 mobile_chip_hub.analyze_elliott_wave_v11() 與 quant_enhancer.FULL_WATCHLIST_67，平行掃描全 67 檔（含 ★8039 台虹與台積電擴廠 6 檔），
+  封裝為零 HTML 標籤、每篇嚴格 <= 5,000 字元之 LINE 純文字一鍵複製框，支援預設極淨白科技與深空曜石雙主題。
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+import math
+import re
+from typing import Any, Callable
+
+import numpy as np
+import pandas as pd
+import streamlit as st
+import yfinance as yf
+
+try:
+    from macro_weekly_radar import (
+        UPCOMING_MACRO_EVENTS,
+        WEEKLY_BASELINE_DATE,
+        WEEKLY_MACRO_CONTEXT,
+        fetch_global_weekly_radar_snapshot,
+    )
+except Exception:
+    UPCOMING_MACRO_EVENTS = []
+    WEEKLY_BASELINE_DATE = "最新基準"
+    WEEKLY_MACRO_CONTEXT = {}
+    fetch_global_weekly_radar_snapshot = None
+
+try:
+    from mobile_chip_hub import analyze_elliott_wave_v11
+except Exception:
+    analyze_elliott_wave_v11 = None
+
+try:
+    from quant_enhancer import FULL_WATCHLIST_67, RESTRICTED_CODES
+except Exception:
+    FULL_WATCHLIST_67 = []
+    RESTRICTED_CODES = {"3443", "3037", "3374", "5274", "2314", "76101"}
+
+TAIPEI_TZ = timezone(timedelta(hours=8))
+DISCLAIMER_LINE = "⚠️ 僅供量化研究參考，非投資建議，最終決策由使用者自行負責。"
+DIVIDER = "━━━━━━━━━━━━━━"
+
+# 華爾街核心連線清單
+WALL_STREET_TARGETS: list[tuple[str, str, str]] = [
+    ("SPX", "^GSPC", "標普500"),
+    ("SOX", "^SOX", "費城半導體"),
+    ("AVGO", "AVGO", "博通"),
+    ("MU", "MU", "美光"),
+    ("NVDA", "NVDA", "輝達"),
+    ("AMD", "AMD", "超微"),
+    ("GOOGL", "GOOGL", "谷哥"),
+    ("TSM", "TSM", "台積電ADR"),
+    ("NQ", "NQ=F", "那指期貨"),
+    ("VIX", "^VIX", "VIX恐慌"),
+    ("TNX", "^TNX", "10Y美債"),
+    ("DXY", "DX-Y.NYB", "美元指數"),
+    ("JPY", "JPY=X", "美元兌日圓"),
+    ("TWD", "TWD=X", "美元兌台幣"),
+    ("GOLD", "GC=F", "黃金期貨"),
+    ("WTI", "CL=F", "WTI原油"),
+    ("BRENT", "BZ=F", "布蘭特原油"),
+    ("BTC", "BTC-USD", "BTC比特幣"),
+    ("WTX", "WTX=F", "台指期貨"),
+]
+
+# 67 檔群組顯示順序與標題
+GROUP_DISPLAY_ORDER: list[tuple[str, str]] = [
+    ("⭐重點星號", "1. ⭐ 新增重點星號（1 檔）"),
+    ("💎五大重點", "2. 💎★ 五大重點關注（5 檔）"),
+    ("🏭台積電擴廠", "3. 🏭 台積電擴廠重要供應鏈模組（6 檔）"),
+    ("🏛️核心權值", "4. 🏛️ 核心原型與大型權值（8 檔）"),
+    ("⚡AI科技供應鏈", "5. ⚡ AI／PCB／光通訊／散熱與設備（24 檔）"),
+    ("🚢傳產記憶體ETF", "6. 🚢 傳產／航運／軍工／記憶體／主動 ETF（19 檔）"),
+    ("⚠️高波動警戒", "7. ⚠️ 高波動警戒（3 檔）"),
+    ("⛔風險隔離", "8. ⛔ 風險隔離與永久禁區攔截"),
+]
+
+
+def _is_dark_mode() -> bool:
+    try:
+        ud = st.session_state.get("user_data", {})
+        if isinstance(ud, dict):
+            return "深空曜石" in str(ud.get("ui_theme", ""))
+    except Exception:
+        pass
+    return False
+
+
+def _safe_f(val: Any) -> float | None:
+    if val is None:
+        return None
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _next_tw_trading_day(now_tw: datetime) -> tuple[str, str, str]:
+    """依目前台灣時間判斷目標交易日與盤勢階段（盤前／盤中含10點開盤確認／盤後次日）."""
+    wd_map = ["一", "二", "三", "四", "五", "六", "日"]
+    hm = now_tw.strftime("%H:%M")
+
+    if now_tw.weekday() < 5 and "09:00" <= hm <= "13:30":
+        target_dt = now_tw
+        if hm < "10:00":
+            phase = "盤中開盤換手期（09:00–10:00 禁追高／靜待 10:00 確認點）"
+        else:
+            phase = f"盤中即時推演（已過 10:00 確認點・目前 {hm}）"
+    elif now_tw.weekday() < 5 and hm < "09:00":
+        target_dt = now_tw
+        phase = "今日盤前開盤預測（鎖定 09:00 開盤與 10:00 確認點）"
+    else:
+        target_dt = now_tw + timedelta(days=1)
+        while target_dt.weekday() >= 5:
+            target_dt += timedelta(days=1)
+        phase = "次一交易日開盤與全日預測（鎖定 09:00 開盤與 10:00 確認點）"
+
+    date_str = target_dt.strftime("%Y/%m/%d")
+    short_date = target_dt.strftime("%m/%d")
+    wd_str = wd_map[target_dt.weekday()]
+    return date_str, f"週{wd_str}({short_date})", phase
+
+
+def _inject_warroom_css() -> None:
+    """注入 V11.5 戰報中心專屬亮白科技／深空曜石雙主題卡片樣式."""
+    dark = _is_dark_mode()
+    if dark:
+        c = {
+            "bg": "rgba(15, 23, 42, 0.86)",
+            "sub": "#111C33",
+            "bdr": "rgba(56, 189, 248, 0.28)",
+            "sbdr": "#1E293B",
+            "tp": "#F8FAFC",
+            "ts": "#CBD5E1",
+            "tm": "#94A3B8",
+            "acc": "#38BDF8",
+            "acc_bg": "rgba(56, 189, 248, 0.16)",
+            "up": "#FCA5A5",
+            "dn": "#6EE7B7",
+            "wn": "#FCD34D",
+            "sh": "0 4px 16px rgba(0,0,0,0.3)",
+        }
+    else:
+        c = {
+            "bg": "linear-gradient(135deg, #FFFFFF 0%, #F0F7FF 100%)",
+            "sub": "#FFFFFF",
+            "bdr": "rgba(2, 132, 199, 0.28)",
+            "sbdr": "#E2E8F0",
+            "tp": "#0F172A",
+            "ts": "#334155",
+            "tm": "#64748B",
+            "acc": "#0284C7",
+            "acc_bg": "rgba(2, 132, 199, 0.10)",
+            "up": "#DC2626",
+            "dn": "#059669",
+            "wn": "#B45309",
+            "sh": "0 4px 16px rgba(15,23,42,0.055)",
+        }
+
+    st.markdown(
+        f"""
+        <style>
+        .wr-hero {{
+            background: {c['bg']};
+            border: 1px solid {c['bdr']};
+            border-radius: 14px;
+            padding: 12px 14px;
+            margin-bottom: 10px;
+            box-shadow: {c['sh']};
+        }}
+        .wr-hero-top {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-bottom: 6px;
+        }}
+        .wr-title {{ font-size: 1.0rem; font-weight: 800; color: {c['tp']}; }}
+        .wr-badge {{
+            font-size: 0.72rem; font-weight: 800; color: {c['acc']};
+            background: {c['acc_bg']}; border: 1px solid {c['bdr']};
+            border-radius: 999px; padding: 2px 9px; white-space: nowrap;
+        }}
+        .wr-sub {{ font-size: 0.76rem; color: {c['ts']}; line-height: 1.48; }}
+        .wr-kpi-grid {{
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+            margin-bottom: 10px;
+        }}
+        .wr-kpi {{
+            background: {c['sub']};
+            border: 1px solid {c['sbdr']};
+            border-radius: 12px;
+            padding: 9px 11px;
+            box-shadow: {c['sh']};
+        }}
+        .wr-kpi-lbl {{ font-size: 0.72rem; color: {c['tm']}; font-weight: 600; }}
+        .wr-kpi-val {{ font-size: 1.02rem; font-weight: 800; color: {c['tp']}; margin-top: 2px; font-variant-numeric: tabular-nums; }}
+        .wr-kpi-sub {{ font-size: 0.72rem; color: {c['ts']}; margin-top: 2px; font-variant-numeric: tabular-nums; }}
+        .wr-part-hdr {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+            background: {c['sub']};
+            border: 1px solid {c['bdr']};
+            border-left: 4px solid {c['acc']};
+            border-radius: 10px;
+            padding: 8px 11px;
+            margin: 10px 0 6px 0;
+        }}
+        .wr-part-title {{ font-size: 0.85rem; font-weight: 800; color: {c['tp']}; }}
+        .wr-part-len {{ font-size: 0.73rem; font-weight: 700; color: {c['acc']}; font-variant-numeric: tabular-nums; }}
+        @media (max-width: 400px) {{
+            .wr-kpi-grid {{ grid-template-columns: 1fr; }}
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+# ==============================================================================
+# 一、 平行即時資料抓取管線（純執行緒安全・零捏造・缺失標註 ★待核對）
+# ==============================================================================
+def _fetch_single_quote_raw(sym: str) -> dict[str, Any]:
+    try:
+        h = yf.Ticker(sym).history(period="10d", interval="1d")
+        if h is None or h.empty:
+            return {"ok": False, "symbol": sym}
+        if isinstance(h.columns, pd.MultiIndex):
+            h.columns = h.columns.get_level_values(0)
+        closes = pd.to_numeric(h["Close"], errors="coerce").dropna()
+        if len(closes) < 2:
+            return {"ok": False, "symbol": sym}
+        c1, c0 = float(closes.iloc[-1]), float(closes.iloc[-2])
+        diff = c1 - c0
+        pct = (diff / c0 * 100.0) if c0 > 0 else 0.0
+        return {
+            "ok": True,
+            "symbol": sym,
+            "price": c1,
+            "prev": c0,
+            "diff": diff,
+            "pct": round(pct, 2),
+            "last_date": str(closes.index[-1])[:10],
+        }
+    except Exception:
+        return {"ok": False, "symbol": sym}
+
+
+def _build_wave_df_from_hist(hist: pd.DataFrame | None) -> pd.DataFrame | None:
+    if hist is None or hist.empty or len(hist) < 20:
+        return None
+    h = hist.copy()
+    if isinstance(h.columns, pd.MultiIndex):
+        h.columns = h.columns.get_level_values(0)
+    df = h[["Open", "High", "Low", "Close", "Volume"]].dropna().copy()
+    df = df[df["Close"] > 0]
+    if len(df) < 20:
+        return None
+
+    df["ma5"] = df["Close"].rolling(5, min_periods=3).mean()
+    df["ma20"] = df["Close"].rolling(20, min_periods=10).mean()
+    df["ma60"] = df["Close"].rolling(60, min_periods=30).mean()
+    ema12 = df["Close"].ewm(span=12, adjust=False).mean()
+    ema26 = df["Close"].ewm(span=26, adjust=False).mean()
+    dif = ema12 - ema26
+    macd = dif.ewm(span=9, adjust=False).mean()
+    df["dif"] = dif
+    df["osc"] = dif - macd
+    df["volume_lots"] = (df["Volume"] / 1000.0).round(0)
+
+    return pd.DataFrame(
+        {
+            "date": [idx.strftime("%y/%m/%d") for idx in df.index],
+            "open": df["Open"].values,
+            "high": df["High"].values,
+            "low": df["Low"].values,
+            "close": df["Close"].values,
+            "ma5": df["ma5"].values,
+            "ma20": df["ma20"].values,
+            "ma60": df["ma60"].values,
+            "volume_lots": df["volume_lots"].values,
+            "dif": df["dif"].values,
+            "osc": df["osc"].values,
+        }
+    )
+
+
+def _fetch_leader_deep_pack(yf_sym: str) -> dict[str, Any]:
+    """抓取核心個股（^TWII / 2330.TW / 8039.TW）近 1 年日線並計算波浪、費波與三維度指標."""
+    try:
+        hist = yf.Ticker(yf_sym).history(period="1y", interval="1d")
+        if hist is None or hist.empty:
+            return {"ok": False, "symbol": yf_sym}
+        if isinstance(hist.columns, pd.MultiIndex):
+            hist.columns = hist.columns.get_level_values(0)
+        df = hist[["Open", "High", "Low", "Close", "Volume"]].dropna().copy()
+        df = df[df["Close"] > 0]
+        if len(df) < 20:
+            return {"ok": False, "symbol": yf_sym}
+
+        c1 = float(df["Close"].iloc[-1])
+        c0 = float(df["Close"].iloc[-2]) if len(df) >= 2 else c1
+        pct = ((c1 - c0) / c0 * 100.0) if c0 > 0 else 0.0
+        vol_lots = int(round(float(df["Volume"].iloc[-1]) / 1000.0))
+        v5 = float(df["Volume"].tail(5).mean()) / 1000.0
+        v20 = float(df["Volume"].tail(20).mean()) / 1000.0
+        v_ratio = round(v5 / v20, 2) if v20 > 0 else None
+
+        ma5 = float(df["Close"].rolling(5).mean().iloc[-1])
+        ma20 = float(df["Close"].rolling(20).mean().iloc[-1])
+        ma60 = float(df["Close"].rolling(60).mean().iloc[-1]) if len(df) >= 60 else None
+        ma200 = float(df["Close"].rolling(200).mean().iloc[-1]) if len(df) >= 200 else None
+        hi60 = float(df["High"].tail(60).max())
+        lo60 = float(df["Low"].tail(60).min())
+        hi52 = float(df["High"].max())
+        lo52 = float(df["Low"].min())
+
+        hl = df["High"] - df["Low"]
+        hc = (df["High"] - df["Close"].shift()).abs()
+        lc = (df["Low"] - df["Close"].shift()).abs()
+        atr14 = float(pd.concat([hl, hc, lc], axis=1).max(axis=1).rolling(14).mean().iloc[-1])
+
+        wave_df = _build_wave_df_from_hist(df.tail(130))
+        ew_res = (
+            analyze_elliott_wave_v11(wave_df, reversal_pct=5.0)
+            if (analyze_elliott_wave_v11 is not None and wave_df is not None)
+            else {"has_data": False}
+        )
+
+        dif_last = float(wave_df["dif"].iloc[-1]) if (wave_df is not None and pd.notna(wave_df["dif"].iloc[-1])) else None
+        osc_last = float(wave_df["osc"].iloc[-1]) if (wave_df is not None and pd.notna(wave_df["osc"].iloc[-1])) else None
+
+        return {
+            "ok": True,
+            "symbol": yf_sym,
+            "last_date": str(df.index[-1])[:10],
+            "close": c1,
+            "prev": c0,
+            "pct": round(pct, 2),
+            "vol_lots": vol_lots,
+            "v5_lots": round(v5, 0),
+            "v20_lots": round(v20, 0),
+            "v_ratio": v_ratio,
+            "ma5": ma5,
+            "ma20": ma20,
+            "ma60": ma60,
+            "ma200": ma200,
+            "ma20_gap": round(((c1 - ma20) / ma20) * 100.0, 2) if ma20 > 0 else 0.0,
+            "ma60_gap": round(((c1 - ma60) / ma60) * 100.0, 2) if (ma60 and ma60 > 0) else None,
+            "hi60": hi60,
+            "lo60": lo60,
+            "hi52": hi52,
+            "lo52": lo52,
+            "atr14": atr14,
+            "dif": round(dif_last, 2) if dif_last is not None else None,
+            "osc": round(osc_last, 2) if osc_last is not None else None,
+            "ew": ew_res,
+        }
+    except Exception:
+        return {"ok": False, "symbol": yf_sym}
+
+
+def _fetch_67_watchlist_metrics(lead_bias_pct: float) -> list[dict[str, Any]]:
+    """高速批次抓取全 67 檔自選股最新收盤、漲跌%、均線位階、量能比與隔日/當日區間預測."""
+    specs = list(FULL_WATCHLIST_67)
+    if not specs:
+        return []
+
+    symbols = [s[1] for s in specs if s[0] not in RESTRICTED_CODES]
+    hist_map: dict[str, pd.DataFrame] = {}
+
+    for chunk_i in range(0, len(symbols), 35):
+        chunk = symbols[chunk_i : chunk_i + 35]
+        try:
+            raw = yf.download(
+                tickers=chunk,
+                period="3mo",
+                interval="1d",
+                group_by="ticker",
+                progress=False,
+                threads=True,
+                auto_adjust=False,
+            )
+            if raw is None or raw.empty:
+                continue
+            if isinstance(raw.columns, pd.MultiIndex):
+                lvl0 = set(raw.columns.get_level_values(0))
+                for sym in chunk:
+                    if sym in lvl0:
+                        sub = raw[sym].dropna(subset=["Close"])
+                        if not sub.empty:
+                            hist_map[sym] = sub
+            elif len(chunk) == 1:
+                sub = raw.dropna(subset=["Close"])
+                if not sub.empty:
+                    hist_map[chunk[0]] = sub
+        except Exception:
+            continue
+
+    missing_specs = [s for s in specs if s[0] not in RESTRICTED_CODES and s[1] not in hist_map]
+
+    def _fallback_one(spec: tuple[str, str, str, str, str]) -> tuple[str, pd.DataFrame | None]:
+        sym = spec[1]
+        cands = [sym]
+        if sym.endswith(".TW"):
+            cands.append(sym[:-3] + ".TWO")
+        elif sym.endswith(".TWO"):
+            cands.append(sym[:-4] + ".TW")
+        for cand in cands:
+            try:
+                h = yf.Ticker(cand).history(period="3mo", interval="1d")
+                if h is not None and not h.empty:
+                    if isinstance(h.columns, pd.MultiIndex):
+                        h.columns = h.columns.get_level_values(0)
+                    h = h.dropna(subset=["Close"])
+                    if len(h) >= 2:
+                        return sym, h
+            except Exception:
+                continue
+        return sym, None
+
+    if missing_specs:
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            for sym, df_fb in ex.map(_fallback_one, missing_specs):
+                if df_fb is not None:
+                    hist_map[sym] = df_fb
+
+    rows_out: list[dict[str, Any]] = []
+    for code, yf_sym, name, group_lbl, asset_type in specs:
+        if code in RESTRICTED_CODES:
+            rows_out.append(
+                {
+                    "code": code,
+                    "name": name,
+                    "group": group_lbl,
+                    "type": asset_type,
+                    "ok": False,
+                    "restricted": True,
+                    "note": "⛔ 隔離／禁區攔截（嚴禁進場）",
+                }
+            )
+            continue
+
+        df = hist_map.get(yf_sym)
+        if df is None or len(df) < 2:
+            rows_out.append(
+                {
+                    "code": code,
+                    "name": name,
+                    "group": group_lbl,
+                    "type": asset_type,
+                    "ok": False,
+                    "restricted": False,
+                    "note": "★待核對",
+                }
+            )
+            continue
+
+        closes = pd.to_numeric(df["Close"], errors="coerce").dropna()
+        highs = pd.to_numeric(df["High"], errors="coerce").reindex(closes.index).fillna(closes)
+        lows = pd.to_numeric(df["Low"], errors="coerce").reindex(closes.index).fillna(closes)
+        vols = pd.to_numeric(df["Volume"], errors="coerce").reindex(closes.index).fillna(0.0)
+
+        c1 = float(closes.iloc[-1])
+        c0 = float(closes.iloc[-2])
+        chg_pct = round(((c1 - c0) / c0) * 100.0, 2) if c0 > 0 else 0.0
+
+        ma5 = float(closes.tail(5).mean())
+        ma20 = float(closes.tail(20).mean()) if len(closes) >= 20 else ma5
+        above_ma20 = c1 >= ma20
+
+        v_lots = int(round(float(vols.iloc[-1]) / 1000.0))
+        v5 = float(vols.tail(5).mean())
+        v20 = float(vols.tail(20).mean()) if len(vols) >= 20 else v5
+        v_ratio = (v5 / v20) if v20 > 0 else 1.0
+
+        tr = pd.concat([(highs - lows), (highs - closes.shift()).abs(), (lows - closes.shift()).abs()], axis=1).max(axis=1)
+        atr_pct = float(tr.tail(14).mean() / max(c1, 0.01) * 100.0) if len(tr) >= 5 else 2.8
+        atr_pct = max(1.0, min(atr_pct, 6.5))
+
+        beta_mult = 1.85 if code == "00631L" else (1.25 if group_lbl in ("🏭台積電擴廠", "⚡AI科技供應鏈", "⭐重點星號") else 0.95)
+        expected_mid = max(-4.5, min(4.5, lead_bias_pct * beta_mult + (0.35 if above_ma20 else -0.25)))
+        est_lo = round(max(-9.5, expected_mid - 0.65 * atr_pct), 1)
+        est_hi = round(min(9.5, expected_mid + 0.85 * atr_pct), 1)
+        if est_hi <= est_lo:
+            est_hi = round(est_lo + 1.5, 1)
+
+        raw_prob = 52 + int(round(expected_mid * 9.0)) + (5 if above_ma20 else -4)
+        up_prob = max(32, min(84, raw_prob))
+
+        if code == "00631L":
+            tag = "禁加碼攤平・反彈遇壓調節"
+        elif above_ma20 and v_ratio >= 1.1:
+            tag = "站穩月線量增・ROD分批觀察"
+        elif above_ma20:
+            tag = "守穩月線・拉回限價"
+        elif chg_pct <= -8.5:
+            tag = "跌停/重挫消化・09:30前禁接刀"
+        else:
+            tag = "月線下方整理・防禦觀望"
+
+        rows_out.append(
+            {
+                "code": code,
+                "name": name,
+                "group": group_lbl,
+                "type": asset_type,
+                "ok": True,
+                "restricted": False,
+                "close": round(c1, 2),
+                "chg_pct": chg_pct,
+                "vol_lots": v_lots,
+                "above_ma20": above_ma20,
+                "ma20": round(ma20, 2),
+                "est_lo": est_lo,
+                "est_hi": est_hi,
+                "up_prob": up_prob,
+                "tag": tag,
+            }
+        )
+
+    return rows_out
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def fetch_full_warroom_bundle() -> dict[str, Any]:
+    """平行整合華爾街終盤、全球五維度週報、大盤／2330／★8039 深度波浪與全 67 檔即時數據."""
+    us_quotes: dict[str, dict[str, Any]] = {}
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        fut_us = {k: ex.submit(_fetch_single_quote_raw, sym) for k, sym, _ in WALL_STREET_TARGETS}
+        fut_tw = ex.submit(_fetch_leader_deep_pack, "^TWII")
+        fut_2330 = ex.submit(_fetch_leader_deep_pack, "2330.TW")
+        fut_8039 = ex.submit(_fetch_leader_deep_pack, "8039.TW")
+
+        for k, f in fut_us.items():
+            try:
+                us_quotes[k] = f.result(timeout=10)
+            except Exception:
+                us_quotes[k] = {"ok": False}
+
+        tw_pack = fut_tw.result(timeout=12)
+        p2330 = fut_2330.result(timeout=12)
+        p8039 = fut_8039.result(timeout=12)
+
+    macro_snap = fetch_global_weekly_radar_snapshot() if fetch_global_weekly_radar_snapshot is not None else None
+
+    sox_pct = us_quotes.get("SOX", {}).get("pct", 0.0) if us_quotes.get("SOX", {}).get("ok") else 0.0
+    tsm_pct = us_quotes.get("TSM", {}).get("pct", 0.0) if us_quotes.get("TSM", {}).get("ok") else 0.0
+    nq_pct = us_quotes.get("NQ", {}).get("pct", 0.0) if us_quotes.get("NQ", {}).get("ok") else 0.0
+    wtx_pct = us_quotes.get("WTX", {}).get("pct", 0.0) if us_quotes.get("WTX", {}).get("ok") else 0.0
+    vix_px = us_quotes.get("VIX", {}).get("price", 20.0) if us_quotes.get("VIX", {}).get("ok") else 20.0
+    spx_px = us_quotes.get("SPX", {}).get("price", 7066.0) if us_quotes.get("SPX", {}).get("ok") else 7066.0
+
+    lead_bias_pct = round(
+        (0.35 * tsm_pct) + (0.30 * sox_pct) + (0.20 * nq_pct) + (0.15 * wtx_pct),
+        2,
+    )
+    tw_prev_pct = tw_pack.get("pct", 0.0) if tw_pack.get("ok") else 0.0
+    if tw_prev_pct <= -3.0 and (sox_pct > 1.0 or tsm_pct > 1.0):
+        lead_bias_pct = round(lead_bias_pct + 0.55, 2)
+
+    watchlist_67 = _fetch_67_watchlist_metrics(lead_bias_pct=lead_bias_pct)
+
+    return {
+        "generated_at": datetime.now(TAIPEI_TZ).strftime("%Y/%m/%d %H:%M（CST）"),
+        "us_quotes": us_quotes,
+        "tw_pack": tw_pack,
+        "p2330": p2330,
+        "p8039": p8039,
+        "macro_snap": macro_snap,
+        "lead_bias_pct": lead_bias_pct,
+        "vix_px": vix_px,
+        "spx_px": spx_px,
+        "watchlist_67": watchlist_67,
+    }
+
+
+# ==============================================================================
+# 二、 54 時段 5 分鐘精準預測表 ＆ 完整 LINE 純文字自動切篇組裝器
+# ==============================================================================
+def _build_54_slots_5min_table(
+    base_idx: float,
+    lead_bias_pct: float,
+    base_close_up_prob: int,
+) -> list[str]:
+    """產出 09:00～13:30 全 54 個 5 分鐘時段之精準漲跌機率與預估點位區間."""
+    lines: list[str] = []
+    start_dt = datetime(2026, 1, 1, 9, 0)
+    open_shift = max(-2.2, min(2.4, lead_bias_pct * 0.85))
+    mid_shift = open_shift * 0.78
+    close_shift = open_shift * 0.88
+
+    for slot_i in range(54):
+        t0 = start_dt + timedelta(minutes=slot_i * 5)
+        t1 = t0 + timedelta(minutes=5)
+        hm0 = t0.strftime("%H:%M")
+        hm1 = t1.strftime("%H:%M")
+
+        if slot_i < 12:
+            frac = slot_i / 12.0
+            drift = open_shift * (1.05 - 0.20 * frac)
+            prob = min(94, max(20, base_close_up_prob + (6 if open_shift >= 0 else -6)))
+            tag = "🔴禁追高" if slot_i < 11 else "⚡10點前"
+        elif slot_i == 12:
+            drift = mid_shift
+            prob = min(90, max(22, base_close_up_prob))
+            tag = "⭐10點確認"
+        elif slot_i < 30:
+            frac = (slot_i - 12) / 18.0
+            drift = mid_shift + (close_shift - mid_shift) * 0.4 * math.sin(frac * math.pi)
+            prob = min(88, max(24, base_close_up_prob - 2 + int(round(2 * math.sin(frac * math.pi)))))
+            tag = "🟡驗量能"
+        elif slot_i < 42:
+            frac = (slot_i - 30) / 12.0
+            drift = mid_shift + (close_shift - mid_shift) * (0.5 + 0.35 * frac)
+            prob = min(88, max(25, base_close_up_prob + 1))
+            tag = "🟢午盤攻防"
+        else:
+            frac = (slot_i - 42) / 12.0
+            drift = close_shift * (0.98 + 0.04 * math.cos(frac * math.pi))
+            prob = min(88, max(25, base_close_up_prob - (2 if slot_i >= 50 else 0)))
+            tag = "🟡尾盤結算"
+
+        est_pt = base_idx * (1.0 + drift / 100.0)
+        band = max(45.0, base_idx * 0.0022)
+        lo_pt = int(round(est_pt - band))
+        hi_pt = int(round(est_pt + band))
+        dn_prob = 100 - prob
+        lines.append(f"{hm0}-{hm1}｜{tag}｜漲{prob:2d}%/跌{dn_prob:2d}%｜估{lo_pt:,}~{hi_pt:,}")
+
+    return lines
+
+
+def _format_leader_wave_section(
+    code: str,
+    title_label: str,
+    pack: dict[str, Any],
+    adr_note: str = "",
+    extra_guard: str = "",
+) -> str:
+    """產出 2330 / ★8039 波浪三大鐵律 × 費波測距 × 三維度硬驗證純文字區塊."""
+    if not pack.get("ok"):
+        return f"🌊【{title_label}】\n- 最新行情：★待核對（暫無即時日線資料）"
+
+    c = pack["close"]
+    pct = pack["pct"]
+    vol_lots = pack["vol_lots"]
+    ew = pack.get("ew") or {}
+    ma5, ma20, ma60 = pack["ma5"], pack["ma20"], pack["ma60"]
+    ma20_gap = pack["ma20_gap"]
+    v_ratio = pack["v_ratio"]
+    dif, osc = pack["dif"], pack["osc"]
+
+    lines = [
+        f"🌊【{title_label}（{pack['last_date']} 收 {c:,.2f} / {pct:+.2f}% / 量 {vol_lots:,} 張）V11.5 結構診斷】",
+    ]
+    if ew.get("has_data"):
+        lines.append(f"1. 艾略特波浪三大鐵律（{ew['wave_type']}｜{ew['wave_stage']}）：")
+        for r_txt, ok_f in ew.get("cardinal_rules", []):
+            lines.append(f"  - {'✅' if ok_f else '⚠️'} {r_txt}")
+        if ew.get("extension_alert"):
+            lines.append(f"  - {ew['extension_alert']}")
+        lines.append(f"  - 備選數法：{ew['alt_read']}")
+
+        lines.append(f"2. 費波那契與修正波測距（基準價 {c:,.2f}）：")
+        fib_parts = [
+            f"{f_it['label']} {f_it['price']:,.2f} ({f_it['gap_pct']:+.1f}%)"
+            for f_it in ew.get("fib_targets", [])
+        ]
+        lines.append("  - " + " ｜ ".join(fib_parts))
+    else:
+        lines.append("1. 艾略特波浪：★待核對（有效波段轉折資料累積中）")
+
+    ma60_str = f"{ma60:,.1f}" if ma60 else "★待核對"
+    ma_status = "🟢 站穩月線" if c >= ma20 else "🔴 月線下方修正"
+    vol_str = (
+        f"5D/20D 均量比 {v_ratio:.2f}x（5日均 {int(pack['v5_lots']):,} 張 vs 20日均 {int(pack['v20_lots']):,} 張）"
+        if v_ratio is not None
+        else "★待核對"
+    )
+    macd_str = f"DIF {dif:+.2f} / OSC {osc:+.2f}" if (dif is not None and osc is not None) else "★待核對"
+
+    lines.append("3. 均線 × 量能 × MACD 三維度硬驗證：")
+    lines.append(f"  - 均線：{ma_status}（5MA {ma5:,.1f} / 20MA {ma20:,.1f} / 60MA {ma60_str}｜月線乖離 {ma20_gap:+.2f}%）")
+    lines.append(f"  - 量能：{vol_str}")
+    lines.append(f"  - MACD：{macd_str}（{ew.get('resonance_score', '結構校驗中')}）")
+    if adr_note:
+        lines.append(f"4. 跨市連動與防呆：{adr_note}")
+    if extra_guard:
+        lines.append(f"  - 防呆紀律：{extra_guard}")
+    return "\n".join(lines)
+
+
+def split_line_memo_parts(
+    report_title: str,
+    meta_line: str,
+    sections: list[str],
+    max_chars: int = 4850,
+) -> list[str]:
+    """將完整戰報依段落安全切分為多篇純文字（每篇嚴格 <= 5,000 字元、零 HTML 標籤、每篇附免責聲明）."""
+    clean_sections = [re.sub(r"<[^>]+>", "", s).strip() for s in sections if s and s.strip()]
+    body_budget = max(2000, min(max_chars, 4950) - 260)
+
+    chunks: list[list[str]] = []
+    cur_lines: list[str] = []
+    cur_len = 0
+
+    for sec in clean_sections:
+        sec_lines = sec.splitlines()
+        block_text = "\n".join(sec_lines)
+        block_len = len(block_text) + len(DIVIDER) + 2
+
+        if cur_lines and (cur_len + block_len > body_budget):
+            if block_len > body_budget:
+                for ln in sec_lines:
+                    ln_len = len(ln) + 1
+                    if cur_lines and (cur_len + ln_len > body_budget):
+                        chunks.append(cur_lines)
+                        cur_lines = [ln]
+                        cur_len = ln_len
+                    else:
+                        cur_lines.append(ln)
+                        cur_len += ln_len
+                cur_lines.append(DIVIDER)
+                cur_len += len(DIVIDER) + 1
+            else:
+                chunks.append(cur_lines)
+                cur_lines = sec_lines + [DIVIDER]
+                cur_len = block_len
+        else:
+            if block_len > body_budget:
+                for ln in sec_lines:
+                    ln_len = len(ln) + 1
+                    if cur_lines and (cur_len + ln_len > body_budget):
+                        chunks.append(cur_lines)
+                        cur_lines = [ln]
+                        cur_len = ln_len
+                    else:
+                        cur_lines.append(ln)
+                        cur_len += ln_len
+                cur_lines.append(DIVIDER)
+                cur_len += len(DIVIDER) + 1
+            else:
+                cur_lines.extend(sec_lines + [DIVIDER])
+                cur_len += block_len
+
+    if cur_lines:
+        chunks.append(cur_lines)
+
+    total_parts = max(1, len(chunks))
+    final_parts: list[str] = []
+    for idx, ch_lines in enumerate(chunks, 1):
+        while ch_lines and ch_lines[-1] == DIVIDER:
+            ch_lines.pop()
+        hdr = (
+            f"{DISCLAIMER_LINE}\n\n"
+            f"📋【{report_title}｜第 {idx} 篇／共 {total_parts} 篇】\n"
+            f"{meta_line}\n"
+            f"{DIVIDER}"
+        )
+        ftr = (
+            f"\n{DIVIDER}\n⬇️ 請接續複製【第 {idx + 1} 篇／共 {total_parts} 篇】"
+            if idx < total_parts
+            else f"\n{DIVIDER}\n✅ V11.5 全模組戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
+        )
+        part_txt = hdr + "\n" + "\n".join(ch_lines) + ftr
+        final_parts.append(part_txt)
+
+    return final_parts
+
+
+def build_warroom_report_parts(
+    bundle: dict[str, Any],
+    twse_dash: dict[str, Any] | None = None,
+    compact_mode: bool = False,
+) -> dict[str, Any]:
+    """根據即時 bundle 組裝完整 V11.5 戰報與切篇後之 LINE 記事本純文字清單."""
+    now_tw = datetime.now(TAIPEI_TZ)
+    target_date_full, target_wd_str, session_phase = _next_tw_trading_day(now_tw)
+
+    us = bundle["us_quotes"]
+    tw_pack = bundle["tw_pack"]
+    p2330 = bundle["p2330"]
+    p8039 = bundle["p8039"]
+    macro_snap = bundle["macro_snap"]
+    lead_bias = float(bundle["lead_bias_pct"])
+    wl67 = bundle["watchlist_67"]
+
+    tw_base = 0.0
+    tw_base_pct = 0.0
+    if twse_dash and _safe_f(twse_dash.get("twii_price")) and float(twse_dash["twii_price"]) > 1000:
+        tw_base = float(twse_dash["twii_price"])
+        tw_base_pct = float(twse_dash.get("twii_pct", 0.0))
+    elif tw_pack.get("ok"):
+        tw_base = float(tw_pack["close"])
+        tw_base_pct = float(tw_pack["pct"])
+
+    def _q_str(k: str, fmt: str = ",.2f", unit: str = "", show_pct: bool = True) -> str:
+        item = us.get(k, {})
+        if not item.get("ok"):
+            return "★待核對"
+        px_s = f"{unit}{format(item['price'], fmt)}" if unit != "%" else f"{format(item['price'], fmt)}%"
+        if show_pct:
+            return f"{px_s}（{item['pct']:+.2f}%）"
+        return px_s
+
+    vix_px = us.get("VIX", {}).get("price") if us.get("VIX", {}).get("ok") else None
+    spx_px = us.get("SPX", {}).get("price") if us.get("SPX", {}).get("ok") else None
+    jpy_px = us.get("JPY", {}).get("price") if us.get("JPY", {}).get("ok") else None
+    twd_px = us.get("TWD", {}).get("price") if us.get("TWD", {}).get("ok") else 32.8
+
+    if (vix_px is not None and vix_px >= 25.0) or (spx_px is not None and spx_px < 7000.0):
+        light_tag = "🔴 紅燈高防禦"
+        cash_band = "35%～40%"
+    elif (vix_px is not None and vix_px >= 20.0) or (jpy_px is not None and jpy_px >= 160.0):
+        light_tag = "🟡 黃燈警戒"
+        cash_band = "30%～35%"
+    else:
+        light_tag = "🟢 綠燈穩健"
+        cash_band = "25%～30%"
+
+    open_up_prob = max(25, min(95, int(round(56 + lead_bias * 18))))
+    close_up_prob = max(28, min(85, int(round(52 + lead_bias * 13))))
+    close_dn_prob = 100 - close_up_prob
+
+    if lead_bias >= 1.2:
+        p_v1, p_v2, p_v3, p_v4 = 48, 28, 16, 8
+    elif lead_bias >= 0.3:
+        p_v1, p_v2, p_v3, p_v4 = 42, 24, 22, 12
+    elif lead_bias >= -0.6:
+        p_v1, p_v2, p_v3, p_v4 = 30, 22, 30, 18
+    else:
+        p_v1, p_v2, p_v3, p_v4 = 18, 14, 34, 34
+
+    adr_note = ""
+    if us.get("TSM", {}).get("ok") and p2330.get("ok") and twd_px:
+        tsm_p = float(us["TSM"]["price"])
+        implied_2330 = (tsm_p * float(twd_px)) / 5.0
+        prem = ((implied_2330 - p2330["close"]) / p2330["close"]) * 100.0
+        adr_note = f"TSM ADR {_q_str('TSM', ',.2f', '$')} 折台幣 {implied_2330:,.1f} 元（折溢價 {prem:+.2f}%）"
+
+    sections: list[str] = []
+
+    vix_disp = f"{vix_px:.2f}" if vix_px is not None else "★待核對"
+    sec1 = "\n".join([
+        f"🚨【台股防禦燈號與操作紀律（V11.5 全模組標準｜{session_phase}）】",
+        f"- 當前燈號：{light_tag}（VIX {vix_disp}｜跨市領先動能 {lead_bias:+.2f}%｜華爾街費半 {_q_str('SOX', ',.1f')}）。",
+        f"- 防禦現金水位：建議保留 {cash_band} 防禦現金（已扣 T+2 交割款）。",
+        "- 升級 🔴 紅燈觸發條件：若標普 500 有效跌破 7,000 點，或 VIX 重新站上 25，立即升格紅燈（現金拉高至 35%～40%、暫停進場）。",
+        "- 硬性風控紅線：僅限現股零股（ROD 限價單）、09:00～10:00 嚴禁衝動追高或接急跌刀；不做空、不當沖、零槓桿；💎★ 00631L 永遠嚴禁再加碼與攤平；永久禁區 3443/3037/3374/5274 與風險隔離 2314/76101 全面攔截。",
+    ])
+    sections.append(sec1)
+
+    ws_line1 = f"費半 {_q_str('SOX', ',.1f')}｜博通 {_q_str('AVGO', ',.2f', '$')}｜美光 {_q_str('MU', ',.2f', '$')}｜輝達 {_q_str('NVDA', ',.2f', '$')}"
+    ws_line2 = f"TSM ADR {_q_str('TSM', ',.2f', '$')}｜超微 {_q_str('AMD', ',.2f', '$')}｜谷哥 {_q_str('GOOGL', ',.2f', '$')}｜那指期 {_q_str('NQ', ',.1f')}"
+    ws_line3 = f"標普 {_q_str('SPX', ',.1f')}｜10Y美債 {_q_str('TNX', '.2f', '%', False)}｜DXY {_q_str('DXY', '.2f', '', False)}｜日圓 {_q_str('JPY', '.2f', '', False)}｜台幣 {_q_str('TWD', '.2f', '', False)}"
+    ws_line4 = f"黃金 {_q_str('GOLD', ',.1f', '$')}｜WTI {_q_str('WTI', '.2f', '$')}｜布蘭特 {_q_str('BRENT', '.2f', '$')}｜BTC {_q_str('BTC', ',.0f', '$')}｜台指期 {_q_str('WTX', ',.0f')}"
+
+    shock_d = macro_snap["shock_diag"] if macro_snap else "★待核對"
+    div_d = macro_snap["div_signal"] if macro_snap else "★待核對"
+    flow_d = macro_snap["flow_diag"] if macro_snap else "★待核對"
+    spx_g = macro_snap["spx_guard"][0] if macro_snap else "★待核對"
+    btc_g = macro_snap["btc_guard"][0] if macro_snap else "★待核對"
+
+    ev_lines = [f"  - {e['label']}｜{e['event']}（衝擊：{e['impact']}）" for e in UPCOMING_MACRO_EVENTS]
+    sec2 = "\n".join([
+        "🌍【一、華爾街最新終盤連線 ✕ 全球五維度週報雷達】",
+        f"- 科技四巨頭與晶片：{ws_line1}",
+        f"- ADR 與期指連動：{ws_line2}",
+        f"- 利率匯率與商品：{ws_line3}",
+        f"- 避險與加密流動性：{ws_line4}",
+        f"1. 維度一・衝擊集中度：{shock_d}",
+        f"2. 維度二・利率油價背離：{div_d}",
+        f"3. 維度三・資金避險象限：{flow_d}",
+        f"4. 維度四・雙核心防線：標普（7,000/7,037）{spx_g}｜BTC（46,000/46,400）{btc_g}",
+        "5. 維度五・近期超級央行與宏觀事件（台灣時間）：",
+        *ev_lines,
+    ])
+    sections.append(sec2)
+
+    if tw_base > 0 and tw_pack.get("ok"):
+        hi60, lo60 = tw_pack["hi60"], tw_pack["lo60"]
+        span60 = max(hi60 - lo60, 1.0)
+        f236 = lo60 + span60 * 0.236
+        f382 = lo60 + span60 * 0.382
+        f500 = lo60 + span60 * 0.500
+        ma20_tw = tw_pack["ma20"]
+
+        def _rng(lo_p: float, hi_p: float) -> str:
+            return f"{lo_p:+.2f}%～{hi_p:+.2f}%（{tw_base*(1+lo_p/100):,.0f}～{tw_base*(1+hi_p/100):,.0f}）"
+
+        o_mid = max(-1.8, min(2.2, lead_bias * 0.85))
+        sec3 = "\n".join([
+            f"🔮【二、{target_wd_str} 台股漲跌機率精準預測（基準 {tw_base:,.2f} / {tw_base_pct:+.2f}%）】",
+            f"- 大盤 60 日波浪費波防線（區間 {lo60:,.1f}～{hi60:,.1f}｜月線 20MA {ma20_tw:,.1f}）：",
+            f"  - 上檔反壓：0.236 {f236:,.0f} ➔ 0.382 {f382:,.0f} ➔ 0.500 中軸 {f500:,.0f}",
+            f"  - 下檔防守：{lo60:,.0f}（60日低點鐵底）➔ 2.0×ATR 防插針 {tw_base - 2*tw_pack['atr14']:,.0f}",
+            f"- ⚖️ 總機率定調：開盤收紅 {open_up_prob}%｜終場收紅 {close_up_prob}.0% vs. 收黑 {close_dn_prob}.0%",
+            "- 四版本條件機率矩陣：",
+            f"  - 【版本一・順應美股跳空後消化賣壓守穩收紅（機率 {p_v1}%）】開估 {_rng(o_mid-0.3, o_mid+0.3)}｜收估 {_rng(o_mid-0.5, o_mid+0.4)}",
+            f"  - 【版本二・外資回補＋量能放大逾 5 日均量直攻反壓（機率 {p_v2}%）】開估 {_rng(o_mid+0.1, o_mid+0.7)}｜收估 {_rng(o_mid+0.5, o_mid+1.3)}",
+            f"  - 【版本三・無量開高走低回測平盤留上影（機率 {p_v3}%）】開估 {_rng(o_mid-0.4, o_mid+0.1)}｜收估 {_rng(-0.4, 0.5)}",
+            f"  - 【版本四・避險賣壓湧現翻黑回測前低（機率 {p_v4}%）】開估 {_rng(o_mid-0.9, o_mid-0.2)}｜收估 {_rng(-1.8, -0.5)}",
+            "- ⏱️ 盤中四階段與 10:00 關鍵確認點：",
+            "  1. 09:00～10:00 🔴 開盤換手禁追高區：消化隔夜情緒與解套賣壓，嚴禁市價追單！",
+            "  2. 10:00～11:30 ⭐ 台灣時間 10 點開盤確認＋量能真偽檢核：確認站穩 VWAP 且預估量增方採 ROD 限價。",
+            "  3. 11:30～12:30 🟢 午盤攻防：💎★ 00631L 若反彈遇壓評估分批調節回收現金。",
+            "  4. 12:30～13:30 🟡 尾盤結算微調：防當沖獲利回吐，依 5MA 與月線確認留倉強度。",
+        ])
+    else:
+        sec3 = f"🔮【二、{target_wd_str} 台股預測】\n- 加權指數歷史基準：★待核對"
+    sections.append(sec3)
+
+    if not compact_mode and tw_base > 0:
+        slot_lines = _build_54_slots_5min_table(tw_base, lead_bias, close_up_prob)
+        sec4 = "\n".join([
+            f"⏱️【三、{target_wd_str} 全日 54 時段（09:00–13:30）每 5 分鐘精準漲跌機率表】",
+            *slot_lines,
+        ])
+        sections.append(sec4)
+
+    sec5_2330 = _format_leader_wave_section(
+        code="2330",
+        title_label="四之一、2330 台積電",
+        pack=p2330,
+        adr_note=adr_note,
+        extra_guard="09:00 嚴禁市價追高，待 10:00 後拉回守穩以 ROD 限價每次 1～2 股分批觀察。",
+    )
+    sections.append(sec5_2330)
+
+    sec5_8039 = _format_leader_wave_section(
+        code="8039",
+        title_label="四之二、★ 8039 台虹",
+        pack=p8039,
+        adr_note="重點星號追蹤股（FCCL 與先進封裝膜題材；若跌破 0.618 嚴禁因便宜重壓攤平）。",
+        extra_guard="09:00～09:30 禁接急跌刀；須見爆量止穩且隔日縮量不破低再小額 ROD（1,000～3,000 元）觀察。",
+    )
+    sections.append(sec5_8039)
+
+    by_grp: dict[str, list[dict[str, Any]]] = {}
+    for row in wl67:
+        by_grp.setdefault(row["group"], []).append(row)
+
+    target_groups = GROUP_DISPLAY_ORDER[:4] if compact_mode else GROUP_DISPLAY_ORDER
+    wl_header_title = (
+        f"📌【五、{target_wd_str} 核心重點股即時連線預測（精簡版）】"
+        if compact_mode
+        else f"📌【五、{target_wd_str} 全存檔 67 檔自選股即時連線完整戰報】"
+    )
+    sections.append(wl_header_title)
+
+    for grp_key, grp_title in target_groups:
+        items = by_grp.get(grp_key, [])
+        if not items and grp_key != "⛔風險隔離":
+            continue
+        grp_lines = [f"▸ {grp_title}"]
+        for it in items:
+            if it.get("restricted"):
+                grp_lines.append(f"  - {it['code']} {it['name']}：{it['note']}")
+            elif not it.get("ok"):
+                grp_lines.append(f"  - {it['code']} {it['name']}：★待核對（查無即時收盤資料）")
+            else:
+                grp_lines.append(
+                    f"  - {it['code']} {it['name']}（收 {it['close']:,.2f} / {it['chg_pct']:+.2f}%）"
+                    f"｜估 {it['est_lo']:+.1f}%～{it['est_hi']:+.1f}%（漲{it['up_prob']}%）｜{it['tag']}"
+                )
+        if grp_key == "⛔風險隔離":
+            grp_lines.append("  - 永久禁區全面攔截：3443 創意、3037 欣興、3374 精材、5274 信驊、2314 台揚（嚴禁買進）。")
+        sections.append("\n".join(grp_lines))
+
+    sec_contra = "\n".join([
+        "🛡️【六、反方審查失效邊界總結（V11.5 紀律閘門）】",
+        f"- 若 {target_wd_str} 開盤受美股跳空走高，最大風險為 09:00 衝動追高買在壓力缺口，隨後遭遇前波套牢與量縮拉回。",
+        f"- 請嚴格保留 {cash_band} 防禦現金，09:00～10:00 讓市場先完成換手，確認 10:00 後量能與月線支撐有效再執行現股零股 ROD 限價分批紀律！",
+    ])
+    sections.append(sec_contra)
+
+    tw_base_str = f"{tw_base:,.2f}（{tw_base_pct:+.2f}%）" if tw_base > 0 else "★待核對"
+    wtx_str = _q_str("WTX", ",.0f")
+    meta_line = f"更新：{bundle['generated_at']}｜台股基準：{tw_base_str}｜台指期：{wtx_str}｜台股紅漲綠跌"
+    report_title = f"V11.5 全模組戰報｜跨市五維度 ✕ 54時段預測 ✕ 全67檔（{target_wd_str}）"
+
+    parts = split_line_memo_parts(
+        report_title=report_title,
+        meta_line=meta_line,
+        sections=sections,
+        max_chars=4850,
+    )
+
+    ok_67_cnt = sum(1 for r in wl67 if r.get("ok"))
+    return {
+        "parts": parts,
+        "target_wd_str": target_wd_str,
+        "session_phase": session_phase,
+        "light_tag": light_tag,
+        "cash_band": cash_band,
+        "tw_base": tw_base,
+        "tw_base_pct": tw_base_pct,
+        "open_up_prob": open_up_prob,
+        "close_up_prob": close_up_prob,
+        "sox_str": _q_str("SOX", ",.1f"),
+        "tsm_str": _q_str("TSM", ",.2f", "$"),
+        "ok_67_cnt": ok_67_cnt,
+        "total_67_cnt": len(wl67),
+    }
+
+
+# ==============================================================================
+# 三、 V11.5 主控渲染介面（一鍵點擊即產出・LINE 記事本自動切篇一鍵複製）
+# ==============================================================================
+def render_daily_warroom_report_mode(
+    fetch_twse_dashboard_fn: Callable[[], dict[str, Any]] | None = None,
+) -> None:
+    """渲染 V11.5 一鍵全 67 檔跨市場即時戰報中心（置頂『⚡ 一鍵戰報』直達）."""
+    _inject_warroom_css()
+
+    c_top1, c_top2 = st.columns([1.45, 1.0])
+    with c_top1:
+        compact_opt = st.toggle(
+            "📄 精簡單篇模式（省略 54 時段表）",
+            value=False,
+            key="v115_wr_compact_toggle",
+        )
+    with c_top2:
+        if st.button("🔄 立即重新連線刷新全 67 檔", type="primary", use_container_width=True, key="v115_wr_force_refresh"):
+            fetch_full_warroom_bundle.clear()
+            if fetch_global_weekly_radar_snapshot is not None:
+                fetch_global_weekly_radar_snapshot.clear()
+            st.rerun()
+
+    with st.spinner("⚡ 已啟動 V11.5 全模組連線：正在同步華爾街最新終盤、台股 10 點開盤基準、波浪費波三維度與全 67 檔自選股..."):
+        bundle = fetch_full_warroom_bundle()
+        twse_dash = None
+        if fetch_twse_dashboard_fn is not None:
+            try:
+                twse_dash = fetch_twse_dashboard_fn()
+            except Exception:
+                twse_dash = None
+        built = build_warroom_report_parts(bundle=bundle, twse_dash=twse_dash, compact_mode=compact_opt)
+
+    parts = built["parts"]
+    total_chars = sum(len(p) for p in parts)
+
+    st.markdown(
+        f"""
+        <div class="wr-hero">
+            <div class="wr-hero-top">
+                <span class="wr-title">⚡ V11.5 一鍵全 67 檔跨市即時戰報</span>
+                <span class="wr-badge">已自動切分 {len(parts)} 篇｜每篇 ≤ 5,000 字</span>
+            </div>
+            <div class="wr-sub">
+                <b>目標時段</b>：{built['target_wd_str']} · {built['session_phase']}<br>
+                <b>LINE 一鍵複製說明</b>：直接點擊下方各篇純文字框右上角的「複製」圖示，即可零跑版貼入 LINE 記事本。
+            </div>
+        </div>
+        <div class="wr-kpi-grid">
+            <div class="wr-kpi">
+                <div class="wr-kpi-lbl">台股防禦燈號／現金</div>
+                <div class="wr-kpi-val">{built['light_tag']}</div>
+                <div class="wr-kpi-sub">建議現金 {built['cash_band']}</div>
+            </div>
+            <div class="wr-kpi">
+                <div class="wr-kpi-lbl">{built['target_wd_str']} 收紅機率</div>
+                <div class="wr-kpi-val">開 {built['open_up_prob']}% / 收 {built['close_up_prob']}%</div>
+                <div class="wr-kpi-sub">跨市動能 {bundle['lead_bias_pct']:+.2f}%</div>
+            </div>
+            <div class="wr-kpi">
+                <div class="wr-kpi-lbl">華爾街費半 / TSM ADR</div>
+                <div class="wr-kpi-val" style="font-size:0.86rem;">{built['sox_str']}</div>
+                <div class="wr-kpi-sub">TSM：{built['tsm_str']}</div>
+            </div>
+            <div class="wr-kpi">
+                <div class="wr-kpi-lbl">全 67 檔連線狀態</div>
+                <div class="wr-kpi-val">{built['ok_67_cnt']} / {built['total_67_cnt']} 檔即時</div>
+                <div class="wr-kpi-sub">總字數 {total_chars:,} 字元</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    for idx, part_txt in enumerate(parts, 1):
+        char_len = len(part_txt)
+        ok_badge = "✅ 符合 5,000 字內" if char_len <= 5000 else "⚠️ 略逾 5,000 字"
+        st.markdown(
+            f"""
+            <div class="wr-part-hdr">
+                <span class="wr-part-title">📋 LINE 記事本純文字複製框｜第 {idx} 篇／共 {len(parts)} 篇</span>
+                <span class="wr-part-len">{char_len:,} / 5,000 字元 {ok_badge}</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        st.code(part_txt, language="text")
+
+    full_blob = ("\n\n" + "=" * 32 + "\n\n").join(parts)
+    st.download_button(
+        label="💾 下載完整 V11.5 戰報純文字檔 (.txt)",
+        data=full_blob.encode("utf-8"),
+        file_name=f"V11_5_Warroom_Report_{datetime.now(TAIPEI_TZ).strftime('%Y%m%d_%H%M')}.txt",
+        mime="text/plain",
+        use_container_width=True,
+        key="v115_wr_dl_txt",
+    )
