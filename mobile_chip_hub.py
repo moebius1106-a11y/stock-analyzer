@@ -23,9 +23,10 @@ from typing import Any, Callable, Sequence
 
 import numpy as np
 import pandas as pd
-import requests
 import streamlit as st
 import yfinance as yf
+
+from chip_research import SYMBOL
 
 try:
     import plotly.graph_objects as go
@@ -131,7 +132,6 @@ def inject_mobile_v11_css() -> None:
             "wl_border": "#1E293B",
             "dot_bg": "#FFFFFF",
             "disc_bg": "rgba(245, 158, 11, 0.12)",
-            "disc_txt": "#F1F5F9",
             "ban_txt": "#FCA5A5",
         }
     else:
@@ -176,7 +176,6 @@ def inject_mobile_v11_css() -> None:
             "wl_border": "#E2E8F0",
             "dot_bg": "#FFFFFF",
             "disc_bg": "rgba(245, 158, 11, 0.09)",
-            "disc_txt": "#334155",
             "ban_txt": "#B91C1C",
         }
 
@@ -236,7 +235,7 @@ def inject_mobile_v11_css() -> None:
             font-size: 0.78rem;
             line-height: 1.48;
             margin-bottom: 10px;
-            color: {t['disc_txt']};
+            color: inherit;
         }}
         .v11-ban-alert {{
             background: {t['bull_bg']};
@@ -634,10 +633,24 @@ def _safe_segmented_control(
 
 
 def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None:
-    if "mc_selected_code" not in st.session_state:
-        st.session_state["mc_selected_code"] = default_code
-    if "mc_watchlist" not in st.session_state or not st.session_state["mc_watchlist"]:
-        st.session_state["mc_watchlist"] = initial_watchlist
+    # A session opened with an older build may contain invalid codes or mismatched tickers.
+    prior = st.session_state.get("mc_watchlist") or []
+    valid = []
+    for row in prior:
+        code = row.get("code") if isinstance(row, dict) else None
+        if not isinstance(code, str) or not SYMBOL.fullmatch(code) or code in RESTRICTED_CODES:
+            continue
+        if row.get("yf_ticker") and _clean_code(row["yf_ticker"]) != code:
+            continue
+        valid.append(row)
+    if not valid or len(valid) != len(prior):
+        st.session_state["mc_watchlist"] = valid or initial_watchlist
+    selected = st.session_state.get("mc_selected_code")
+    if not any(row["code"] == selected for row in st.session_state["mc_watchlist"]):
+        first = st.session_state["mc_watchlist"]
+        st.session_state["mc_selected_code"] = first[0]["code"] if first else default_code
+        if selected is not None:
+            st.session_state["mc_pending_quick_code"] = st.session_state["mc_selected_code"]
     if "mc_last_tick_str" not in st.session_state:
         st.session_state["mc_last_tick_str"] = datetime.now(TAIPEI_TZ).strftime("%H:%M:%S")
     if "mc_tick_tape" not in st.session_state:
@@ -1933,66 +1946,52 @@ def _render_sector_heatmap(sectors: list[dict]) -> None:
 # 四、 即時與盤後真實資料管線（TWSE T86 / yfinance 日線與 .TWO 備援）
 # ==============================================================================
 def _clean_code(ticker: str) -> str:
-    return str(ticker or "").strip().upper().removesuffix(".TWO").removesuffix(".TW")
+    text = str(ticker or "").strip().upper()
+    return text.rsplit(".", 1)[0] if text.endswith((".TW", ".TWO")) else text
+
+
+def _validate_switch_code(raw_input: str, current_code: str) -> tuple[str | None, str | None]:
+    """Validate manual ticker input before mutating state, watchlist, or triggering fetches."""
+    cleaned = _clean_code(raw_input)
+    if not cleaned:
+        return None, (
+            f"請輸入有效的台股代號（例如 2330、0050、2887Z1）；目前仍檢視 {current_code}。"
+        )
+    if not SYMBOL.fullmatch(cleaned):
+        return None, (
+            "代號格式無效（請輸入 4～6 碼數字，可接合法英數尾碼，如 2330、0050、2887Z1）；"
+            f"目前仍檢視 {current_code}。"
+        )
+    if cleaned in RESTRICTED_CODES:
+        return None, (
+            f"代號「{cleaned}」屬站內隔離標的，禁止切換與查詢；目前仍檢視 {current_code}。"
+        )
+    return cleaned, None
 
 
 def _to_yf_ticker(code: str, stock_names: dict[str, str]) -> str:
+    code = code.strip().upper()
     c = _clean_code(code)
     if f"{c}.TWO" in stock_names:
         return f"{c}.TWO"
     if f"{c}.TW" in stock_names:
         return f"{c}.TW"
-    if code.upper().endswith((".TW", ".TWO")):
-        return code.upper()
+    if code.endswith((".TW", ".TWO")):
+        return code
     return f"{c}.TW" if c and c[0].isdigit() else c
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def _fetch_twse_t86_latest_map() -> tuple[dict[str, dict[str, int]], str]:
-    now_tw = datetime.now(TAIPEI_TZ)
-    headers = {"User-Agent": "Mozilla/5.0"}
-    for offset in range(0, 7):
-        dt = now_tw - timedelta(days=offset)
-        if dt.weekday() >= 5:
-            continue
-        date_str = dt.strftime("%Y%m%d")
-        url = f"https://www.twse.com.tw/rwd/zh/fund/T86?date={date_str}&selectType=ALLBUT0999&response=json"
-        try:
-            resp = requests.get(url, headers=headers, timeout=(2.0, 4.0))
-            if resp.status_code != 200:
-                continue
-            payload = resp.json()
-            if payload.get("stat") != "OK" or not payload.get("data"):
-                continue
-            fields = payload.get("fields", [])
-            rows = payload.get("data", [])
-
-            def _to_lots(v: Any) -> int:
-                try:
-                    return int(round(float(str(v or "0").replace(",", "").strip()) / 1000.0))
-                except Exception:
-                    return 0
-
-            i_code = 0
-            i_fgn = next((i for i, f in enumerate(fields) if "外陸資買賣超" in f), 4)
-            i_tr = next((i for i, f in enumerate(fields) if "投信買賣超" in f), 10)
-            i_tot = next((i for i, f in enumerate(fields) if "三大法人買賣超" in f), len(fields) - 1)
-
-            out: dict[str, dict[str, int]] = {}
-            for r in rows:
-                if len(r) <= max(i_code, i_fgn, i_tr, i_tot):
-                    continue
-                c = str(r[i_code]).strip()
-                out[c] = {
-                    "foreign_lots": _to_lots(r[i_fgn]),
-                    "trust_lots": _to_lots(r[i_tr]),
-                    "total_lots": _to_lots(r[i_tot]),
-                }
-            if out:
-                return out, f"{date_str[:4]}/{date_str[4:6]}/{date_str[6:]}"
-        except Exception:
-            continue
-    return {}, "★待核對"
+def _fetch_twse_t86_latest_map() -> tuple[dict[str, dict[str, float]], str]:
+    from chip_views import latest
+    day, records = latest(datetime.now(TAIPEI_TZ).date(), "T86")
+    if not day:
+        return {}, "★待核對"
+    return {
+        c: {"foreign_lots": r["外陸資"] / 1000, "trust_lots": r["投信"] / 1000,
+            "dealer_lots": r["自營商"] / 1000, "total_lots": r["三大法人"] / 1000}
+        for c, r in records.items() if c not in RESTRICTED_CODES
+    }, day.strftime("%Y/%m/%d")
 
 
 def _download_symbol_history_raw(yf_ticker: str) -> tuple[str, pd.DataFrame | None]:
@@ -2168,7 +2167,7 @@ def _build_initial_watchlist(favorites: list[str], stock_names: dict[str, str]) 
     ordered: list[tuple[str, str]] = []
     for fav in favorites or []:
         c = _clean_code(fav)
-        if not c or not c[0].isdigit() or c in RESTRICTED_CODES or c in seen:
+        if not SYMBOL.fullmatch(c) or c in RESTRICTED_CODES or c in seen:
             continue
         seen.add(c)
         yf_tk = _to_yf_ticker(fav, stock_names)
@@ -2273,13 +2272,16 @@ def render_mobile_chip_hub_mode(
             label_visibility="collapsed",
             placeholder="輸入台股代號如 2330",
         )
+    switch_err: str | None = None
     with c_btn:
         if st.button("🔎 切換標的", use_container_width=True, key="v11_btn_switch"):
-            new_c = _clean_code(custom_in)
+            new_c, switch_err = _validate_switch_code(
+                custom_in, st.session_state["mc_selected_code"]
+            )
             if new_c:
                 st.session_state["mc_selected_code"] = new_c
                 if not any(x["code"] == new_c for x in st.session_state["mc_watchlist"]):
-                    yf_tk = _to_yf_ticker(new_c, stock_names)
+                    yf_tk = _to_yf_ticker(custom_in, stock_names)
                     st.session_state["mc_watchlist"].insert(
                         0,
                         {
@@ -2295,6 +2297,23 @@ def render_mobile_chip_hub_mode(
                     )
                 st.session_state["mc_last_tick_pull_ts"] = 0.0
                 st.rerun()
+    if switch_err:
+        st.warning(switch_err)
+
+    # Keep uploads and daily reports outside the auto-refresh fragment.
+    if st.toggle("籌碼研究｜法人、資券、股權、分點、均線", key="c45_open"):
+        from chip_views import render
+
+        selected = st.session_state["mc_selected_code"]
+        symbol = next(
+            (item.get("yf_ticker") for item in st.session_state["mc_watchlist"]
+             if item["code"] == selected), None
+        ) or _to_yf_ticker(selected, stock_names)
+        render(
+            selected, [item["code"] for item in st.session_state["mc_watchlist"]],
+            lambda: _load_symbol_history_pack(symbol), RESTRICTED_CODES,
+        )
+        return
 
     now_tw = datetime.now(TAIPEI_TZ)
     in_market_hours = (now_tw.weekday() < 5) and ("08:55" <= now_tw.strftime("%H:%M") <= "13:40")
@@ -2358,7 +2377,7 @@ def render_mobile_chip_hub_mode(
                 tags.append("破防守警戒" if dist < 0 else ("近防守線" if dist <= 1.8 else "站穩防線"))
             inst_rec = t86_map.get(c)
             if inst_rec and inst_rec["total_lots"] != 0:
-                tags.append(f"法人{inst_rec['total_lots']:+,}張")
+                tags.append(f"法人{inst_rec['total_lots']:+,.3f}張")
             elif hp.get("ma5") and hp.get("ma20"):
                 tags.append("多頭排列" if hp["ma5"] >= hp["ma20"] else "整理偏弱")
 
@@ -2420,8 +2439,8 @@ def render_mobile_chip_hub_mode(
         inst_rec = t86_map.get(sel_code)
         if inst_rec:
             st.caption(
-                f"🏦 證交所三大法人（{t86_date}）：外資 {inst_rec['foreign_lots']:+,} 張 ｜ "
-                f"投信 {inst_rec['trust_lots']:+,} 張 ｜ 合計 {inst_rec['total_lots']:+,} 張"
+                f"🏦 證交所三大法人（{t86_date}）：外陸資 {inst_rec['foreign_lots']:+,.3f} 張 ｜ "
+                f"投信 {inst_rec['trust_lots']:+,.3f} 張 ｜ 自營商 {inst_rec['dealer_lots']:+,.3f} 張 ｜ 合計 {inst_rec['total_lots']:+,.3f} 張"
             )
         else:
             st.caption(f"🏦 證交所三大法人（{t86_date}）：★待核對（上櫃／ETF 或非營業日）")
