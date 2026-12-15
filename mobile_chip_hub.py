@@ -636,12 +636,16 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
     # A session opened with an older build may contain invalid codes or mismatched tickers.
     prior = st.session_state.get("mc_watchlist") or []
     valid = []
+    seen = set()
     for row in prior:
         code = row.get("code") if isinstance(row, dict) else None
         if not isinstance(code, str) or not SYMBOL.fullmatch(code) or code in RESTRICTED_CODES:
             continue
         if row.get("yf_ticker") and _clean_code(row["yf_ticker"]) != code:
             continue
+        if code in seen:
+            continue
+        seen.add(code)
         valid.append(row)
     if not valid or len(valid) != len(prior):
         st.session_state["mc_watchlist"] = valid or initial_watchlist
@@ -1582,6 +1586,26 @@ def _render_hero_radar_card(
     )
 
 
+def _live_price_for_last_bar(history_df, twse_live):
+    """只在「今天有實際成交」且「報價日等於最後一根日 K」時，才可用即時價覆蓋最後一根。
+
+    參考價（買一、賣一、昨收）不是成交；報價日與最後一根不同日時，覆蓋會改寫前一交易日的 K 棒。
+    """
+    if not isinstance(twse_live, dict) or not twse_live.get("is_trading"):
+        return None
+    try:
+        px = float(twse_live.get("match_price") or 0.0)
+        quote_day = datetime.strptime(str(twse_live.get("date_str") or "").strip(), "%Y%m%d").date()
+        raw = history_df["date"].iloc[-1]
+        if isinstance(raw, str):
+            last_day = datetime.strptime(raw.strip(), "%y/%m/%d").date()
+        else:
+            last_day = pd.Timestamp(raw).date()
+    except (TypeError, ValueError, KeyError, IndexError, AttributeError):
+        return None
+    return px if px > 0 and quote_day == last_day else None
+
+
 def _render_aligned_chip_chart(
     history_df: pd.DataFrame | None,
     defense_price: float | None,
@@ -2240,6 +2264,7 @@ def render_mobile_chip_hub_mode(
     fetch_twse_realtime_fn: Callable[[str], dict | None],
     stock_names: dict[str, str],
     tw_favorites: list[str] | None = None,
+    quote_status_fn: Callable[[dict], str] | None = None,
 ) -> None:
     """渲染 V11 行動即時籌碼與波浪三維度決策室（iPhone iOS / Android 雙平台優化）."""
     inject_mobile_v11_css()
@@ -2280,8 +2305,17 @@ def render_mobile_chip_hub_mode(
             )
             if new_c:
                 st.session_state["mc_selected_code"] = new_c
-                if not any(x["code"] == new_c for x in st.session_state["mc_watchlist"]):
-                    yf_tk = _to_yf_ticker(custom_in, stock_names)
+                watch = st.session_state["mc_watchlist"]
+                current = next((x for x in watch if x["code"] == new_c), None)
+                yf_tk = _to_yf_ticker(custom_in, stock_names)
+                explicit = custom_in.strip().upper().endswith((".TW", ".TWO"))
+                if current and explicit and current.get("yf_ticker") != yf_tk:
+                    current.update(yf_ticker=yf_tk, price=None, pct_change=None,
+                                   tags=["自訂檢視"], spark_prices=[], status_label="")
+                    current.pop("twse_live", None)
+                    for key in ("mc_prev_lots", "mc_tick_tape"):
+                        st.session_state[key].pop(new_c, None)
+                if current is None:
                     st.session_state["mc_watchlist"].insert(
                         0,
                         {
@@ -2364,6 +2398,8 @@ def render_mobile_chip_hub_mode(
                 row["pct_change"] = pct
                 row["status_label"] = "⚪ 日線收盤參考"
                 row["twse_live"] = None
+            else:
+                row.update(price=None, pct_change=None, twse_live=None, status_label="🟡 行情待核對")
 
             spark = list(hp.get("spark") or [])
             if row.get("price") and spark:
@@ -2421,7 +2457,9 @@ def render_mobile_chip_hub_mode(
 
         yf_tk = cur.get("yf_ticker") or _to_yf_ticker(sel_code, stock_names)
         hp = _load_symbol_history_pack(yf_tk)
-        twse_live = cur.get("twse_live") or fetch_twse_realtime_fn(yf_tk)
+        twse_live = cur.get("twse_live")
+        if "twse_live" not in cur:
+            twse_live = fetch_twse_realtime_fn(yf_tk)
         if twse_live:
             _record_live_tick_delta(sel_code, twse_live)
 
@@ -2431,7 +2469,8 @@ def render_mobile_chip_hub_mode(
             defense_price=hp.get("defense_price"),
             target_price=hp.get("target_price"),
             updated_at=st.session_state["mc_last_tick_str"],
-            status_label=cur.get("status_label", ""),
+            status_label=(quote_status_fn(twse_live) if twse_live and quote_status_fn
+                          else cur.get("status_label", "")),
             is_live_auto=bool(live_auto),
         )
 
@@ -2462,7 +2501,7 @@ def render_mobile_chip_hub_mode(
             _render_aligned_chip_chart(
                 history_df=hp.get("df"),
                 defense_price=hp.get("defense_price"),
-                live_price=cur.get("price"),
+                live_price=_live_price_for_last_bar(hp.get("df"), cur.get("twse_live")),
                 key_prefix=f"v11_cc_{sel_code}",
             )
         else:

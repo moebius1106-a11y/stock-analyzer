@@ -1153,6 +1153,75 @@ def fetch_yf_earnings_history_safe(ticker: str):
         ex.shutdown(wait=False, cancel_futures=True)
         return None
 
+def twse_quote_status(date_str, time_str, now=None):
+    """證交所個股報價的狀態標籤。
+
+    收盤集合競價那筆成交時間是 13:30:00。只看成交時間的話，收盤後整晚都會落在
+    09:00～13:35 而被誤標「盤中」。因此「盤中」同時要求：報價日是台北今天、
+    現在台北時間在 09:00:00～13:30:00 之間（與大盤 market_phase 相同口徑），
+    且成交時間落在正常交易時段。只改標籤，不改價格與 is_trading。
+    """
+    now = now or datetime.now(TAIPEI_TZ)
+    if now.tzinfo is not None:
+        now = now.astimezone(TAIPEI_TZ)
+    day = str(date_str or "").strip()
+    if day != now.strftime("%Y%m%d"):
+        # 未來日期或格式錯誤的日期不可被說成「前一交易日」；空值維持既有相容標籤。
+        if day:
+            try:
+                reported = datetime.strptime(day, "%Y%m%d").date()
+                if reported.strftime("%Y%m%d") != day or reported > now.date():
+                    raise ValueError
+            except ValueError:
+                return "🟡 報價日期待核對"
+        return "🟡 前一交易日資料"
+    now_hms = now.strftime("%H:%M:%S")
+    if now_hms < "09:00:00":
+        return "⚪ 尚未開盤（試撮或參考價）"
+    tick = str(time_str or "").strip()
+    if now_hms < "13:30:00" and "09:00:00" <= tick:
+        try:
+            valid = datetime.strptime(tick, "%H:%M:%S").strftime("%H:%M:%S") == tick
+        except ValueError:
+            valid = False
+        if valid and tick <= now_hms and now.weekday() < 5:
+            return "🟢 盤中即時撮合"
+        return "🟡 報價時間待核對"
+    return "⚪ 今日盤後結算"
+
+
+def twse_display_status(quote, now=None):
+    """Recheck cached quotes when rendering. A fallback price is not a trade."""
+    from stock_analysis_v117 import TW_CALENDAR_YEARS, _is_tw_trading_day
+
+    now = now or datetime.now(TAIPEI_TZ)
+    if now.tzinfo is not None:
+        now = now.astimezone(TAIPEI_TZ)
+    day = str(quote.get("date_str") or "").strip()
+    tick = str(quote.get("time") or "").strip()
+    try:
+        reported = datetime.strptime(day, "%Y%m%d").date()
+        if reported.strftime("%Y%m%d") != day or reported > now.date():
+            raise ValueError
+    except ValueError:
+        return "🟡 報價日期待核對"
+    if reported.year not in TW_CALENDAR_YEARS or not _is_tw_trading_day(reported):
+        return "🟡 交易日待核對"
+    if reported < now.date():
+        return f"🟡 歷史報價（{reported.isoformat()}）"
+    if now.hour < 9:
+        return twse_quote_status(day, tick, now)
+    if not quote.get("is_trading"):
+        return "⚪ 參考價（未取得成交價）"
+    try:
+        clock = datetime.strptime(tick, "%H:%M:%S").strftime("%H:%M:%S")
+        if tick != clock or tick > now.strftime("%H:%M:%S") or tick < "09:00:00":
+            raise ValueError
+    except ValueError:
+        return "🟡 報價時間待核對"
+    return f"{twse_quote_status(day, tick, now)} · 報價 {tick}"
+
+
 def fetch_twse_realtime(ticker: str):
     code, market = normalize_ticker(ticker)
     if market in ("us", "futures"):
@@ -1166,27 +1235,52 @@ def fetch_twse_realtime(ticker: str):
         resp = requests.get(url, headers=headers, timeout=(1.5, 2.5))
         if resp.status_code == 200:
             data = resp.json()
-            msg_arr = data.get("msgArray", [])
-            if msg_arr:
-                item = msg_arr[0]
-                y_close = safe_float(item.get("y"))
-                z_raw = item.get("z")
-                z_price = safe_float(z_raw, default=0.0)
+            msg_arr = data.get("msgArray", []) if isinstance(data, dict) else []
+            if isinstance(msg_arr, list) and msg_arr:
+                # 只採用代號相符的那一筆；市場欄 ex 存在且與請求市場衝突時視為錯誤來源。
+                # ex 缺欄時維持既有相容行為。
+                item = next((
+                    x for x in msg_arr
+                    if isinstance(x, dict)
+                    and str(x.get("c") or "").strip().upper() == code
+                    and str(x.get("ex") or market).strip().lower() == market
+                ), None)
+                if item is None:
+                    return None
+
+                def _positive(raw):
+                    v = safe_float(raw, default=0.0)
+                    return v if v > 0 else 0.0
+
+                y_close = _positive(item.get("y"))
+                z_price = _positive(item.get("z"))
 
                 is_trading = True
                 if z_price <= 0:
-                    b_first = safe_float(str(item.get("b", "")).split("_")[0], default=0.0)
-                    a_first = safe_float(str(item.get("a", "")).split("_")[0], default=0.0)
+                    b_first = _positive(str(item.get("b", "")).split("_")[0])
+                    a_first = _positive(str(item.get("a", "")).split("_")[0])
                     z_price = b_first if b_first > 0 else (a_first if a_first > 0 else y_close)
                     is_trading = False
 
-                stock_name = str(item.get("n", code)).strip()
-                if stock_name:
+                raw_name = item.get("n")
+                stock_name = raw_name.strip() if isinstance(raw_name, str) else ""
+                if (
+                    not stock_name
+                    or len(stock_name) > 64
+                    or any(ord(ch) < 32 or 127 <= ord(ch) < 160 for ch in stock_name)
+                    # 名稱會進入 unsafe_allow_html 的 HTML 卡片；含標記字元一律不採用（縱深防禦）
+                    or any(ch in "<>\"'`" for ch in stock_name)
+                ):
+                    # 名稱缺漏或異常：不寫入全站名稱表，沿用既有名稱或代號。
+                    stock_name = GLOBAL_STOCK_NAMES.get(code) or code
+                else:
                     suffix = "TWO" if market == "otc" else "TW"
                     GLOBAL_STOCK_NAMES[f"{code}.{suffix}"] = stock_name
                     GLOBAL_STOCK_NAMES[code] = stock_name
 
+                # 累計成交量以「張」為單位，只收非負整數；負值、小數尾數、非有限數一律不採信。
                 raw_lots = safe_float(item.get("v"), default=0.0)
+                raw_lots = float(int(raw_lots)) if raw_lots > 0 else 0.0
                 converted_shares = raw_lots * 1000.0
                 date_str = item.get("d", "")
                 time_str = item.get("t", "")
@@ -1196,16 +1290,7 @@ def fetch_twse_realtime(ticker: str):
                 a_prices = [safe_float(x) for x in str(item.get("a", "")).split("_") if x.strip()][:5]
                 a_vols = [int(safe_float(x)) for x in str(item.get("f", "")).split("_") if x.strip()][:5]
 
-                now_taipei = datetime.now(TAIPEI_TZ)
-                today_str = now_taipei.strftime("%Y%m%d")
-
-                if date_str == today_str:
-                    if "09:00:00" <= time_str <= "13:35:00":
-                        status_label = "🟢 盤中即時撮合"
-                    else:
-                        status_label = "⚪ 今日盤後結算"
-                else:
-                    status_label = "🟡 前一交易日資料"
+                status_label = twse_quote_status(date_str, time_str)
 
                 return {
                     "code": code,
@@ -1836,7 +1921,66 @@ def fetch_bot_forex():
         logging.warning("fetch_bot_forex 擷取失敗", exc_info=True)
     return None
 
+def wilder_smooth(values, n=14, start=1):
+    """Wilder 平滑，與 stock_analysis_v117._wilder 相同定義；不足樣本保留 NaN。"""
+    vals = pd.Series(values, dtype="float64").reset_index(drop=True)
+    out = pd.Series(np.nan, index=range(len(vals)), dtype="float64")
+    if len(vals) < start + n:
+        return pd.Series(out.values, index=getattr(values, "index", None))
+    cur = float(vals.iloc[start:start + n].mean())
+    out.iloc[start + n - 1] = cur
+    for i in range(start + n, len(vals)):
+        cur = (cur * (n - 1) + float(vals.iloc[i])) / n
+        out.iloc[i] = cur
+    return pd.Series(out.values, index=getattr(values, "index", None))
+
+
+INDICATOR_PARAMS = "RSI(14，Wilder 平滑)、MACD(12, 26, 9：DIF／訊號線 DEA／柱狀 OSC)、均線 5／20／60 日、ATR(14，Wilder 平滑)"
+
+
+def indicator_basis_note(df_asset):
+    """揭露指標參數、價格基準與計算基準日，讓不同模組或其他工具的數字可以對照。"""
+    try:
+        last = pd.Timestamp(df_asset.index[-1]).strftime("%Y-%m-%d")
+    except Exception:
+        last = "★待核對"
+    return (f"📐 指標參數：{INDICATOR_PARAMS}｜價格基準：yfinance 未還原權息日 K，"
+            f"盤中以證交所成交價更新最後一根｜計算基準日：{last}")
+
+
+MAX_STOP_PCT = 10.0  # 台股單日漲跌幅上限；ATR 停損超過此距離時改用上限並提示
+
+
+def cap_stop_loss(close, stop_loss, max_pct=MAX_STOP_PCT):
+    """回傳 (採用停損, 原始 ATR 停損, 是否觸及上限)。
+
+    跌深、波動放大時 2×ATR 停損可能離現價 20% 以上，對持有者失去防守意義。
+    停損距離上限設為 10%，並保留原始值供畫面說明。
+    """
+    close = safe_float(close)
+    stop_loss = safe_float(stop_loss)
+    if close <= 0:
+        return stop_loss, stop_loss, False
+    floor = close * (1.0 - max_pct / 100.0)
+    if stop_loss < floor:
+        return floor, stop_loss, True
+    return stop_loss, stop_loss, False
+
+
 # ----------------- 權威 API 3：機構分析師評等與目標價 -----------------
+ANALYST_SOURCE = "Yahoo Finance 分析師共識（經 yfinance 取得；未提供個別報告日期與券商名單）"
+
+
+def analyst_note(an_data, is_downtrend=False):
+    """分析師目標價的來源、擷取時間與使用限制。目標價是 12 個月預估，不是本系統的進出場價位。"""
+    src = an_data.get("source") or ANALYST_SOURCE
+    when = an_data.get("fetched_at") or "★待核對"
+    note = f"來源：{src}｜本站擷取時間：{when}（台北）｜為 12 個月預估，非本系統進出場價位。"
+    if is_downtrend:
+        note += " 目前股價跌破月線，系統結論為不建議做多；機構目標價與本系統結論方向不同，僅供參考。"
+    return note
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_analyst_consensus(ticker: str):
     try:
@@ -1864,6 +2008,8 @@ def fetch_analyst_consensus(ticker: str):
         has_target = target_mean > 0
 
         return {
+            "source": ANALYST_SOURCE,
+            "fetched_at": datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M"),
             "has_data": has_target or opinions > 0,
             "target_mean": target_mean,
             "target_high": target_high,
@@ -1875,6 +2021,8 @@ def fetch_analyst_consensus(ticker: str):
         }
     except Exception:
         return {
+            "source": ANALYST_SOURCE,
+            "fetched_at": "",
             "has_data": False,
             "target_mean": 0.0,
             "target_high": 0.0,
@@ -2090,7 +2238,9 @@ def fetch_futures_analyst_consensus(code: str, df_fut: pd.DataFrame, df_mkt: pd.
 def fetch_and_calc(ticker: str, period: str = "1y"):
     try:
         obj = yf.Ticker(ticker)
-        df = obj.history(period=period)
+        # 未還原權息日 K：與證交所即時成交價、模組 44（十大指標）同一價格基準。
+        # 還原權息價再接上未還原的即時價，會在最後一根造成假跳空，RSI/MACD/均線因此與其他模組不一致。
+        df = obj.history(period=period, auto_adjust=False)
         if df.empty or len(df) < 15:
             return None
 
@@ -2157,7 +2307,9 @@ def fetch_and_calc(ticker: str, period: str = "1y"):
         hc = (df['High'] - df['Close'].shift()).abs()
         lc = (df['Low'] - df['Close'].shift()).abs()
         tr = pd.concat([hl, hc, lc], axis=1).max(axis=1)
-        df['ATR14'] = tr.rolling(14, min_periods=14).mean()
+        # Wilder ATR(14)：以第 2～15 根真實波幅平均為種子，之後 (前值×13＋新值)/14。
+        # 與模組 44（十大指標）相同定義，兩處停損距離才對得起來。
+        df['ATR14'] = wilder_smooth(tr, 14, start=1)
 
         return df.copy()
     except Exception:
@@ -2704,6 +2856,11 @@ def analyze_full_stock(ticker, df_stock, df_market, df_futures, df_tsm, df_sox, 
         elif "空" in analyst_data["rec_label"] or "Sell" in analyst_data["rec_label"]:
             analyst_bonus = -5
 
+    # 跌破月線時，機構「買進」評等不加分：避免同一畫面出現「禁止做多」又因 Strong Buy 加分
+    analyst_bonus_blocked = pd.notna(last_stk.get('MA20')) and close < safe_float(last_stk.get('MA20'), close)
+    if analyst_bonus_blocked and analyst_bonus > 0:
+        analyst_bonus = 0
+
     tech_subtotal = global_score + mkt_score + ma_score + tech_score
     if fund_data.get("has_data") and fund_data.get("score") is not None:
         tech_part = tech_subtotal * (60.0 / 85.0)
@@ -2726,11 +2883,12 @@ def analyze_full_stock(ticker, df_stock, df_market, df_futures, df_tsm, df_sox, 
     else:
         stop_loss = min(close - 2.0 * atr_val, close * 0.985)
         is_breakdown = True
+    stop_loss, atr_stop, stop_capped = cap_stop_loss(close, stop_loss)
 
+    # 波段目標只用本身價格結構（近 60 日高點或 ATR 推算）。
+    # 分析師目標價是 12 個月預估、且來源未揭露報告日期，不可當 60 日波段目標。
     recent_60d_high = safe_float(df_stock['High'].tail(60).max(), close * 1.08)
-    if analyst_data['target_mean'] > close:
-        target_60d = analyst_data['target_mean']
-    elif recent_60d_high > close:
+    if recent_60d_high > close:
         target_60d = recent_60d_high
     else:
         target_60d = max(close + 2.5 * atr_val, close * 1.08)
@@ -2740,6 +2898,8 @@ def analyze_full_stock(ticker, df_stock, df_market, df_futures, df_tsm, df_sox, 
         "fund_score": fund_data.get('score'),
         "close": close,
         "stop_loss": stop_loss,
+        "atr_stop": atr_stop,
+        "stop_capped": stop_capped,
         "target_60d": target_60d,
         "is_breakdown": is_breakdown,
         "ma_status": ma_status,
@@ -3130,6 +3290,8 @@ def render_institutional_research_panel(res, ticker_raw, mode_type="tw"):
                 • <b>估值模型結論</b>：{val_verdict}（每股淨值 Book Value：{f"{eq['book_val']:.2f} {curr_sym}" if eq['book_val'] else "未揭露"}）
             </div>
             """, unsafe_allow_html=True)
+            if an_data.get("target_mean", 0) > 0 or an_data.get("opinions", 0):
+                st.caption("📎 " + analyst_note(an_data, bool(res.get("is_breakdown"))))
 
         with tab_er:
             st.markdown("#### 📈 Earnings Reviewer（季度財報成長動能與盈餘驚奇度）")
@@ -3253,8 +3415,8 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         st.markdown(f"**📌 當前診斷標的：`{disp_header}`**")
 
     if res.get("live_info"):
-        status_badge = res['live_info'].get('status_label', '⚪ 歷史報價')
-        st.caption(f"⚡ **TWSE 撮合系統** ｜ {status_badge} ｜ 時間：{res['live_info']['time']}")
+        status_badge = twse_display_status(res["live_info"])
+        st.caption(f"⚡ **TWSE 撮合系統** ｜ {status_badge}")
     elif mode_type == "futures":
         st.caption(f"⚡ **期貨專屬規格載入** ｜ 單位：指數點 ｜ {spec['name']} 保證金參數就位")
     elif mode_type == "us":
@@ -3277,6 +3439,12 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
     c3.metric("建議防守價 (停損)", f"{res['stop_loss']:.2f} {currency_sym}")
     risk_pct = (risk_unit / close * 100.0) if close > 0 else 0.0
     c4.metric("最大預期風險", f"{risk_pct:.2f}%")
+    if res.get("stop_capped"):
+        atr_gap = (close - safe_float(res.get("atr_stop"))) / close * 100.0 if close > 0 else 0.0
+        st.caption(
+            f"⚠️ 依 2×ATR 計算的停損 {safe_float(res.get('atr_stop')):.2f} {currency_sym} 距現價 {atr_gap:.1f}%，"
+            f"超過 {MAX_STOP_PCT:.0f}% 上限，已改用上限價位。波動劇烈時防守價容易被觸及，新進場部位宜縮小。"
+        )
 
     # 0. 即時分時走勢圖 & 台股五檔委買賣明細 (雙向深度能量條看板)
     with st.expander("📺 【即時分時走勢圖 (含昨收平盤線 & VWAP均價) ＆ 五檔委買賣明細】", expanded=True):
@@ -3445,8 +3613,9 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
 
             if an_data.get('target_high', 0) > 0:
                 st.caption(f"📊 法人區間分歧度：下檔支撐 **{an_data['target_low']:.1f}** ～ 上檔壓力 **{an_data['target_high']:.1f} {currency_sym}**")
+            st.caption("📎 " + analyst_note(an_data, is_downtrend))
         else:
-            st.info("💡 該標的暫無多數機構公開報告，目標價已依波段動態空間推算。")
+            st.info("💡 該標的暫無多數機構公開報告，波段目標依近 60 日高點或 ATR 推算。")
 
         st.write("---")
         st.markdown(f"### 📋 【精確{unit_name}下單執行卡】")
@@ -3462,7 +3631,7 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             1. **建議進場區間**：**`{close:.2f} {currency_sym}`**（回測 5MA 不破分批布局）。
             2. **波段防守點位**：**`{res['stop_loss']:.2f} {currency_sym}`**（跌破點位立即退場，絕不凹單）。
             3. **第一獲利目標**：**`{t1_str} {currency_sym}`**（達成 1.5R 盈虧比，平倉 1/2 入袋並上移防守至成本）。
-            4. **波段獲利目標**：**`{res['target_60d']:.2f} {currency_sym}`**（對齊機構目標價或波段高點擴展區）。
+            4. **波段獲利目標**：**`{res['target_60d']:.2f} {currency_sym}`**（近 60 日高點；已在高點之上時以 2.5×ATR 推算，不採用分析師目標價）。
             """)
 
     with st.expander("📝 【決策結論與多空架構】", expanded=False):
@@ -3547,6 +3716,7 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
     # ★ 十大技術指標 Check-list 計分儀表板
     with st.expander("📊 【十大技術指標 Check-list 儀表板】量化多空逐項檢視", expanded=False):
         st.caption("透過 10 項嚴格量化規則進行多空體質逐項檢核，暖機資料不足時明確標示 N/A：")
+        st.caption(indicator_basis_note(df_asset))
         
         closes_s = df_asset['Close']
         ma5_s = df_asset['MA5'] if 'MA5' in df_asset.columns else closes_s.rolling(5, min_periods=5).mean()
@@ -4015,7 +4185,7 @@ st.markdown(
     <div class="v113-topbar">
         <div class="v113-brand">
             <span class="v113-brand-title">📊 股期決策站</span>
-            <span class="v113-ver-pill">V11.9.1</span>
+            <span class="v113-ver-pill">V11.9.2</span>
         </div>
         <div class="v113-live-tag">
             <span class="{_hdr_dot_cls}"></span>
@@ -4309,6 +4479,9 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
         st.markdown("""
         > ⚠️ **最高安全與免責宣告**：本系統**純粹提供量化分析與紀律檢核建議，非投資建議**；全面遵守**「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」**原則，僅供現股零股（ROD 限價）波段研究參考，最終決策由使用者自行負責。
 
+        ### V11.9.2 更新
+        個股卡片與診斷頁於畫面更新時，依台北時間重新判斷報價狀態，分開顯示參考價和歷史資料。修正均線扣抵價差與自選清單的市場尾碼，行情代號不符時暫停繪圖和試算。
+
         ### V11.9.1 更新
         籌碼研究會列出法人缺報日期，並在集保股數或占比不符時暫停繪圖、說明原因。換股遇到無效或禁查代號時，保留目前標的與自選清單。
 
@@ -4353,7 +4526,7 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
         ### 📝 V11 更新日誌（2026/12/12 單檔扁平架構 × 艾略特波浪三維度）
         - 單檔扁平化 `mobile_chip_hub.py` 根除雲端部署缺檔錯誤，整合 **艾略特波浪三大鐵律 × 費波那契與修正波測距 × 均線／量能／MACD 三維度共振**。
 
-        ### 🌟 系統定位與 V11.9.1 核心架構（17 大主導覽介面・模組編號至 45）
+        ### 🌟 系統定位與 V11.9.2 核心架構（17 大主導覽介面・模組編號至 45）
         - **📡 即時域**：`📱 行動籌碼室`（預設首頁）、`📺 大盤分時`、`📢 外電法說`
         - **⚡ 置頂直達**：`⚡ 一鍵戰報`（緊鄰即時置頂，1 鍵產出華爾街終盤＋54 時段 5 分鐘表＋2330/★8039 波浪三維度＋全 67 檔 LINE 自動切篇）
         - **🔍 診斷域**：`🔬 十大指標×葛蘭碧`、`🇹🇼 台股診斷`、`🇺🇸 美股診斷`、`📊 ETF 專區`、`⚡ 台灣期貨`、`📈 美股期貨`
@@ -5247,6 +5420,7 @@ elif st.session_state.main_mode == "tradermonty_suite":
 elif st.session_state.main_mode == "mobile_chip_live":
     render_mobile_chip_hub_mode(
         fetch_twse_realtime_fn=fetch_twse_realtime,
+        quote_status_fn=twse_display_status,
         stock_names=GLOBAL_STOCK_NAMES,
         tw_favorites=user_memory.get("tw_favorites", []),
     )

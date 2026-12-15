@@ -4,6 +4,7 @@ import csv
 import io
 import math
 import re
+import unicodedata
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -143,8 +144,16 @@ def valid_date(payload, day):
 
 
 def safe_name(value):
-    t = str(value or "").strip()
-    if not t or len(t) > 64 or re.search(r"[\x00-\x1f\x7f]", t) or t[0] in "=+-@":
+    if not isinstance(value, str):
+        raise ValueError("名稱格式不符")
+    t = value.strip()
+    if (
+        not t
+        or len(t) > 64
+        or t[0] in "=+-@"
+        # C0/C1 控制字元、格式字元（零寬、雙向覆寫）及行／段分隔符會讓 CSV 與畫面顯示失真
+        or any(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") for ch in t)
+    ):
         raise ValueError("名稱格式不符")
     return t
 
@@ -323,7 +332,7 @@ def price_frame(history):
         if df[k].map(lambda x: isinstance(x, bool)).any():
             raise ValueError("價量格式不符")
         df[k] = pd.to_numeric(df[k], errors="coerce")
-        if not df[k].map(math.isfinite).all():
+        if df[k].isna().any() or not df[k].map(math.isfinite).all():
             raise ValueError("價量缺漏")
     if (
         (df.low <= 0)
@@ -350,7 +359,7 @@ def rolloff(df, periods):
                 "均價": round(float(segment.close.mean()), 3),
                 "下期扣抵日": first.date.date().isoformat(),
                 "扣抵價": float(first.close),
-                "收盤與扣抵價差": round(float(segment.close.iloc[-1] - first.close), 3),
+                "收盤與扣抵價差": round(float(segment.close.iloc[-1]) - float(first.close), 3),
             }
         )
     return result
@@ -413,7 +422,7 @@ def load_branches(raw, code):
 
 
 def branch_report(rows, days, top):
-    if days not in (1, 5, 20) or top not in (5, 10, 15):
+    if type(days) is not int or type(top) is not int or days not in (1, 5, 20) or top not in (5, 10, 15):
         raise ValueError("區間或家數不符")
     active = sorted({x[0] for x in rows}, reverse=True)[:days]
     if len(active) != days:

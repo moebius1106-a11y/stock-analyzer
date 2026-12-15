@@ -74,6 +74,12 @@ INDUSTRY_WEIGHTS = {
 # 1. Pure-Python / List Technical Indicator Core (Zero-Crash, Offline-Testable)
 # ============================================================================
 
+INDICATOR_BASIS_NOTE = (
+    "📐 指標參數：RSI(14，Wilder 平滑)、MACD(12, 26, 9；表內為柱狀 OSC＝DIF－DEA)、KD(9, 3, 3)、"
+    "均線 5／20／60 日、ATR(14，Wilder)｜價格基準：yfinance 未還原權息日 K（不含盤中即時價）"
+)
+
+
 def _sma(vals: list[float], n: int) -> list[float | None]:
     out: list[float | None] = [None] * len(vals)
     if n <= 0 or len(vals) < n:
@@ -989,6 +995,7 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
         # V11.8：手機只看得到前兩三欄，把「方向／分數」放在指標名稱之後
         _cols = ["指標", "方向", "分數", "目前數值", "前一日數值", "交叉", "與多數衝突"]
         st.dataframe(pd.DataFrame(ind_rows)[_cols], use_container_width=True, hide_index=True)
+    st.caption(INDICATOR_BASIS_NOTE + f"｜計算基準日：{bars[-1]['date']}")
 
     # 估值指標 5 卡
     st.markdown("#### 💰 估值指標")
@@ -1026,6 +1033,9 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     rc[0].metric("固定停損 (-8%)", f"{rp['fixed_stop_8']:,.2f}")
     rc[1].metric("固定停利 (+16%)", f"{rp['fixed_tp_16']:,.2f}")
     rc[2].metric("ATR 停損 (2×ATR)", _fmt_num(rp["atr_stop_2x"], 2))
+    if rp.get("atr_stop_2x") and close_now and (close_now - rp["atr_stop_2x"]) / close_now > 0.10:
+        st.caption(f"⚠️ ATR 停損距離 {(close_now - rp['atr_stop_2x']) / close_now * 100:.1f}%，超過 10%（台股單日漲跌幅），"
+                   "波動過大時以固定 8% 停損為準，新進場部位宜縮小。")
     rc[3].metric("移動停損規則", "高點回落 10%")
     rc[4].metric("建議部位金額", "暫停（★待核對）" if stale else f"約 {rp['suggested_amount']:,} 元")
 
