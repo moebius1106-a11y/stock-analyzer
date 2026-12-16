@@ -149,6 +149,7 @@ def apply_live_quotes(rows: list[dict[str, Any]], quotes: dict[str, dict[str, An
     now = (now or datetime.now(TAIPEI_TZ)).astimezone(TAIPEI_TZ)
     from stock_analysis_v117 import regular_trade
     from market_live import delayed_close
+    from market_screener_v1110 import quarter_average
     today = now.strftime("%Y%m%d")
     out = []
     for r in rows:
@@ -186,6 +187,8 @@ def apply_live_quotes(rows: list[dict[str, Any]], quotes: dict[str, dict[str, An
             row["live"] = False
             if row.get("ok"):
                 row["src"] = f"日線 {row.get('bar_date', '')}".strip()
+        if "quarter_basis" in row:
+            row["ma60"] = quarter_average(row["quarter_basis"], now.date(), px if live_ok else None)
         out.append(row)
     return out
 
@@ -492,6 +495,7 @@ def _fetch_leader_deep_pack(yf_sym: str) -> dict[str, Any]:
 
 def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None) -> list[dict[str, Any]]:
     """批次抓取自選清單（內建 67 檔＋使用者自選）日線收盤、漲跌%、均線位階、量能比與區間估算."""
+    from market_screener_v1110 import quarter_basis
     specs = list(specs) if specs is not None else list(FULL_WATCHLIST_67)
     if not specs:
         return []
@@ -504,7 +508,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None) -> list[dict[s
         try:
             raw = yf.download(
                 tickers=chunk,
-                period="3mo",
+                period="6mo",
                 interval="1d",
                 group_by="ticker",
                 progress=False,
@@ -538,7 +542,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None) -> list[dict[s
             cands.append(sym[:-4] + ".TW")
         for cand in cands:
             try:
-                h = yf.Ticker(cand).history(period="3mo", interval="1d", auto_adjust=False)
+                h = yf.Ticker(cand).history(period="6mo", interval="1d", auto_adjust=False)
                 if h is not None and not h.empty:
                     if isinstance(h.columns, pd.MultiIndex):
                         h.columns = h.columns.get_level_values(0)
@@ -640,6 +644,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None) -> list[dict[s
                 "code": code,
                 "yf_sym": yf_sym,
                 "bar_date": bar_date,
+                "quarter_basis": quarter_basis(closes.index, closes),
                 "name": name,
                 "group": group_lbl,
                 "type": asset_type,
@@ -1154,7 +1159,7 @@ def build_warroom_report_parts(
                  f"｜台指期：{wtx_str}｜台股紅漲綠跌")
     if direct:
         meta_line = (f"{context98}｜個股查詢 {live_at}｜背景資料 {bundle['generated_at']}｜台股紅漲綠跌")
-    report_title = f"V11.10.0 全模組戰報｜跨市五維度 ✕ 54時段預測 ✕ 全{len(wl67)}檔（{target_wd_str}）"
+    report_title = f"V11.11.0 全模組戰報｜跨市五維度 ✕ 54時段預測 ✕ 全{len(wl67)}檔（{target_wd_str}）"
 
     parts = split_line_memo_parts(
         report_title=report_title,
@@ -1281,10 +1286,10 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
 
         market.market_chart(snap, key="report", dark=_is_dark_mode())
         ma60_stat = summarize_ma60_breadth(bundle["watchlist_67"])
-        if ma60_stat["above"] + ma60_stat["below"] > 0:
+        if ma60_stat["total"]:
             st.caption(
-                f"🧭 自選股季線（60MA）結構：🟢 站上季線 {ma60_stat['above']} 檔 · "
-                f"🔴 跌破季線 {ma60_stat['below']} 檔"
+                f"季線分布（60 日）　▲ 站上季線 {ma60_stat['above']} 檔 · "
+                f"▼ 跌破季線 {ma60_stat['below']} 檔"
                 + (f" · ⚪ 待核對 {ma60_stat['unknown']} 檔" if ma60_stat["unknown"] else "")
             )
         tiles = market.breadth_html(bundle["watchlist_67"], snap["index"], _is_dark_mode())
@@ -1352,7 +1357,7 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
 
     full_blob = ("\n\n" + "=" * 32 + "\n\n").join(parts)
     st.download_button(
-        label="💾 下載完整 V11.10.0 戰報純文字檔 (.txt)",
+        label="💾 下載完整 V11.11.0 戰報純文字檔 (.txt)",
         data=full_blob.encode("utf-8"),
         file_name=f"V11_10_0_Warroom_Report_{datetime.now(TAIPEI_TZ).strftime('%Y%m%d_%H%M')}.txt",
         mime="text/plain",

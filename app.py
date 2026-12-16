@@ -104,7 +104,7 @@ from concurrent.futures import ThreadPoolExecutor
 st.set_page_config(
     page_title="次日開市與即時量化決策站",
     page_icon="📈",
-    layout="centered",
+    layout="wide",
     initial_sidebar_state="collapsed"
 )
 
@@ -1417,6 +1417,8 @@ def fetch_twse_realtime(ticker: str, payload=None):
                 "ask_prices": a_prices,
                 "ask_vols": a_vols
             }
+            if any(item.get(field) in (None, "", "-") for field in ("o","h","l","v")):
+                result["_partial_bar"] = True
             if trade_time:
                 result["quote_time"] = quote_time
             if (market == "tse" and item.get("ex") == "tse" and item.get("ch") == code + ".tw"
@@ -4386,6 +4388,8 @@ if df_tsm is not None and len(df_tsm) >= 2:
     _tc = "tw-up" if _tp > 0 else ("tw-down" if _tp < 0 else "tw-flat")
     _tsm_pill = f"<span class='v113-ticker-item'>TSM 日線 <span class='{_tc}'>{_tp:+.2f}%</span></span>"
 
+from desk_ui import install as _install_desk
+_install_desk()
 _market_top = st.empty()
 _market_strip = st.empty()
 
@@ -4401,7 +4405,8 @@ def _refresh_market(force=False, initial=None):
 # These screens refresh their header and content in the same fragment.
 _owns_market = (st.session_state.main_mode in ("daily_warroom_report", "live_watch") or
                 (st.session_state.main_mode == "mobile_chip_live" and
-                 st.session_state.get("pf_open") and st.session_state.get("pf_table") is not None))
+                 ((st.session_state.get("pf_open") and st.session_state.get("pf_table") is not None)
+                  or (not st.session_state.get("pf_open") and not st.session_state.get("c45_open")))))
 if _owns_market:
     _refresh_market(initial=_first_market)
 else:
@@ -4462,6 +4467,7 @@ if hasattr(st, "segmented_control"):
     _raw_grp = st.segmented_control(
         "主域分類",
         options=_grp_opts,
+        format_func=lambda name:name.split(" ",1)[-1],
         key="v113_nav_grp",
         label_visibility="collapsed",
     )
@@ -4499,6 +4505,7 @@ else:
         _picked_sub = st.segmented_control(
             "子功能切換",
             options=_sub_labels,
+            format_func=lambda name:name.split(" ",1)[-1],
             key=_sub_key,
             label_visibility="collapsed",
         )
@@ -4520,8 +4527,9 @@ else:
                         st.session_state.main_mode = _mkey
                         st.rerun()
 
+_primary_workspace = st.container(key="desk_workspace")
 # 單一美股與焦點外電抽屜（預設收合，釋放首屏空間且絕不巢狀 Expander）
-with st.expander("🌐 美股夜盤・全球週報防線・次日機率預測（點擊展開）", expanded=False):
+with st.expander("全球市場　美股夜盤與次日預測", expanded=False, key="market_panel_111", on_change="rerun") as market_panel:
     # V11.7：外電標題等外來文字一律先跳脫，再套用 **粗體**，避免外部 HTML 混入頁面
     _brief_html_body = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", _html.escape(str(current_briefing['content']))).replace(chr(10), "<br>")
     _brief_title_safe = _html.escape(str(current_briefing['title']))
@@ -4543,10 +4551,11 @@ with st.expander("🌐 美股夜盤・全球週報防線・次日機率預測（
     )
     if render_compact_weekly_radar_strip is not None:
         render_compact_weekly_radar_strip()
-    render_us_live_dashboard(use_expander=False)
+    if market_panel.open:
+        render_us_live_dashboard(use_expander=False)
 
 # 單一系統中心抽屜（整併原本 5 個獨立折疊盒，首屏潔淨如原生 App）
-with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控・更新日誌）", expanded=False):
+with st.expander("系統設定　主題、備份與風控", expanded=False):
     sys_tab_cfg, sys_tab_risk, sys_tab_bak, sys_tab_log, sys_tab_ext = st.tabs([
         "🎨 主題與設定", "🛡️ 風控/LINE", "📦 備份還原", "📘 更新日誌", "🌐 外部站"
     ])
@@ -4660,6 +4669,13 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
         st.markdown("""
         > ⚠️ **最高安全與免責宣告**：本系統**純粹提供量化分析與紀律檢核建議，非投資建議**；全面遵守**「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」**原則，僅供現股零股（ROD 限價）波段研究參考，最終決策由使用者自行負責。
 
+        ### V11.11.0 更新
+        - 新增可逐點解讀的日 K、走勢、波浪、量價指標與轉折導航。行情快照和歷史日線各自標示時間。
+        - 導覽與圖表適應手機寬度。遇到超出可視區的選項，可依提示左右滑動。
+        ### V11.10.1 更新
+        - 行情動態比較提供加權、匯率與持股各自的時間和走勢。選「近 15 分」或「近 60 分」可放大觀察。
+        - 校正季線統計、選股跳轉與法人缺日處理，配息來源缺漏時提示核對。
+
         ### V11.10.0 更新
         - **模組 46｜📅 ETF 配息行事曆**：於「📊 ETF 專區」與「💼 庫存動態」整合證交所 ETF e添富與除權息預告表，顯示除息日、每單位配息、發放日與「待公告」狀態。
         - **自選股季線（60MA）標籤與篩選**：於「📱 行動籌碼室」與「⚡ 一鍵戰報」零額外連線呈現 `站上季線`／`跌破季線` 標籤與家數統計。
@@ -4745,7 +4761,7 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
         ### 📝 V11 更新日誌（2026/12/12 單檔扁平架構 × 艾略特波浪三維度）
         - 單檔扁平化 `mobile_chip_hub.py` 根除雲端部署缺檔錯誤，整合 **艾略特波浪三大鐵律 × 費波那契與修正波測距 × 均線／量能／MACD 三維度共振**。
 
-        ### 🌟 系統定位與 V11.10.0 核心架構（18 大主導覽介面・模組編號至 47）
+        ### 🌟 系統定位與 V11.11.0 核心架構（18 大主導覽介面・模組編號至 47）
         - **📡 即時域**：`📱 行動籌碼室`（預設首頁・含季線標籤與持股 ETF 配息行事曆）、`📺 大盤分時`、`📢 外電法說`
         - **⚡ 置頂直達**：`⚡ 一鍵戰報`（緊鄰即時置頂，1 鍵產出華爾街終盤＋54 時段 5 分鐘表＋2330/★8039 波浪三維度＋全自選股季線統計＋LINE 自動切篇）
         - **🔍 診斷域**：`🔬 十大指標×葛蘭碧`、`🇹🇼 台股診斷`、`🇺🇸 美股診斷`、`📊 ETF 專區`（含模組 46 配息行事曆）、`⚡ 台灣期貨`、`📈 美股期貨`
@@ -4766,87 +4782,89 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
             "或直接複製網址：`https://stocks-two-omega.vercel.app/`"
         )
 
-auto_refresh = False
-if st.session_state.main_mode == "live_watch":
-    auto_refresh = st.checkbox("⏱️ 大盤分時 30 秒自動刷新", value=False, key="global_auto_refresh")
+with _primary_workspace:
+    auto_refresh = False
+    if st.session_state.main_mode == "live_watch":
+        auto_refresh = st.checkbox("⏱️ 大盤分時 30 秒自動刷新", value=False, key="global_auto_refresh")
 
-st.caption("⚠️ 本系統純粹提供量化分析建議，非投資建議；不建議做空、放空、當沖與槓桿操作。")
+    if st.session_state.main_mode != "mobile_chip_live":
+        st.caption("僅供研究，非投資建議。請核對來源、時間與風險。")
 
-# ================= 模式 0：📺 大盤即時分時看盤室 =================
-if st.session_state.main_mode == "live_watch":
-    dash = fetch_twse_market_dashboard()
+    # ================= 模式 0：📺 大盤即時分時看盤室 =================
+    if st.session_state.main_mode == "live_watch":
+        dash = fetch_twse_market_dashboard()
 
-    st.subheader("📺 台股加權指數・即時分時走勢與大盤統計看盤室")
-    st.caption("指數與昨收取自同一筆證交所資料，每 10 秒檢查更新。下方委買賣統計另行更新。")
+        st.subheader("📺 台股加權指數・即時分時走勢與大盤統計看盤室")
+        st.caption("指數與昨收取自同一筆證交所資料，每 10 秒檢查更新。下方委買賣統計另行更新。")
 
-    if st.button("🔄 立即刷新即時走勢與大盤統計", use_container_width=True, key="btn_refresh_live_watch"):
-        fetch_twse_market_dashboard.clear()
-        _refresh_market(force=True)
-        fetch_intraday_series.clear()
-        fetch_live_macro_rss.clear()
-        st.rerun()
+        if st.button("🔄 立即刷新即時走勢與大盤統計", use_container_width=True, key="btn_refresh_live_watch"):
+            fetch_twse_market_dashboard.clear()
+            _refresh_market(force=True)
+            fetch_intraday_series.clear()
+            fetch_live_macro_rss.clear()
+            st.rerun()
 
-    @st.fragment(run_every=10)
-    def _live_chart():
-        market98.market_chart(_refresh_market(), dark="深空曜石" in str(user_memory.get("ui_theme","")))
-    _live_chart()
+        @st.fragment(run_every=10)
+        def _live_chart():
+            market98.market_chart(_refresh_market(), dark="深空曜石" in str(user_memory.get("ui_theme","")))
+        _live_chart()
 
-    st.markdown("### 📊 大盤即時委買委賣與漲跌家數統計")
-    st.caption(f"📡 證交所數據同步狀態：**{dash.get('market_phase', '即時同步')}** ｜ 資料時間：`{dash['data_time']}`")
+        st.markdown("### 📊 大盤即時委買委賣與漲跌家數統計")
+        st.caption(f"📡 證交所數據同步狀態：**{dash.get('market_phase', '即時同步')}** ｜ 資料時間：`{dash['data_time']}`")
 
-    tw_cls = "tw-up" if dash["twii_chg"] > 0 else ("tw-down" if dash["twii_chg"] < 0 else "tw-flat")
-    tw_sign = "+" if dash["twii_chg"] > 0 else ""
+        tw_cls = "tw-up" if dash["twii_chg"] > 0 else ("tw-down" if dash["twii_chg"] < 0 else "tw-flat")
+        tw_sign = "+" if dash["twii_chg"] > 0 else ""
 
-    ex_cls = "tw-up" if dash["ex_fin_chg"] > 0 else ("tw-down" if dash["ex_fin_chg"] < 0 else "tw-flat")
-    ex_sign = "+" if dash["ex_fin_chg"] > 0 else ""
-    ex_fin_str = (
-        f"<span class='{ex_cls}'>{dash['ex_fin_price']:,.2f} ({ex_sign}{dash['ex_fin_chg']:,.2f} / {ex_sign}{dash['ex_fin_pct']:.2f}%)</span>"
-        if dash["ex_fin_price"] > 0 else "<span>收盤結算中</span>"
-    )
+        ex_cls = "tw-up" if dash["ex_fin_chg"] > 0 else ("tw-down" if dash["ex_fin_chg"] < 0 else "tw-flat")
+        ex_sign = "+" if dash["ex_fin_chg"] > 0 else ""
+        ex_fin_str = (
+            f"<span class='{ex_cls}'>{dash['ex_fin_price']:,.2f} ({ex_sign}{dash['ex_fin_chg']:,.2f} / {ex_sign}{dash['ex_fin_pct']:.2f}%)</span>"
+            if dash["ex_fin_price"] > 0 else "<span>收盤結算中</span>"
+        )
 
-    otc_cls = "tw-up" if dash["otc_chg"] > 0 else ("tw-down" if dash["otc_chg"] < 0 else "tw-flat")
-    otc_sign = "+" if dash["otc_chg"] > 0 else ""
-    otc_str = (
-        f"<span class='{otc_cls}'>{dash['otc_price']:,.2f} ({otc_sign}{dash['otc_chg']:,.2f} / {otc_sign}{dash['otc_pct']:.2f}%)</span>"
-        if dash["otc_price"] > 0 else "<span>收盤結算中</span>"
-    )
+        otc_cls = "tw-up" if dash["otc_chg"] > 0 else ("tw-down" if dash["otc_chg"] < 0 else "tw-flat")
+        otc_sign = "+" if dash["otc_chg"] > 0 else ""
+        otc_str = (
+            f"<span class='{otc_cls}'>{dash['otc_price']:,.2f} ({otc_sign}{dash['otc_chg']:,.2f} / {otc_sign}{dash['otc_pct']:.2f}%)</span>"
+            if dash["otc_price"] > 0 else "<span>收盤結算中</span>"
+        )
 
-    intra_b = dash.get("intraday_turnover_billion") or 0.0
-    if dash["turnover_billion"] > 0:
-        if "已關盤" in str(dash.get("market_phase", "")) and intra_b > 0 and abs(dash["turnover_billion"] - intra_b) > 1.0:
-            turn_str = f"<b>{dash['turnover_billion']:,.2f} 億</b> <span style='font-size:0.86em;color:#64748b;'>(含盤後/零股｜一般盤 {intra_b:,.2f} 億)</span>"
-        elif "結算中" in str(dash.get("market_phase", "")):
-            turn_str = f"<b>{dash['turnover_billion']:,.2f} 億</b> <span style='font-size:0.86em;color:#b45309;'>(盤後結算中)</span>"
+        intra_b = dash.get("intraday_turnover_billion") or 0.0
+        if dash["turnover_billion"] > 0:
+            if "已關盤" in str(dash.get("market_phase", "")) and intra_b > 0 and abs(dash["turnover_billion"] - intra_b) > 1.0:
+                turn_str = f"<b>{dash['turnover_billion']:,.2f} 億</b> <span style='font-size:0.86em;color:#64748b;'>(含盤後/零股｜一般盤 {intra_b:,.2f} 億)</span>"
+            elif "結算中" in str(dash.get("market_phase", "")):
+                turn_str = f"<b>{dash['turnover_billion']:,.2f} 億</b> <span style='font-size:0.86em;color:#b45309;'>(盤後結算中)</span>"
+            else:
+                turn_str = f"<b>{dash['turnover_billion']:,.2f} 億</b>"
         else:
-            turn_str = f"<b>{dash['turnover_billion']:,.2f} 億</b>"
-    else:
-        turn_str = "<b>證交所結算中</b>"
+            turn_str = "<b>證交所結算中</b>"
 
-    bid_ord_str = f"<b>{dash['bid_orders']:,} 筆</b>" if dash["bid_orders"] else "結算同步中"
-    ask_ord_str = f"<b>{dash['ask_orders']:,} 筆</b>" if dash["ask_orders"] else "結算同步中"
-    trd_ord_str = f"<b>{dash['trade_orders']:,} 筆</b>" if dash["trade_orders"] else "結算同步中"
+        bid_ord_str = f"<b>{dash['bid_orders']:,} 筆</b>" if dash["bid_orders"] else "結算同步中"
+        ask_ord_str = f"<b>{dash['ask_orders']:,} 筆</b>" if dash["ask_orders"] else "結算同步中"
+        trd_ord_str = f"<b>{dash['trade_orders']:,} 筆</b>" if dash["trade_orders"] else "結算同步中"
 
-    bid_lot_str = (
-        f"<b>{dash['bid_lots']:,} 張</b> <span class='tw-up'>({dash['avg_bid_lots']} 張/筆)</span>"
-        if dash["bid_lots"] else "結算同步中"
-    )
-    ask_lot_str = (
-        f"<b>{dash['ask_lots']:,} 張</b> <span class='tw-down'>({dash['avg_ask_lots']} 張/筆)</span>"
-        if dash["ask_lots"] else "結算同步中"
-    )
-    trd_lot_str = f"<b>{dash['trade_lots']:,} 張</b>" if dash["trade_lots"] else "結算同步中"
+        bid_lot_str = (
+            f"<b>{dash['bid_lots']:,} 張</b> <span class='tw-up'>({dash['avg_bid_lots']} 張/筆)</span>"
+            if dash["bid_lots"] else "結算同步中"
+        )
+        ask_lot_str = (
+            f"<b>{dash['ask_lots']:,} 張</b> <span class='tw-down'>({dash['avg_ask_lots']} 張/筆)</span>"
+            if dash["ask_lots"] else "結算同步中"
+        )
+        trd_lot_str = f"<b>{dash['trade_lots']:,} 張</b>" if dash["trade_lots"] else "結算同步中"
 
-    up_str = (
-        f"<span class='tw-up'><b>{dash['up_count']:,} 家</b> (漲停 {dash['limit_up']} 家)</span>"
-        if dash["up_count"] is not None else "證交所結算同步中"
-    )
-    dn_str = (
-        f"<span class='tw-down'><b>{dash['down_count']:,} 家</b> (跌停 {dash['limit_down']} 家)</span>"
-        if dash["down_count"] is not None else "證交所結算同步中"
-    )
-    fl_str = f"<b>{dash['flat_count']:,} 家</b>" if dash["flat_count"] is not None else "證交所結算同步中"
+        up_str = (
+            f"<span class='tw-up'><b>{dash['up_count']:,} 家</b> (漲停 {dash['limit_up']} 家)</span>"
+            if dash["up_count"] is not None else "證交所結算同步中"
+        )
+        dn_str = (
+            f"<span class='tw-down'><b>{dash['down_count']:,} 家</b> (跌停 {dash['limit_down']} 家)</span>"
+            if dash["down_count"] is not None else "證交所結算同步中"
+        )
+        fl_str = f"<b>{dash['flat_count']:,} 家</b>" if dash["flat_count"] is not None else "證交所結算同步中"
 
-    st.markdown(f"""
+        st.markdown(f"""
     <div class="yahoo-stat-box">
         <div class="yahoo-stat-row">
             <span class="yahoo-stat-label">加權 (未含金融)</span>
@@ -4895,411 +4913,95 @@ if st.session_state.main_mode == "live_watch":
     </div>
     """, unsafe_allow_html=True)
 
-    st.write("---")
-    with st.expander("📰 【全頻道即時外電情報站】(支援彭博／LINE TODAY／路透／台美股)", expanded=True):
-        st.caption("即時匯流彭博社 (Bloomberg)、LINE TODAY 財經、路透社 (Reuters) 與國內權威財經外電")
-        render_news_hub_widget(show_pin_btn=False, key_prefix="live_m0")
+        st.write("---")
+        with st.expander("📰 【全頻道即時外電情報站】(支援彭博／LINE TODAY／路透／台美股)", expanded=True):
+            st.caption("即時匯流彭博社 (Bloomberg)、LINE TODAY 財經、路透社 (Reuters) 與國內權威財經外電")
+            render_news_hub_widget(show_pin_btn=False, key_prefix="live_m0")
 
-# ================= 模式 1：🔍 台股診斷 =================
-elif st.session_state.main_mode == "tw_stock":
-    st.subheader("🔍 台股全維度深度體檢")
+    # ================= 模式 1：🔍 台股診斷 =================
+    elif st.session_state.main_mode == "tw_stock":
+        st.subheader("🔍 台股全維度深度體檢")
 
-    def set_and_jump_tw_ticker(target_code: str):
-        clean_code = resolve_tw_ticker(target_code)
-        st.session_state.tw_ticker_field = clean_code
-        st.session_state.selected_tw_ticker = clean_code
-        st.session_state.analysis_cache_tw = None
-        st.session_state.auto_run_tw = True
+        def set_and_jump_tw_ticker(target_code: str):
+            clean_code = resolve_tw_ticker(target_code)
+            st.session_state.tw_ticker_field = clean_code
+            st.session_state.selected_tw_ticker = clean_code
+            st.session_state.analysis_cache_tw = None
+            st.session_state.auto_run_tw = True
 
-    tw_favs = user_memory.get("tw_favorites", ["2330.TW", "2454.TW", "2317.TW", "0050.TW"])
-    st.caption("⭐ **常用股票清單**（點選一秒自動診斷）：")
+        tw_favs = user_memory.get("tw_favorites", ["2330.TW", "2454.TW", "2317.TW", "0050.TW"])
+        st.caption("⭐ **常用股票清單**（點選一秒自動診斷）：")
 
-    fav_cols = st.columns(2)
-    for idx, fav_code in enumerate(tw_favs[:6]):
-        col_target = fav_cols[idx % 2]
-        display_label = get_stock_display_label(fav_code, is_fav=True)
-        if col_target.button(display_label, use_container_width=True, key=f"tw_fav_{fav_code}"):
-            set_and_jump_tw_ticker(fav_code)
-            st.rerun()
-
-    tw_recents = [r for r in user_memory.get("tw_recent", []) if r not in tw_favs][:4]
-    if tw_recents:
-        rh_c1, rh_c2 = st.columns([3.2, 0.8])
-        with rh_c1:
-            st.caption("🕒 **最近查詢紀錄**：")
-        with rh_c2:
-            if st.button("🗑️ 清除", key="btn_clear_tw_rec", use_container_width=True, help="點此清空最近查詢歷史"):
-                clear_recent_history("tw")
+        fav_cols = st.columns(2)
+        for idx, fav_code in enumerate(tw_favs[:6]):
+            col_target = fav_cols[idx % 2]
+            display_label = get_stock_display_label(fav_code, is_fav=True)
+            if col_target.button(display_label, use_container_width=True, key=f"tw_fav_{fav_code}"):
+                set_and_jump_tw_ticker(fav_code)
                 st.rerun()
 
-        rec_cols = st.columns(2)
-        for r_idx, r_code in enumerate(tw_recents):
-            col_rec_target = rec_cols[r_idx % 2]
-            rec_display = get_stock_display_label(r_code, is_fav=False)
-            if col_rec_target.button(rec_display, use_container_width=True, key=f"tw_rec_{r_code}"):
-                set_and_jump_tw_ticker(r_code)
-                st.rerun()
+        tw_recents = [r for r in user_memory.get("tw_recent", []) if r not in tw_favs][:4]
+        if tw_recents:
+            rh_c1, rh_c2 = st.columns([3.2, 0.8])
+            with rh_c1:
+                st.caption("🕒 **最近查詢紀錄**：")
+            with rh_c2:
+                if st.button("🗑️ 清除", key="btn_clear_tw_rec", use_container_width=True, help="點此清空最近查詢歷史"):
+                    clear_recent_history("tw")
+                    st.rerun()
 
-    st.caption("💡 **台股輸入格式指引**：上市請輸入 `代碼.TW`（如 `2330.TW`，亦支援純數字如 `2330` 自動轉上市）｜ 上櫃請輸入 `代碼.TWO`（如 `6488.TWO`）")
+            rec_cols = st.columns(2)
+            for r_idx, r_code in enumerate(tw_recents):
+                col_rec_target = rec_cols[r_idx % 2]
+                rec_display = get_stock_display_label(r_code, is_fav=False)
+                if col_rec_target.button(rec_display, use_container_width=True, key=f"tw_rec_{r_code}"):
+                    set_and_jump_tw_ticker(r_code)
+                    st.rerun()
 
-    with st.form("tw_search_form", clear_on_submit=False):
-        col_input, col_btn = st.columns([2.4, 1.6])
-        with col_input:
-            raw_tw_input = st.text_input(
-                "輸入台股代碼",
-                value=st.session_state.tw_ticker_field,
-                label_visibility="collapsed",
-                placeholder="例：2330.TW 或 6488.TWO",
-                key="tw_ticker_field"
-            )
-        with col_btn:
-            exec_clicked = st.form_submit_button("🚀 診斷台股", type="primary", use_container_width=True)
+        st.caption("💡 **台股輸入格式指引**：上市請輸入 `代碼.TW`（如 `2330.TW`，亦支援純數字如 `2330` 自動轉上市）｜ 上櫃請輸入 `代碼.TWO`（如 `6488.TWO`）")
 
-    with st.expander("⚙️ 管理台股常用清單", expanded=False):
-        col_m1, col_m2 = st.columns([2.4, 1.6])
-        new_fav_in = col_m1.text_input("新增常用代碼", placeholder="例：2603.TW", key="new_tw_fav_in")
-        if col_m2.button("➕ 新增至常用", use_container_width=True, key="btn_add_tw_fav"):
-            clean_new_fav = resolve_tw_ticker(new_fav_in)
-            if clean_new_fav and clean_new_fav not in user_memory["tw_favorites"]:
-                user_memory["tw_favorites"].append(clean_new_fav)
-                save_user_data()
-                st.success(f"已加入 {clean_new_fav}！")
-                st.rerun()
-
-        st.caption("點擊下方按鈕可從常用清單中移出：")
-        del_cols = st.columns(2)
-        for d_idx, d_code in enumerate(user_memory["tw_favorites"]):
-            del_label = f"❌ {get_stock_display_label(d_code, is_fav=False)}"
-            if del_cols[d_idx % 2].button(del_label, key=f"del_tw_fav_{d_code}", use_container_width=True):
-                user_memory["tw_favorites"].remove(d_code)
-                save_user_data()
-                st.rerun()
-
-    cleaned_tw_ticker = resolve_tw_ticker(raw_tw_input)
-
-    if exec_clicked or st.session_state.auto_run_tw:
-        st.session_state.auto_run_tw = False
-        st.session_state.selected_tw_ticker = cleaned_tw_ticker
-        with st.spinner("連線 TWSE 撮合主機與四大權威機構資料庫計算中..."):
-            df_stk = fetch_and_calc(cleaned_tw_ticker)
-            if df_stk is not None:
-                r = analyze_full_stock(
-                    cleaned_tw_ticker,
-                    df_stk,
-                    df_market,
-                    df_futures_bench,
-                    df_tsm,
-                    df_sox,
-                    global_forex,
-                    asset_type="tw",
-                    include_inst_suite=True
+        with st.form("tw_search_form", clear_on_submit=False):
+            col_input, col_btn = st.columns([2.4, 1.6])
+            with col_input:
+                raw_tw_input = st.text_input(
+                    "輸入台股代碼",
+                    label_visibility="collapsed",
+                    placeholder="例：2330.TW 或 6488.TWO",
+                    key="tw_ticker_field"
                 )
-                st.session_state.analysis_cache_tw = (r, df_stk, cleaned_tw_ticker)
-                add_recent_history("tw", cleaned_tw_ticker)
-            else:
-                st.session_state.analysis_cache_tw = None
-                st.error("無法取得該標的行情數據。請檢查是否為上櫃股票並補上 `.TWO`（例如 `6488.TWO`）。")
+            with col_btn:
+                exec_clicked = st.form_submit_button("🚀 診斷台股", type="primary", use_container_width=True)
 
-    if st.session_state.analysis_cache_tw is not None:
-        r, df_stk, cur_t = st.session_state.analysis_cache_tw
-        render_analysis_view(r, df_stk, mode_type="tw", ticker_raw=cur_t)
+        with st.expander("⚙️ 管理台股常用清單", expanded=False):
+            col_m1, col_m2 = st.columns([2.4, 1.6])
+            new_fav_in = col_m1.text_input("新增常用代碼", placeholder="例：2603.TW", key="new_tw_fav_in")
+            if col_m2.button("➕ 新增至常用", use_container_width=True, key="btn_add_tw_fav"):
+                clean_new_fav = resolve_tw_ticker(new_fav_in)
+                if clean_new_fav and clean_new_fav not in user_memory["tw_favorites"]:
+                    user_memory["tw_favorites"].append(clean_new_fav)
+                    save_user_data()
+                    st.success(f"已加入 {clean_new_fav}！")
+                    st.rerun()
 
-# ================= 模式 2：🇺🇸 美股診斷 =================
-elif st.session_state.main_mode == "us_stock":
-    st.subheader("🇺🇸 美股全維度深度體檢")
+            st.caption("點擊下方按鈕可從常用清單中移出：")
+            del_cols = st.columns(2)
+            for d_idx, d_code in enumerate(user_memory["tw_favorites"]):
+                del_label = f"❌ {get_stock_display_label(d_code, is_fav=False)}"
+                if del_cols[d_idx % 2].button(del_label, key=f"del_tw_fav_{d_code}", use_container_width=True):
+                    user_memory["tw_favorites"].remove(d_code)
+                    save_user_data()
+                    st.rerun()
 
-    def set_and_jump_us_ticker(target_code: str):
-        clean_code = target_code.strip().upper()
-        st.session_state.us_ticker_field = clean_code
-        st.session_state.selected_us_ticker = clean_code
-        st.session_state.analysis_cache_us = None
-        st.session_state.auto_run_us = True
+        cleaned_tw_ticker = resolve_tw_ticker(raw_tw_input)
 
-    us_favs = user_memory.get("us_favorites", ["NVDA", "AAPL", "MSFT", "TSLA"])
-    st.caption("⭐ **常用美股清單**（點選一秒自動診斷）：")
-
-    fav_u_cols = st.columns(2)
-    for idx, fav_u_code in enumerate(us_favs[:6]):
-        col_u_target = fav_u_cols[idx % 2]
-        display_u_label = get_stock_display_label(fav_u_code, is_fav=True)
-        if col_u_target.button(display_u_label, use_container_width=True, key=f"us_fav_{fav_u_code}"):
-            set_and_jump_us_ticker(fav_u_code)
-            st.rerun()
-
-    us_recents = [r for r in user_memory.get("us_recent", []) if r not in us_favs][:4]
-    if us_recents:
-        urh_c1, urh_c2 = st.columns([3.2, 0.8])
-        with urh_c1:
-            st.caption("🕒 **最近查詢紀錄**：")
-        with urh_c2:
-            if st.button("🗑️ 清除", key="btn_clear_us_rec", use_container_width=True, help="點此清空美股最近查詢歷史"):
-                clear_recent_history("us")
-                st.rerun()
-
-        rec_u_cols = st.columns(2)
-        for ru_idx, ru_code in enumerate(us_recents):
-            col_rec_u = rec_u_cols[ru_idx % 2]
-            rec_u_label = get_stock_display_label(ru_code, is_fav=False)
-            if col_rec_u.button(rec_u_label, use_container_width=True, key=f"us_rec_{ru_code}"):
-                set_and_jump_us_ticker(ru_code)
-                st.rerun()
-
-    st.caption("💡 **美股輸入格式指引**：請輸入美股英文代號（如 `NVDA`、`AAPL`、`TSLA`、`MSFT`、`TSM`），大小寫皆可自動識別轉換。")
-
-    with st.form("us_search_form", clear_on_submit=False):
-        col_u_in, col_u_btn = st.columns([2.4, 1.6])
-        with col_u_in:
-            raw_us_input = st.text_input(
-                "輸入美股代碼",
-                value=st.session_state.us_ticker_field,
-                label_visibility="collapsed",
-                placeholder="例：NVDA、AAPL、TSM",
-                key="us_ticker_field"
-            )
-        with col_u_btn:
-            exec_us_btn = st.form_submit_button("🚀 診斷美股", type="primary", use_container_width=True)
-
-    cleaned_us_ticker = raw_us_input.strip().upper()
-
-    with st.expander("⚙️ 管理美股常用清單", expanded=False):
-        col_mu1, col_mu2 = st.columns([2.4, 1.6])
-        new_u_fav_in = col_mu1.text_input("新增美股代碼", placeholder="例：AMD", key="new_us_fav_in")
-        if col_mu2.button("➕ 新增至常用", use_container_width=True, key="btn_add_us_fav"):
-            clean_u_new = new_u_fav_in.strip().upper()
-            if clean_u_new and clean_u_new not in user_memory["us_favorites"]:
-                user_memory["us_favorites"].append(clean_u_new)
-                save_user_data()
-                st.success(f"已加入 {clean_u_new}！")
-                st.rerun()
-
-        del_u_cols = st.columns(2)
-        for du_idx, du_code in enumerate(user_memory["us_favorites"]):
-            del_u_label = f"❌ {get_stock_display_label(du_code, is_fav=False)}"
-            if del_u_cols[du_idx % 2].button(del_u_label, key=f"del_us_fav_{du_code}", use_container_width=True):
-                user_memory["us_favorites"].remove(du_code)
-                save_user_data()
-                st.rerun()
-
-    if exec_us_btn or st.session_state.auto_run_us:
-        st.session_state.auto_run_us = False
-        st.session_state.selected_us_ticker = cleaned_us_ticker
-        with st.spinner("連線美股即時行情與華爾街四大研究資料庫中..."):
-            df_stk_us = fetch_and_calc(cleaned_us_ticker)
-            if df_stk_us is not None:
-                r_us = analyze_full_stock(
-                    cleaned_us_ticker,
-                    df_stk_us,
-                    df_spx,
-                    None,
-                    None,
-                    df_sox,
-                    global_forex,
-                    asset_type="us",
-                    include_inst_suite=True
-                )
-                st.session_state.analysis_cache_us = (r_us, df_stk_us, cleaned_us_ticker)
-                add_recent_history("us", cleaned_us_ticker)
-            else:
-                st.session_state.analysis_cache_us = None
-                st.error("無法取得該美股行情，請確認英文代碼（如 NVDA, AAPL, TSM, AMD）。")
-
-    if st.session_state.analysis_cache_us is not None:
-        r_us, df_stk_us, cur_ut = st.session_state.analysis_cache_us
-        render_analysis_view(r_us, df_stk_us, mode_type="us", ticker_raw=cur_ut)
-
-# ================= 模式 3：⚡ 台灣期貨 =================
-elif st.session_state.main_mode == "tw_futures":
-    st.subheader("⚡ 台灣期貨全維度專區 (優質契約・期顧共識・基差診斷)")
-    st.caption("內建熱門台期契約池・自選查詢・多空目標壓力與保證金風控")
-
-    def set_and_jump_fut_contract(contract_key: str):
-        c_code = contract_key.strip().upper()
-        st.session_state.tw_fut_field = c_code
-        st.session_state.selected_fut_contract = c_code
-        st.session_state.analysis_cache_fut = None
-        st.session_state.auto_run_fut = True
-
-    fq1, fq2 = st.columns(2)
-    with fq1:
-        if st.button("台指期 (大台)", use_container_width=True, key="fq_wtx"):
-            set_and_jump_fut_contract("WTX")
-            st.rerun()
-        if st.button("微型台指 (微台)", use_container_width=True, key="fq_wmt"):
-            set_and_jump_fut_contract("WMT")
-            st.rerun()
-    with fq2:
-        if st.button("小型台指 (小台)", use_container_width=True, key="fq_mtx"):
-            set_and_jump_fut_contract("MTX")
-            st.rerun()
-        if st.button("電子期貨 (TE)", use_container_width=True, key="fq_te"):
-            set_and_jump_fut_contract("TE")
-            st.rerun()
-
-    st.caption("💡 **期貨輸入格式指引**：可點選上方按鈕或輸入契約簡稱（`WTX` 大台、`MTX` 小台、`WMT` 微台、`TE` 電子期、`TF` 金融期）。")
-
-    with st.form("fut_search_form", clear_on_submit=False):
-        col_f_in, col_f_btn = st.columns([2.4, 1.6])
-        with col_f_in:
-            raw_fut_input = st.text_input(
-                "輸入契約代碼",
-                value=st.session_state.tw_fut_field,
-                label_visibility="collapsed",
-                placeholder="例：WTX、MTX、WMT",
-                key="tw_fut_field"
-            )
-        with col_f_btn:
-            exec_fut_btn = st.form_submit_button("🚀 診斷期貨", type="primary", use_container_width=True)
-
-    if df_market is not None and df_futures_bench is not None:
-        twii_close = df_market.iloc[-1]['Close']
-        bench_fut_close = df_futures_bench.iloc[-1]['Close']
-        date_twii = df_market.index[-1].date()
-        date_fut = df_futures_bench.index[-1].date()
-
-        if date_twii == date_fut:
-            basis_val = bench_fut_close - twii_close
-            b_c1, b_c2, b_c3 = st.columns(3)
-            b_c1.metric("加權現貨點位", f"{twii_close:.1f}")
-            b_c2.metric("台指期貨點位", f"{bench_fut_close:.1f}")
-            basis_tag = "🔥 實質正價差" if basis_val > 25 else ("⚠️ 避險逆價差" if basis_val < -50 else "⚪ 平價區間")
-            b_c3.metric("即時基差 (期-現)", f"{basis_val:+.1f} 點", basis_tag)
-        else:
-            st.caption(f"⚪ 跨市場連線：加權現貨最新收盤為 `{twii_close:.1f}` 點（期現貨日期不同步，暫停計算基差避免失真）。")
-    else:
-        st.caption("⚪ 基差提示：外部資料庫目前未提供獨立 TAIFEX 撮合報價，已嚴格停用假基差計算。")
-
-    clean_key = raw_fut_input.strip().upper().replace("=F", "")
-    spec_info = TW_FUTURES_SPECS.get(clean_key, TW_FUTURES_SPECS["WTX"])
-    FUTURES_YAHOO_MAP = {
-        "WTX": "WTX=F",
-        "MTX": "MTX=F",
-        "WMT": "WMT=F",
-        "TE": "TE=F",
-        "TF": "TF=F"
-    }
-    target_fut_ticker = FUTURES_YAHOO_MAP.get(clean_key, f"{clean_key}=F")
-
-    if exec_fut_btn or st.session_state.auto_run_fut or st.session_state.analysis_cache_fut is None:
-        st.session_state.auto_run_fut = False
-        st.session_state.selected_fut_contract = clean_key
-        with st.spinner(f"連線【{spec_info['name']} ({target_fut_ticker})】行情中..."):
-            df_target_fut = fetch_and_calc(target_fut_ticker)
-            fallback_note = None
-            is_spot_fb = False
-
-            if df_target_fut is None or df_target_fut.empty:
-                df_target_fut = df_market
-                is_spot_fb = True
-                pt_v = spec_info.get('point_value', spec_info.get('tick_value', 200))
-                fallback_note = (
-                    f"🚨 **【行情來源警示・現貨參考模式】**：外部資料庫目前未提供【{spec_info['name']} ({target_fut_ticker})】之獨立即時撮合行情！"
-                    f"走勢圖暫以「加權指數現貨」作為位階參考，**現價與指標均非真實期貨點位**；"
-                    f"為嚴守實盤風控，**已全面停用期貨下單建議、停損停利試算與可開口數**，嚴禁以現貨點位作為期貨實盤委託依據！"
-                )
-
-            if df_target_fut is not None:
-                r_fut = analyze_full_stock(
-                    clean_key,
-                    df_target_fut,
-                    df_market,
-                    None,
-                    None,
-                    None,
-                    global_forex,
-                    asset_type="futures",
-                    include_inst_suite=False
-                )
-                st.session_state.analysis_cache_fut = (r_fut, df_target_fut, spec_info, fallback_note, clean_key, is_spot_fb)
-            else:
-                st.session_state.analysis_cache_fut = None
-                st.error(f"暫時無法取得【{spec_info['name']}】或大盤基準行情，請稍後再試。")
-
-    if st.session_state.analysis_cache_fut is not None:
-        r_fut, df_fut_obj, spec_obj, fb_msg, fut_k, is_spot_fb = st.session_state.analysis_cache_fut
-        render_analysis_view(r_fut, df_fut_obj, mode_type="futures", custom_spec=spec_obj, fallback_warning=fb_msg, ticker_raw=fut_k, is_spot_fallback=is_spot_fb)
-
-elif st.session_state.main_mode == "us_futures":
-    st.subheader("📈 美股期貨獨立專區")
-    st.caption("四大美指期貨即時動能・微那斯達克 / 微標普 / 道瓊 / 羅素2000")
-
-    US_FUT_LIST = [
-        ("微那斯達克期 (NQ)", "NQ=F", "全球科技龍頭風向球"),
-        ("小標普500期 (ES)", "ES=F", "美股大盤流動性與宏觀資產"),
-        ("道瓊期貨 (YM)", "YM=F", "傳統價值龍頭與金融防禦"),
-        ("羅素2000期 (RTY)", "RTY=F", "中小型股景氣復甦動能")
-    ]
-
-    for name, code, desc in US_FUT_LIST:
-        df_g = fetch_and_calc(code)
-        if df_g is not None and len(df_g) >= 2:
-            last_p = safe_float(df_g.iloc[-1]['Close'])
-            prev_p = safe_float(df_g.iloc[-2]['Close'], last_p)
-            chg_pct = ((last_p - prev_p) / (prev_p + 1e-9)) * 100
-            ma5_g = safe_float(df_g['MA5'].iloc[-1], last_p)
-            status = "🔥 站上 5MA 攻擊" if last_p > ma5_g else "❄️ 跌破 5MA 防守"
-
-            c_f1, c_f2 = st.columns([2, 1])
-            c_f1.markdown(f"**{name}** ｜ {desc}")
-            c_f2.metric("點位", f"{last_p:.2f}", f"{chg_pct:+.2f}%")
-            st.caption(f"結構位階：`{status}`")
-            st.write("---")
-
-# ================= 模式 5：📊 ETF 專區 =================
-elif st.session_state.main_mode == "etf":
-    st.subheader("📊 ETF 旗艦量化策略雷達")
-    with st.expander("📅 模組 46｜自選／熱門 ETF 配息行事曆（證交所公開資料）", expanded=True):
-        from market_screener_v1110 import render_etf_dividend_calendar_section
-
-        _pf_codes = [str(r.get("code", "")) for r in (st.session_state.get("pf_holdings") or []) if isinstance(r, dict)]
-        render_etf_dividend_calendar_section(
-            watchlist_codes=user_memory.get("tw_favorites", []),
-            portfolio_codes=_pf_codes,
-            stock_names=GLOBAL_STOCK_NAMES,
-            compact=False,
-            key_prefix="etf_zone_div",
-        )
-    f_r1_c1, f_r1_c2 = st.columns(2)
-    with f_r1_c1:
-        if st.button("🔥 全部熱門", type="primary" if st.session_state.etf_category_filter == "全部" else "secondary", use_container_width=True, key="filter_etf_all"):
-            st.session_state.etf_category_filter = "全部"
-            st.rerun()
-    with f_r1_c2:
-        if st.button("📈 市值型", type="primary" if st.session_state.etf_category_filter == "市值型" else "secondary", use_container_width=True, key="filter_etf_cap"):
-            st.session_state.etf_category_filter = "市值型"
-            st.rerun()
-
-    f_r2_c1, f_r2_c2 = st.columns(2)
-    with f_r2_c1:
-        if st.button("💰 高股息", type="primary" if st.session_state.etf_category_filter == "高股息" else "secondary", use_container_width=True, key="filter_etf_div"):
-            st.session_state.etf_category_filter = "高股息"
-            st.rerun()
-    with f_r2_c2:
-        if st.button("🌐 海外/債券", type="primary" if st.session_state.etf_category_filter == "海外/債券" else "secondary", use_container_width=True, key="filter_etf_overseas"):
-            st.session_state.etf_category_filter = "海外/債券"
-            st.rerun()
-
-    if st.button("⚡ 開始全維度即時掃描排行", type="primary", use_container_width=True, key="etf_scan_exec_btn"):
-        if st.session_state.etf_category_filter == "市值型":
-            target_etfs = [item for item in ETF_UNIVERSE if item[2] == "市值型"]
-        elif st.session_state.etf_category_filter == "高股息":
-            target_etfs = [item for item in ETF_UNIVERSE if item[2] == "高股息"]
-        elif st.session_state.etf_category_filter == "海外/債券":
-            target_etfs = [item for item in ETF_UNIVERSE if "海外" in item[2] or "債券" in item[2]]
-        else:
-            target_etfs = ETF_UNIVERSE
-
-        progress_bar = st.progress(0)
-        status_text = st.empty()
-        etf_results = []
-        failed_etfs = []
-
-        def etf_worker(item):
-            try:
-                name, code, cat, desc = item
-                df_stk = fetch_and_calc(code)
+        if exec_clicked or st.session_state.auto_run_tw:
+            st.session_state.auto_run_tw = False
+            st.session_state.selected_tw_ticker = cleaned_tw_ticker
+            with st.spinner("連線 TWSE 撮合主機與四大權威機構資料庫計算中..."):
+                df_stk = fetch_and_calc(cleaned_tw_ticker)
                 if df_stk is not None:
                     r = analyze_full_stock(
-                        code,
+                        cleaned_tw_ticker,
                         df_stk,
                         df_market,
                         df_futures_bench,
@@ -5307,377 +5009,694 @@ elif st.session_state.main_mode == "etf":
                         df_sox,
                         global_forex,
                         asset_type="tw",
-                        include_inst_suite=False
+                        include_inst_suite=True
                     )
-                    return {
-                        "名稱": name,
-                        "代碼": code,
-                        "類別": cat,
-                        "特色": desc,
-                        "總評分": r['total_score'],
-                        "現價": r['close'],
-                        "建議防守": r['stop_loss'],
-                        "殖利率": r['fund_data'].get('yield'),
-                        "ma20_diff": r['ma_status']['ma20_diff'],
-                        "ma60_diff": r['ma_status']['ma60_diff']
-                    }
+                    st.session_state.analysis_cache_tw = (r, df_stk, cleaned_tw_ticker)
+                    add_recent_history("tw", cleaned_tw_ticker)
                 else:
-                    return ("FAIL", name, code, "行情資料不足")
-            except Exception as e:
-                return ("FAIL", item[0], item[1], str(e))
+                    st.session_state.analysis_cache_tw = None
+                    st.error("無法取得該標的行情數據。請檢查是否為上櫃股票並補上 `.TWO`（例如 `6488.TWO`）。")
 
-        executor = ThreadPoolExecutor(max_workers=5)
-        try:
-            total_items = len(target_etfs)
-            futures = [executor.submit(etf_worker, item) for item in target_etfs]
-            for idx, f in enumerate(futures):
-                status_text.text(f"連線撮合中 ({idx+1}/{total_items})...")
-                try:
-                    res_item = f.result(timeout=8.0)
-                    if isinstance(res_item, tuple) and res_item[0] == "FAIL":
-                        failed_etfs.append(f"{res_item[1]} ({res_item[2]}): {res_item[3]}")
-                    elif res_item:
-                        etf_results.append(res_item)
-                except Exception as ex:
-                    failed_etfs.append(f"執行逾時或例外: {str(ex)}")
-                progress_bar.progress((idx + 1) / total_items)
-        finally:
-            executor.shutdown(wait=False, cancel_futures=True)
+        if st.session_state.analysis_cache_tw is not None:
+            r, df_stk, cur_t = st.session_state.analysis_cache_tw
+            render_analysis_view(r, df_stk, mode_type="tw", ticker_raw=cur_t)
 
-        status_text.empty()
-        progress_bar.empty()
+    # ================= 模式 2：🇺🇸 美股診斷 =================
+    elif st.session_state.main_mode == "us_stock":
+        st.subheader("🇺🇸 美股全維度深度體檢")
 
-        if etf_results:
-            df_etf = pd.DataFrame(etf_results).sort_values(by="總評分", ascending=False).reset_index(drop=True)
-            for rank, row in df_etf.iterrows():
-                badge = "🟢 偏多" if row['總評分'] >= 75 else ("🟡 定額區" if row['總評分'] >= 60 else "🔴 觀望")
-                with st.container():
-                    c1, c2, c3 = st.columns([2, 1, 1])
-                    c1.markdown(f"**#{rank+1} {row['名稱']} ({row['代碼']})**")
-                    c2.markdown(f"**{row['總評分']}** 分")
-                    c3.caption(badge)
+        def set_and_jump_us_ticker(target_code: str):
+            clean_code = target_code.strip().upper()
+            st.session_state.us_ticker_field = clean_code
+            st.session_state.selected_us_ticker = clean_code
+            st.session_state.analysis_cache_us = None
+            st.session_state.auto_run_us = True
 
-                    st.caption(f"📌 `{row['類別']}` ｜ {row['特色']}")
-                    c_m1, c_m2, c_m3 = st.columns(3)
-                    c_m1.caption(f"現價: **{row['現價']:.2f}**")
-                    yield_disp = f"{row['殖利率']:.1f}%" if row['殖利率'] is not None else "--"
-                    c_m2.caption(f"殖利率: **{yield_disp}**")
-                    c_m3.caption(f"防守: **{row['建議防守']:.2f}**")
-                    st.write("---")
+        us_favs = user_memory.get("us_favorites", ["NVDA", "AAPL", "MSFT", "TSLA"])
+        st.caption("⭐ **常用美股清單**（點選一秒自動診斷）：")
 
-        if failed_etfs:
-            with st.expander("⚠️ 部分 ETF 連線未成功清單", expanded=False):
-                for err in failed_etfs:
-                    st.write(f"• {err}")
+        fav_u_cols = st.columns(2)
+        for idx, fav_u_code in enumerate(us_favs[:6]):
+            col_u_target = fav_u_cols[idx % 2]
+            display_u_label = get_stock_display_label(fav_u_code, is_fav=True)
+            if col_u_target.button(display_u_label, use_container_width=True, key=f"us_fav_{fav_u_code}"):
+                set_and_jump_us_ticker(fav_u_code)
+                st.rerun()
 
-    with st.expander("🧮 定期定額「微笑曲線」扣款計算機", expanded=False):
-        etf_cap = st.number_input("每月預算 (NTD)", value=20000, step=5000, key="etf_monthly_budget")
-        etf_state = st.radio("當前位階：", ["常態整理（月線與季線之間）", "大幅拉回（低於季線 5% 以上）", "高檔大漲（高於月線 6% 以上）"], key="etf_state_radio")
-        if "大幅拉回" in etf_state:
-            st.success(f"🎯 建議扣款 **{int(etf_cap * 1.5):,} 元**（1.5 倍加碼）")
-        elif "高檔大漲" in etf_state:
-            st.warning(f"🎯 建議扣款 **{int(etf_cap * 0.7):,} 元**（0.7 倍扣款保留現金）")
-        else:
-            st.info(f"🎯 維持標準扣款 **{int(etf_cap):,} 元**")
+        us_recents = [r for r in user_memory.get("us_recent", []) if r not in us_favs][:4]
+        if us_recents:
+            urh_c1, urh_c2 = st.columns([3.2, 0.8])
+            with urh_c1:
+                st.caption("🕒 **最近查詢紀錄**：")
+            with urh_c2:
+                if st.button("🗑️ 清除", key="btn_clear_us_rec", use_container_width=True, help="點此清空美股最近查詢歷史"):
+                    clear_recent_history("us")
+                    st.rerun()
 
-# ================= 模式 6：💎 體質雷達 =================
-elif st.session_state.main_mode == "market":
-    st.subheader("💎 市場穩健優質標的・即時連線掃描")
+            rec_u_cols = st.columns(2)
+            for ru_idx, ru_code in enumerate(us_recents):
+                col_rec_u = rec_u_cols[ru_idx % 2]
+                rec_u_label = get_stock_display_label(ru_code, is_fav=False)
+                if col_rec_u.button(rec_u_label, use_container_width=True, key=f"us_rec_{ru_code}"):
+                    set_and_jump_us_ticker(ru_code)
+                    st.rerun()
 
-    if st.button("⚡ 開始全市場即時連線篩選", type="primary", use_container_width=True, key="market_scan_exec_btn"):
-        progress_bar = st.progress(0)
-        status_text = st.empty()
-        scan_results = []
-        failed_stocks = []
+        st.caption("💡 **美股輸入格式指引**：請輸入美股英文代號（如 `NVDA`、`AAPL`、`TSLA`、`MSFT`、`TSM`），大小寫皆可自動識別轉換。")
 
-        def worker(item):
-            try:
-                name, code, desc = item
-                df_stk = fetch_and_calc(code)
-                if df_stk is not None:
-                    r = analyze_full_stock(
-                        code,
-                        df_stk,
-                        df_market,
-                        df_futures_bench,
-                        df_tsm,
+        with st.form("us_search_form", clear_on_submit=False):
+            col_u_in, col_u_btn = st.columns([2.4, 1.6])
+            with col_u_in:
+                raw_us_input = st.text_input(
+                    "輸入美股代碼",
+                    value=st.session_state.us_ticker_field,
+                    label_visibility="collapsed",
+                    placeholder="例：NVDA、AAPL、TSM",
+                    key="us_ticker_field"
+                )
+            with col_u_btn:
+                exec_us_btn = st.form_submit_button("🚀 診斷美股", type="primary", use_container_width=True)
+
+        cleaned_us_ticker = raw_us_input.strip().upper()
+
+        with st.expander("⚙️ 管理美股常用清單", expanded=False):
+            col_mu1, col_mu2 = st.columns([2.4, 1.6])
+            new_u_fav_in = col_mu1.text_input("新增美股代碼", placeholder="例：AMD", key="new_us_fav_in")
+            if col_mu2.button("➕ 新增至常用", use_container_width=True, key="btn_add_us_fav"):
+                clean_u_new = new_u_fav_in.strip().upper()
+                if clean_u_new and clean_u_new not in user_memory["us_favorites"]:
+                    user_memory["us_favorites"].append(clean_u_new)
+                    save_user_data()
+                    st.success(f"已加入 {clean_u_new}！")
+                    st.rerun()
+
+            del_u_cols = st.columns(2)
+            for du_idx, du_code in enumerate(user_memory["us_favorites"]):
+                del_u_label = f"❌ {get_stock_display_label(du_code, is_fav=False)}"
+                if del_u_cols[du_idx % 2].button(del_u_label, key=f"del_us_fav_{du_code}", use_container_width=True):
+                    user_memory["us_favorites"].remove(du_code)
+                    save_user_data()
+                    st.rerun()
+
+        if exec_us_btn or st.session_state.auto_run_us:
+            st.session_state.auto_run_us = False
+            st.session_state.selected_us_ticker = cleaned_us_ticker
+            with st.spinner("連線美股即時行情與華爾街四大研究資料庫中..."):
+                df_stk_us = fetch_and_calc(cleaned_us_ticker)
+                if df_stk_us is not None:
+                    r_us = analyze_full_stock(
+                        cleaned_us_ticker,
+                        df_stk_us,
+                        df_spx,
+                        None,
+                        None,
                         df_sox,
                         global_forex,
-                        asset_type="tw",
+                        asset_type="us",
+                        include_inst_suite=True
+                    )
+                    st.session_state.analysis_cache_us = (r_us, df_stk_us, cleaned_us_ticker)
+                    add_recent_history("us", cleaned_us_ticker)
+                else:
+                    st.session_state.analysis_cache_us = None
+                    st.error("無法取得該美股行情，請確認英文代碼（如 NVDA, AAPL, TSM, AMD）。")
+
+        if st.session_state.analysis_cache_us is not None:
+            r_us, df_stk_us, cur_ut = st.session_state.analysis_cache_us
+            render_analysis_view(r_us, df_stk_us, mode_type="us", ticker_raw=cur_ut)
+
+    # ================= 模式 3：⚡ 台灣期貨 =================
+    elif st.session_state.main_mode == "tw_futures":
+        st.subheader("⚡ 台灣期貨全維度專區 (優質契約・期顧共識・基差診斷)")
+        st.caption("內建熱門台期契約池・自選查詢・多空目標壓力與保證金風控")
+
+        def set_and_jump_fut_contract(contract_key: str):
+            c_code = contract_key.strip().upper()
+            st.session_state.tw_fut_field = c_code
+            st.session_state.selected_fut_contract = c_code
+            st.session_state.analysis_cache_fut = None
+            st.session_state.auto_run_fut = True
+
+        fq1, fq2 = st.columns(2)
+        with fq1:
+            if st.button("台指期 (大台)", use_container_width=True, key="fq_wtx"):
+                set_and_jump_fut_contract("WTX")
+                st.rerun()
+            if st.button("微型台指 (微台)", use_container_width=True, key="fq_wmt"):
+                set_and_jump_fut_contract("WMT")
+                st.rerun()
+        with fq2:
+            if st.button("小型台指 (小台)", use_container_width=True, key="fq_mtx"):
+                set_and_jump_fut_contract("MTX")
+                st.rerun()
+            if st.button("電子期貨 (TE)", use_container_width=True, key="fq_te"):
+                set_and_jump_fut_contract("TE")
+                st.rerun()
+
+        st.caption("💡 **期貨輸入格式指引**：可點選上方按鈕或輸入契約簡稱（`WTX` 大台、`MTX` 小台、`WMT` 微台、`TE` 電子期、`TF` 金融期）。")
+
+        with st.form("fut_search_form", clear_on_submit=False):
+            col_f_in, col_f_btn = st.columns([2.4, 1.6])
+            with col_f_in:
+                raw_fut_input = st.text_input(
+                    "輸入契約代碼",
+                    value=st.session_state.tw_fut_field,
+                    label_visibility="collapsed",
+                    placeholder="例：WTX、MTX、WMT",
+                    key="tw_fut_field"
+                )
+            with col_f_btn:
+                exec_fut_btn = st.form_submit_button("🚀 診斷期貨", type="primary", use_container_width=True)
+
+        if df_market is not None and df_futures_bench is not None:
+            twii_close = df_market.iloc[-1]['Close']
+            bench_fut_close = df_futures_bench.iloc[-1]['Close']
+            date_twii = df_market.index[-1].date()
+            date_fut = df_futures_bench.index[-1].date()
+
+            if date_twii == date_fut:
+                basis_val = bench_fut_close - twii_close
+                b_c1, b_c2, b_c3 = st.columns(3)
+                b_c1.metric("加權現貨點位", f"{twii_close:.1f}")
+                b_c2.metric("台指期貨點位", f"{bench_fut_close:.1f}")
+                basis_tag = "🔥 實質正價差" if basis_val > 25 else ("⚠️ 避險逆價差" if basis_val < -50 else "⚪ 平價區間")
+                b_c3.metric("即時基差 (期-現)", f"{basis_val:+.1f} 點", basis_tag)
+            else:
+                st.caption(f"⚪ 跨市場連線：加權現貨最新收盤為 `{twii_close:.1f}` 點（期現貨日期不同步，暫停計算基差避免失真）。")
+        else:
+            st.caption("⚪ 基差提示：外部資料庫目前未提供獨立 TAIFEX 撮合報價，已嚴格停用假基差計算。")
+
+        clean_key = raw_fut_input.strip().upper().replace("=F", "")
+        spec_info = TW_FUTURES_SPECS.get(clean_key, TW_FUTURES_SPECS["WTX"])
+        FUTURES_YAHOO_MAP = {
+            "WTX": "WTX=F",
+            "MTX": "MTX=F",
+            "WMT": "WMT=F",
+            "TE": "TE=F",
+            "TF": "TF=F"
+        }
+        target_fut_ticker = FUTURES_YAHOO_MAP.get(clean_key, f"{clean_key}=F")
+
+        if exec_fut_btn or st.session_state.auto_run_fut or st.session_state.analysis_cache_fut is None:
+            st.session_state.auto_run_fut = False
+            st.session_state.selected_fut_contract = clean_key
+            with st.spinner(f"連線【{spec_info['name']} ({target_fut_ticker})】行情中..."):
+                df_target_fut = fetch_and_calc(target_fut_ticker)
+                fallback_note = None
+                is_spot_fb = False
+
+                if df_target_fut is None or df_target_fut.empty:
+                    df_target_fut = df_market
+                    is_spot_fb = True
+                    pt_v = spec_info.get('point_value', spec_info.get('tick_value', 200))
+                    fallback_note = (
+                        f"🚨 **【行情來源警示・現貨參考模式】**：外部資料庫目前未提供【{spec_info['name']} ({target_fut_ticker})】之獨立即時撮合行情！"
+                        f"走勢圖暫以「加權指數現貨」作為位階參考，**現價與指標均非真實期貨點位**；"
+                        f"為嚴守實盤風控，**已全面停用期貨下單建議、停損停利試算與可開口數**，嚴禁以現貨點位作為期貨實盤委託依據！"
+                    )
+
+                if df_target_fut is not None:
+                    r_fut = analyze_full_stock(
+                        clean_key,
+                        df_target_fut,
+                        df_market,
+                        None,
+                        None,
+                        None,
+                        global_forex,
+                        asset_type="futures",
                         include_inst_suite=False
                     )
-                    return {
-                        "名稱": name,
-                        "代碼": code,
-                        "產業地位": desc,
-                        "總評分": r['total_score'],
-                        "現價": r['close'],
-                        "建議防守": r['stop_loss'],
-                        "ROE": r['fund_data'].get('roe'),
-                        "本益比": r['fund_data'].get('pe')
-                    }
+                    st.session_state.analysis_cache_fut = (r_fut, df_target_fut, spec_info, fallback_note, clean_key, is_spot_fb)
                 else:
-                    return ("FAIL", name, code, "行情資料不足")
-            except Exception as e:
-                return ("FAIL", item[0], item[1], str(e))
+                    st.session_state.analysis_cache_fut = None
+                    st.error(f"暫時無法取得【{spec_info['name']}】或大盤基準行情，請稍後再試。")
 
-        executor = ThreadPoolExecutor(max_workers=5)
-        try:
-            total_items = len(MARKET_QUALITY_UNIVERSE)
-            futures = [executor.submit(worker, item) for item in MARKET_QUALITY_UNIVERSE]
-            for idx, f in enumerate(futures):
-                status_text.text(f"連線更新中 ({idx+1}/{total_items})...")
+        if st.session_state.analysis_cache_fut is not None:
+            r_fut, df_fut_obj, spec_obj, fb_msg, fut_k, is_spot_fb = st.session_state.analysis_cache_fut
+            render_analysis_view(r_fut, df_fut_obj, mode_type="futures", custom_spec=spec_obj, fallback_warning=fb_msg, ticker_raw=fut_k, is_spot_fallback=is_spot_fb)
+
+    elif st.session_state.main_mode == "us_futures":
+        st.subheader("📈 美股期貨獨立專區")
+        st.caption("四大美指期貨即時動能・微那斯達克 / 微標普 / 道瓊 / 羅素2000")
+
+        US_FUT_LIST = [
+            ("微那斯達克期 (NQ)", "NQ=F", "全球科技龍頭風向球"),
+            ("小標普500期 (ES)", "ES=F", "美股大盤流動性與宏觀資產"),
+            ("道瓊期貨 (YM)", "YM=F", "傳統價值龍頭與金融防禦"),
+            ("羅素2000期 (RTY)", "RTY=F", "中小型股景氣復甦動能")
+        ]
+
+        for name, code, desc in US_FUT_LIST:
+            df_g = fetch_and_calc(code)
+            if df_g is not None and len(df_g) >= 2:
+                last_p = safe_float(df_g.iloc[-1]['Close'])
+                prev_p = safe_float(df_g.iloc[-2]['Close'], last_p)
+                chg_pct = ((last_p - prev_p) / (prev_p + 1e-9)) * 100
+                ma5_g = safe_float(df_g['MA5'].iloc[-1], last_p)
+                status = "🔥 站上 5MA 攻擊" if last_p > ma5_g else "❄️ 跌破 5MA 防守"
+
+                c_f1, c_f2 = st.columns([2, 1])
+                c_f1.markdown(f"**{name}** ｜ {desc}")
+                c_f2.metric("點位", f"{last_p:.2f}", f"{chg_pct:+.2f}%")
+                st.caption(f"結構位階：`{status}`")
+                st.write("---")
+
+    # ================= 模式 5：📊 ETF 專區 =================
+    elif st.session_state.main_mode == "etf":
+        st.subheader("📊 ETF 旗艦量化策略雷達")
+        with st.expander("📅 模組 46｜自選／熱門 ETF 配息行事曆（證交所公開資料）", expanded=True):
+            from market_screener_v1110 import render_etf_dividend_calendar_section
+
+            _pf_codes = [str(r.get("code", "")) for r in (st.session_state.get("pf_holdings") or []) if isinstance(r, dict)]
+            render_etf_dividend_calendar_section(
+                watchlist_codes=user_memory.get("tw_favorites", []),
+                portfolio_codes=_pf_codes,
+                stock_names=GLOBAL_STOCK_NAMES,
+                compact=False,
+                key_prefix="etf_zone_div",
+            )
+        f_r1_c1, f_r1_c2 = st.columns(2)
+        with f_r1_c1:
+            if st.button("🔥 全部熱門", type="primary" if st.session_state.etf_category_filter == "全部" else "secondary", use_container_width=True, key="filter_etf_all"):
+                st.session_state.etf_category_filter = "全部"
+                st.rerun()
+        with f_r1_c2:
+            if st.button("📈 市值型", type="primary" if st.session_state.etf_category_filter == "市值型" else "secondary", use_container_width=True, key="filter_etf_cap"):
+                st.session_state.etf_category_filter = "市值型"
+                st.rerun()
+
+        f_r2_c1, f_r2_c2 = st.columns(2)
+        with f_r2_c1:
+            if st.button("💰 高股息", type="primary" if st.session_state.etf_category_filter == "高股息" else "secondary", use_container_width=True, key="filter_etf_div"):
+                st.session_state.etf_category_filter = "高股息"
+                st.rerun()
+        with f_r2_c2:
+            if st.button("🌐 海外/債券", type="primary" if st.session_state.etf_category_filter == "海外/債券" else "secondary", use_container_width=True, key="filter_etf_overseas"):
+                st.session_state.etf_category_filter = "海外/債券"
+                st.rerun()
+
+        if st.button("⚡ 開始全維度即時掃描排行", type="primary", use_container_width=True, key="etf_scan_exec_btn"):
+            if st.session_state.etf_category_filter == "市值型":
+                target_etfs = [item for item in ETF_UNIVERSE if item[2] == "市值型"]
+            elif st.session_state.etf_category_filter == "高股息":
+                target_etfs = [item for item in ETF_UNIVERSE if item[2] == "高股息"]
+            elif st.session_state.etf_category_filter == "海外/債券":
+                target_etfs = [item for item in ETF_UNIVERSE if "海外" in item[2] or "債券" in item[2]]
+            else:
+                target_etfs = ETF_UNIVERSE
+
+            progress_bar = st.progress(0)
+            status_text = st.empty()
+            etf_results = []
+            failed_etfs = []
+
+            def etf_worker(item):
                 try:
-                    res_item = f.result(timeout=8.0)
-                    if isinstance(res_item, tuple) and res_item[0] == "FAIL":
-                        failed_stocks.append(f"{res_item[1]} ({res_item[2]}): {res_item[3]}")
-                    elif res_item:
-                        scan_results.append(res_item)
-                except Exception as ex:
-                    failed_stocks.append(f"執行逾時或例外: {str(ex)}")
-                progress_bar.progress((idx + 1) / total_items)
-        finally:
-            executor.shutdown(wait=False, cancel_futures=True)
+                    name, code, cat, desc = item
+                    df_stk = fetch_and_calc(code)
+                    if df_stk is not None:
+                        r = analyze_full_stock(
+                            code,
+                            df_stk,
+                            df_market,
+                            df_futures_bench,
+                            df_tsm,
+                            df_sox,
+                            global_forex,
+                            asset_type="tw",
+                            include_inst_suite=False
+                        )
+                        return {
+                            "名稱": name,
+                            "代碼": code,
+                            "類別": cat,
+                            "特色": desc,
+                            "總評分": r['total_score'],
+                            "現價": r['close'],
+                            "建議防守": r['stop_loss'],
+                            "殖利率": r['fund_data'].get('yield'),
+                            "ma20_diff": r['ma_status']['ma20_diff'],
+                            "ma60_diff": r['ma_status']['ma60_diff']
+                        }
+                    else:
+                        return ("FAIL", name, code, "行情資料不足")
+                except Exception as e:
+                    return ("FAIL", item[0], item[1], str(e))
 
-        status_text.empty()
-        progress_bar.empty()
+            executor = ThreadPoolExecutor(max_workers=5)
+            try:
+                total_items = len(target_etfs)
+                futures = [executor.submit(etf_worker, item) for item in target_etfs]
+                for idx, f in enumerate(futures):
+                    status_text.text(f"連線撮合中 ({idx+1}/{total_items})...")
+                    try:
+                        res_item = f.result(timeout=8.0)
+                        if isinstance(res_item, tuple) and res_item[0] == "FAIL":
+                            failed_etfs.append(f"{res_item[1]} ({res_item[2]}): {res_item[3]}")
+                        elif res_item:
+                            etf_results.append(res_item)
+                    except Exception as ex:
+                        failed_etfs.append(f"執行逾時或例外: {str(ex)}")
+                    progress_bar.progress((idx + 1) / total_items)
+            finally:
+                executor.shutdown(wait=False, cancel_futures=True)
 
-        if scan_results:
-            df_res = pd.DataFrame(scan_results).sort_values(by="總評分", ascending=False).reset_index(drop=True)
-            for rank, row in df_res.iterrows():
-                badge = "🟢 優選" if row['總評分'] >= 75 else ("🟡 觀察" if row['總評分'] >= 60 else "🔴 暫緩")
-                with st.container():
-                    c1, c2, c3 = st.columns([2, 1, 1])
-                    c1.markdown(f"**#{rank+1} {row['名稱']} ({row['代碼']})**")
-                    c2.markdown(f"**{row['總評分']}** 分")
-                    c3.caption(badge)
+            status_text.empty()
+            progress_bar.empty()
 
-                    st.caption(f"📌 {row['產業地位']}")
-                    c_m1, c_m2, c_m3 = st.columns(3)
-                    c_m1.caption(f"現價: **{row['現價']:.2f}**")
-                    c_m2.caption(f"ROE: **{row['ROE']:.1f}%**" if row['ROE'] is not None else "ROE: --")
-                    c_m3.caption(f"PE: **{row['本益比']:.1f}x**" if (row['本益比'] is not None and row['本益比'] > 0) else "PE: --")
-                    st.caption(f"防守 (停損): **{row['建議防守']:.2f} 元**")
-                    st.write("---")
+            if etf_results:
+                df_etf = pd.DataFrame(etf_results).sort_values(by="總評分", ascending=False).reset_index(drop=True)
+                for rank, row in df_etf.iterrows():
+                    badge = "🟢 偏多" if row['總評分'] >= 75 else ("🟡 定額區" if row['總評分'] >= 60 else "🔴 觀望")
+                    with st.container():
+                        c1, c2, c3 = st.columns([2, 1, 1])
+                        c1.markdown(f"**#{rank+1} {row['名稱']} ({row['代碼']})**")
+                        c2.markdown(f"**{row['總評分']}** 分")
+                        c3.caption(badge)
 
-        if failed_stocks:
-            with st.expander("⚠️ 部分標的連線未成功清單", expanded=False):
-                for err in failed_stocks:
-                    st.write(f"• {err}")
+                        st.caption(f"📌 `{row['類別']}` ｜ {row['特色']}")
+                        c_m1, c_m2, c_m3 = st.columns(3)
+                        c_m1.caption(f"現價: **{row['現價']:.2f}**")
+                        yield_disp = f"{row['殖利率']:.1f}%" if row['殖利率'] is not None else "--"
+                        c_m2.caption(f"殖利率: **{yield_disp}**")
+                        c_m3.caption(f"防守: **{row['建議防守']:.2f}**")
+                        st.write("---")
 
-# ================= 模式 7：📢 戰情訊息導入 ＆ 法說會與即時外電 =================
-elif st.session_state.main_mode == "events":
-    st.subheader("📢 關鍵市場戰情導入 ＆ 即時外電／法說會速查")
+            if failed_etfs:
+                with st.expander("⚠️ 部分 ETF 連線未成功清單", expanded=False):
+                    for err in failed_etfs:
+                        st.write(f"• {err}")
 
-    with st.expander("✍️ 【導入／更新置頂關鍵市場戰情分析訊息】", expanded=True):
-        st.caption("系統現已預設**全自動同步最新即時外電戰情**；若您需要發布特定分析，可填寫下方欄位後點擊發布，系統將以手動戰情優先置頂。")
-        b_title_in = st.text_input("戰情標題", value=current_briefing["title"], key="brief_title_in")
-        b_content_in = st.text_area("戰情詳細分析內容", value=current_briefing["content"], height=140, key="brief_content_in")
-        b_author_in = st.text_input("發布者署名", value=current_briefing.get("author", "系統策略中心"), key="brief_author_in")
+        with st.expander("🧮 定期定額「微笑曲線」扣款計算機", expanded=False):
+            etf_cap = st.number_input("每月預算 (NTD)", value=20000, step=5000, key="etf_monthly_budget")
+            etf_state = st.radio("當前位階：", ["常態整理（月線與季線之間）", "大幅拉回（低於季線 5% 以上）", "高檔大漲（高於月線 6% 以上）"], key="etf_state_radio")
+            if "大幅拉回" in etf_state:
+                st.success(f"🎯 建議扣款 **{int(etf_cap * 1.5):,} 元**（1.5 倍加碼）")
+            elif "高檔大漲" in etf_state:
+                st.warning(f"🎯 建議扣款 **{int(etf_cap * 0.7):,} 元**（0.7 倍扣款保留現金）")
+            else:
+                st.info(f"🎯 維持標準扣款 **{int(etf_cap):,} 元**")
 
-        admin_env_key = ""
-        try:
-            admin_env_key = str(st.secrets.get("ADMIN_PIN", "")).strip()
-        except Exception:
+    # ================= 模式 6：💎 體質雷達 =================
+    elif st.session_state.main_mode == "market":
+        st.subheader("💎 市場穩健優質標的・即時連線掃描")
+
+        if st.button("⚡ 開始全市場即時連線篩選", type="primary", use_container_width=True, key="market_scan_exec_btn"):
+            progress_bar = st.progress(0)
+            status_text = st.empty()
+            scan_results = []
+            failed_stocks = []
+
+            def worker(item):
+                try:
+                    name, code, desc = item
+                    df_stk = fetch_and_calc(code)
+                    if df_stk is not None:
+                        r = analyze_full_stock(
+                            code,
+                            df_stk,
+                            df_market,
+                            df_futures_bench,
+                            df_tsm,
+                            df_sox,
+                            global_forex,
+                            asset_type="tw",
+                            include_inst_suite=False
+                        )
+                        return {
+                            "名稱": name,
+                            "代碼": code,
+                            "產業地位": desc,
+                            "總評分": r['total_score'],
+                            "現價": r['close'],
+                            "建議防守": r['stop_loss'],
+                            "ROE": r['fund_data'].get('roe'),
+                            "本益比": r['fund_data'].get('pe')
+                        }
+                    else:
+                        return ("FAIL", name, code, "行情資料不足")
+                except Exception as e:
+                    return ("FAIL", item[0], item[1], str(e))
+
+            executor = ThreadPoolExecutor(max_workers=5)
+            try:
+                total_items = len(MARKET_QUALITY_UNIVERSE)
+                futures = [executor.submit(worker, item) for item in MARKET_QUALITY_UNIVERSE]
+                for idx, f in enumerate(futures):
+                    status_text.text(f"連線更新中 ({idx+1}/{total_items})...")
+                    try:
+                        res_item = f.result(timeout=8.0)
+                        if isinstance(res_item, tuple) and res_item[0] == "FAIL":
+                            failed_stocks.append(f"{res_item[1]} ({res_item[2]}): {res_item[3]}")
+                        elif res_item:
+                            scan_results.append(res_item)
+                    except Exception as ex:
+                        failed_stocks.append(f"執行逾時或例外: {str(ex)}")
+                    progress_bar.progress((idx + 1) / total_items)
+            finally:
+                executor.shutdown(wait=False, cancel_futures=True)
+
+            status_text.empty()
+            progress_bar.empty()
+
+            if scan_results:
+                df_res = pd.DataFrame(scan_results).sort_values(by="總評分", ascending=False).reset_index(drop=True)
+                for rank, row in df_res.iterrows():
+                    badge = "🟢 優選" if row['總評分'] >= 75 else ("🟡 觀察" if row['總評分'] >= 60 else "🔴 暫緩")
+                    with st.container():
+                        c1, c2, c3 = st.columns([2, 1, 1])
+                        c1.markdown(f"**#{rank+1} {row['名稱']} ({row['代碼']})**")
+                        c2.markdown(f"**{row['總評分']}** 分")
+                        c3.caption(badge)
+
+                        st.caption(f"📌 {row['產業地位']}")
+                        c_m1, c_m2, c_m3 = st.columns(3)
+                        c_m1.caption(f"現價: **{row['現價']:.2f}**")
+                        c_m2.caption(f"ROE: **{row['ROE']:.1f}%**" if row['ROE'] is not None else "ROE: --")
+                        c_m3.caption(f"PE: **{row['本益比']:.1f}x**" if (row['本益比'] is not None and row['本益比'] > 0) else "PE: --")
+                        st.caption(f"防守 (停損): **{row['建議防守']:.2f} 元**")
+                        st.write("---")
+
+            if failed_stocks:
+                with st.expander("⚠️ 部分標的連線未成功清單", expanded=False):
+                    for err in failed_stocks:
+                        st.write(f"• {err}")
+
+    # ================= 模式 7：📢 戰情訊息導入 ＆ 法說會與即時外電 =================
+    elif st.session_state.main_mode == "events":
+        st.subheader("📢 關鍵市場戰情導入 ＆ 即時外電／法說會速查")
+
+        with st.expander("✍️ 【導入／更新置頂關鍵市場戰情分析訊息】", expanded=True):
+            st.caption("系統現已預設**全自動同步最新即時外電戰情**；若您需要發布特定分析，可填寫下方欄位後點擊發布，系統將以手動戰情優先置頂。")
+            b_title_in = st.text_input("戰情標題", value=current_briefing["title"], key="brief_title_in")
+            b_content_in = st.text_area("戰情詳細分析內容", value=current_briefing["content"], height=140, key="brief_content_in")
+            b_author_in = st.text_input("發布者署名", value=current_briefing.get("author", "系統策略中心"), key="brief_author_in")
+
             admin_env_key = ""
-        if not admin_env_key:
-            admin_env_key = os.environ.get("ADMIN_PIN", "").strip()
+            try:
+                admin_env_key = str(st.secrets.get("ADMIN_PIN", "")).strip()
+            except Exception:
+                admin_env_key = ""
+            if not admin_env_key:
+                admin_env_key = os.environ.get("ADMIN_PIN", "").strip()
 
-        b_admin_in = st.text_input(
-            "管理員發布通行碼（若部署環境有設定 ADMIN_PIN 則為必填）",
-            type="password",
-            placeholder="請輸入管理員驗證碼",
-            key="brief_admin_pass_in"
-        )
+            b_admin_in = st.text_input(
+                "管理員發布通行碼（若部署環境有設定 ADMIN_PIN 則為必填）",
+                type="password",
+                placeholder="請輸入管理員驗證碼",
+                key="brief_admin_pass_in"
+            )
 
-        b_btn1, b_btn2, b_btn3 = st.columns(3)
-        with b_btn1:
-            if st.button("🚀 發布自訂戰情", type="primary", use_container_width=True, key="btn_pub_brief"):
-                res = save_market_briefing(b_title_in, b_content_in, b_author_in, is_manual=True, provided_pin=b_admin_in.strip())
-                if res["status"] == "error":
-                    st.error("🚫 " + res["message"])
-                else:
-                    st.success("全域發布成功！" if res["scope"] == "global" else "本機個人發布成功！")
+            b_btn1, b_btn2, b_btn3 = st.columns(3)
+            with b_btn1:
+                if st.button("🚀 發布自訂戰情", type="primary", use_container_width=True, key="btn_pub_brief"):
+                    res = save_market_briefing(b_title_in, b_content_in, b_author_in, is_manual=True, provided_pin=b_admin_in.strip())
+                    if res["status"] == "error":
+                        st.error("🚫 " + res["message"])
+                    else:
+                        st.success("全域發布成功！" if res["scope"] == "global" else "本機個人發布成功！")
+                        time.sleep(0.5)
+                        st.rerun()
+            with b_btn2:
+                if st.button("🤖 結合即時指標生成草稿", use_container_width=True, key="btn_auto_synth_brief"):
+                    # V11.7：草稿同樣不以 0 點或 32.00 代入缺失資料，並移除當沖劇本（與全站「不建議當沖」紅線一致）
+                    _has_tw = df_market is not None and not df_market.empty and safe_float(df_market.iloc[-1]['Close']) > 0
+                    tw_txt = f"{safe_float(df_market.iloc[-1]['Close']):,.2f}" if _has_tw else "★待核對"
+                    ma20_txt = (f"{safe_float(df_market['MA20'].iloc[-1]):,.2f}" if _has_tw and 'MA20' in df_market.columns and safe_float(df_market['MA20'].iloc[-1]) > 0 else "★待核對")
+                    sox_txt = (f"{((safe_float(df_sox['Close'].iloc[-1]) - safe_float(df_sox['Close'].iloc[-2])) / (safe_float(df_sox['Close'].iloc[-2]) + 1e-9) * 100.0):+.2f}%" if (df_sox is not None and len(df_sox) >= 2) else "★待核對")
+                    _twd = global_forex.get('twd_rate') if isinstance(global_forex, dict) else None
+                    twd_txt = f"{_twd:.2f}" if _twd else "★待核對"
+                    synth_title = f"🔥 即時量化戰情：台股現報 {tw_txt} 點 vs 費半連動 ({sox_txt}) 關鍵位階解析"
+                    synth_body = (
+                        f"台股加權指數目前位於 {tw_txt} 點（月線 20MA 支撐/壓力位階：{ma20_txt} 點），"
+                        f"美股費城半導體指數近期變動 {sox_txt}，新台幣匯率現報 {twd_txt}。\n\n"
+                        f"📌 **關鍵總經與操作劇本**：\n"
+                        f"• 緊盯外資買賣超與台指期夜盤動態，若守穩月線生命線（{ma20_txt}），洗盤後易有反彈。\n"
+                        f"• 嚴守停損與部位紀律，不追高、不放空、不當沖，缺失數據一律以 ★待核對 處理。"
+                    )
+                    save_market_briefing(synth_title, synth_body, "系統策略中心", is_manual=True, force_local=True)
+                    st.success("已產生預覽草稿（僅供個人畫面觀看，尚未發布至全域）")
                     time.sleep(0.5)
                     st.rerun()
-        with b_btn2:
-            if st.button("🤖 結合即時指標生成草稿", use_container_width=True, key="btn_auto_synth_brief"):
-                # V11.7：草稿同樣不以 0 點或 32.00 代入缺失資料，並移除當沖劇本（與全站「不建議當沖」紅線一致）
-                _has_tw = df_market is not None and not df_market.empty and safe_float(df_market.iloc[-1]['Close']) > 0
-                tw_txt = f"{safe_float(df_market.iloc[-1]['Close']):,.2f}" if _has_tw else "★待核對"
-                ma20_txt = (f"{safe_float(df_market['MA20'].iloc[-1]):,.2f}" if _has_tw and 'MA20' in df_market.columns and safe_float(df_market['MA20'].iloc[-1]) > 0 else "★待核對")
-                sox_txt = (f"{((safe_float(df_sox['Close'].iloc[-1]) - safe_float(df_sox['Close'].iloc[-2])) / (safe_float(df_sox['Close'].iloc[-2]) + 1e-9) * 100.0):+.2f}%" if (df_sox is not None and len(df_sox) >= 2) else "★待核對")
-                _twd = global_forex.get('twd_rate') if isinstance(global_forex, dict) else None
-                twd_txt = f"{_twd:.2f}" if _twd else "★待核對"
-                synth_title = f"🔥 即時量化戰情：台股現報 {tw_txt} 點 vs 費半連動 ({sox_txt}) 關鍵位階解析"
-                synth_body = (
-                    f"台股加權指數目前位於 {tw_txt} 點（月線 20MA 支撐/壓力位階：{ma20_txt} 點），"
-                    f"美股費城半導體指數近期變動 {sox_txt}，新台幣匯率現報 {twd_txt}。\n\n"
-                    f"📌 **關鍵總經與操作劇本**：\n"
-                    f"• 緊盯外資買賣超與台指期夜盤動態，若守穩月線生命線（{ma20_txt}），洗盤後易有反彈。\n"
-                    f"• 嚴守停損與部位紀律，不追高、不放空、不當沖，缺失數據一律以 ★待核對 處理。"
-                )
-                save_market_briefing(synth_title, synth_body, "系統策略中心", is_manual=True, force_local=True)
-                st.success("已產生預覽草稿（僅供個人畫面觀看，尚未發布至全域）")
-                time.sleep(0.5)
-                st.rerun()
-        with b_btn3:
-            if st.button("🔄 恢復全自動同步外電", use_container_width=True, key="btn_reset_auto_brief"):
-                # V11.7：刪除全站置頂戰情與發布相同，部署環境設有 ADMIN_PIN 時必須驗證
-                if admin_env_key and b_admin_in.strip() != admin_env_key:
-                    st.error("🚫 需輸入正確的管理員發布通行碼，才能清除全站置頂戰情。")
-                    st.stop()
-                if os.path.exists(BRIEFING_FILE):
-                    try:
-                        os.remove(BRIEFING_FILE)
-                    except Exception:
-                        pass
-                st.success("已重設為全自動同步外電模式！")
-                st.rerun()
+            with b_btn3:
+                if st.button("🔄 恢復全自動同步外電", use_container_width=True, key="btn_reset_auto_brief"):
+                    # V11.7：刪除全站置頂戰情與發布相同，部署環境設有 ADMIN_PIN 時必須驗證
+                    if admin_env_key and b_admin_in.strip() != admin_env_key:
+                        st.error("🚫 需輸入正確的管理員發布通行碼，才能清除全站置頂戰情。")
+                        st.stop()
+                    if os.path.exists(BRIEFING_FILE):
+                        try:
+                            os.remove(BRIEFING_FILE)
+                        except Exception:
+                            pass
+                    st.success("已重設為全自動同步外電模式！")
+                    st.rerun()
 
-    st.write("---")
+        st.write("---")
 
-    st.markdown("### 🌐 全頻道即時外電情報匯流中心 (含彭博 / LINE TODAY / 路透社)")
-    st.caption("整合全球八大外電情報頻道，支援一鍵手動鎖定置頂焦點至首頁戰情廣播卡片")
-    render_news_hub_widget(show_pin_btn=True, key_prefix="events_m7")
+        st.markdown("### 🌐 全頻道即時外電情報匯流中心 (含彭博 / LINE TODAY / 路透社)")
+        st.caption("整合全球八大外電情報頻道，支援一鍵手動鎖定置頂焦點至首頁戰情廣播卡片")
+        render_news_hub_widget(show_pin_btn=True, key_prefix="events_m7")
 
-    st.markdown("### 🔍 個股最新重大訊息速查")
-    col_n_input, col_n_btn = st.columns([2.4, 1.6])
-    with col_n_input:
-        news_ticker = st.text_input("輸入查詢標的代碼", value="2330.TW", label_visibility="collapsed", key="news_search_input")
-    with col_n_btn:
-        news_clicked = st.button("📰 查個股新聞", type="primary", use_container_width=True, key="fetch_news_btn")
+        st.markdown("### 🔍 個股最新重大訊息速查")
+        col_n_input, col_n_btn = st.columns([2.4, 1.6])
+        with col_n_input:
+            news_ticker = st.text_input("輸入查詢標的代碼", value="2330.TW", label_visibility="collapsed", key="news_search_input")
+        with col_n_btn:
+            news_clicked = st.button("📰 查個股新聞", type="primary", use_container_width=True, key="fetch_news_btn")
 
-    if news_clicked:
-        clean_news_t = resolve_tw_ticker(news_ticker)
-        with st.spinner("連線即時新聞庫檢索中..."):
-            news_items = fetch_stock_news(clean_news_t)
-            if news_items:
-                st.success(f"{get_stock_display_label(clean_news_t)} 最新重大訊息：")
-                for item in news_items:
-                    with st.container():
-                        st.markdown(f"**[{item['title']}]({item['link']})**")
-                        st.caption(f"{item['publisher']} ｜ {item['time']}")
-                        st.write("---")
-            else:
-                st.warning("暫查無該標的之即時重大訊息。")
+        if news_clicked:
+            clean_news_t = resolve_tw_ticker(news_ticker)
+            with st.spinner("連線即時新聞庫檢索中..."):
+                news_items = fetch_stock_news(clean_news_t)
+                if news_items:
+                    st.success(f"{get_stock_display_label(clean_news_t)} 最新重大訊息：")
+                    for item in news_items:
+                        with st.container():
+                            st.markdown(f"**[{item['title']}]({item['link']})**")
+                            st.caption(f"{item['publisher']} ｜ {item['time']}")
+                            st.write("---")
+                else:
+                    st.warning("暫查無該標的之即時重大訊息。")
 
-    st.write("---")
-    st.markdown("### 🗓️ 台股指標龍頭・法說會常態時程")
-    for call in EARNINGS_CALLS:
-        with st.container():
-            st.markdown(f"**{call['公司']}** ｜ {call['重要性']}")
-            st.info(f"📅 期間：{call['期間']}")
-            st.caption(f"🎯 核心看點：{call['重點觀測']}")
-            st.write("---")
+        st.write("---")
+        st.markdown("### 🗓️ 台股指標龍頭・法說會常態時程")
+        for call in EARNINGS_CALLS:
+            with st.container():
+                st.markdown(f"**{call['公司']}** ｜ {call['重要性']}")
+                st.info(f"📅 期間：{call['期間']}")
+                st.caption(f"🎯 核心看點：{call['重點觀測']}")
+                st.write("---")
 
-# ================= 模式 8：💱 全球外匯大盤 =================
-elif st.session_state.main_mode == "forex":
-    st.subheader("💱 全球外匯與熱錢資金即時儀表板")
-    st.caption("美元兌台幣採用標示來源的參考價，與銀行牌告可能不同。")
+    # ================= 模式 8：💱 全球外匯大盤 =================
+    elif st.session_state.main_mode == "forex":
+        st.subheader("💱 全球外匯與熱錢資金即時儀表板")
+        st.caption("美元兌台幣採用標示來源的參考價，與銀行牌告可能不同。")
 
-    fx_info = global_forex
+        fx_info = global_forex
 
-    col_f1, col_f2, col_f3 = st.columns(3)
-    col_f1.metric("USD/TWD", f"{fx_info['twd_rate']:.3f}" if fx_info['twd_rate'] else "檢索中", f"{fx_info['twd_change']:+.3f}" if fx_info.get("twd_change") is not None else None)
-    col_f2.metric("美元 (DXY)", f"{fx_info['dxy_rate']:.2f}" if fx_info['dxy_rate'] else "檢索中")
-    col_f3.metric("日圓 (JPY)", f"{fx_info['jpy_rate']:.2f}" if fx_info['jpy_rate'] else "檢索中")
+        col_f1, col_f2, col_f3 = st.columns(3)
+        col_f1.metric("USD/TWD", f"{fx_info['twd_rate']:.3f}" if fx_info['twd_rate'] else "檢索中", f"{fx_info['twd_change']:+.3f}" if fx_info.get("twd_change") is not None else None)
+        col_f2.metric("美元 (DXY)", f"{fx_info['dxy_rate']:.2f}" if fx_info['dxy_rate'] else "檢索中")
+        col_f3.metric("日圓 (JPY)", f"{fx_info['jpy_rate']:.2f}" if fx_info['jpy_rate'] else "檢索中")
 
-    st.caption(f"基準來源：**{fx_info['source']}**")
-    st.write("---")
-    st.info(f"**台幣狀態**：{fx_info['twd_status']}\n\n**趨勢**：{fx_info['twd_trend']}")
-    st.caption(f"• 美元結構：{fx_info['dxy_trend']}")
-    st.caption(f"• 日圓平倉風險：{fx_info['jpy_risk']}")
+        st.caption(f"基準來源：**{fx_info['source']}**")
+        st.write("---")
+        st.info(f"**台幣狀態**：{fx_info['twd_status']}\n\n**趨勢**：{fx_info['twd_trend']}")
+        st.caption(f"• 美元結構：{fx_info['dxy_trend']}")
+        st.caption(f"• 日圓平倉風險：{fx_info['jpy_risk']}")
 
-    # 🌟 VIX 252 日歷史百分位恐慌溫度計
-    st.write("---")
-    st.markdown("### ⚠️ VIX 恐慌指數 ＆ 252 日歷史百分位儀表板")
-    vix_info = fetch_vix_percentile()
-    if vix_info["has_data"]:
-        v_c1, v_c2, v_c3 = st.columns(3)
-        v_c1.metric("VIX 即時恐慌指數", f"{vix_info['vix_price']:.2f}", vix_info["status"])
-        v_c2.metric("252 日歷史百分位 (Percentile)", f"{vix_info['vix_pct']:.1f}%", "極端恐慌區" if vix_info['vix_pct'] > 80 else ("偏高警戒" if vix_info['vix_pct'] > 60 else "常態平穩"))
-        v_c3.metric("20日均價 (MA20)", f"{vix_info['vix_ma20']:.2f}")
-        st.caption("📌 **VIX 百分位解讀**：若百分位高於 80%，代表市場波動極度劇烈、避險情緒高漲；若低於 30%，通常代表市場流動性佳、風險偏好穩定。")
-    else:
-        st.info("💡 目前暫時無法取得 ^VIX 歷史行情數據。")
+        # 🌟 VIX 252 日歷史百分位恐慌溫度計
+        st.write("---")
+        st.markdown("### ⚠️ VIX 恐慌指數 ＆ 252 日歷史百分位儀表板")
+        vix_info = fetch_vix_percentile()
+        if vix_info["has_data"]:
+            v_c1, v_c2, v_c3 = st.columns(3)
+            v_c1.metric("VIX 即時恐慌指數", f"{vix_info['vix_price']:.2f}", vix_info["status"])
+            v_c2.metric("252 日歷史百分位 (Percentile)", f"{vix_info['vix_pct']:.1f}%", "極端恐慌區" if vix_info['vix_pct'] > 80 else ("偏高警戒" if vix_info['vix_pct'] > 60 else "常態平穩"))
+            v_c3.metric("20日均價 (MA20)", f"{vix_info['vix_ma20']:.2f}")
+            st.caption("📌 **VIX 百分位解讀**：若百分位高於 80%，代表市場波動極度劇烈、避險情緒高漲；若低於 30%，通常代表市場流動性佳、風險偏好穩定。")
+        else:
+            st.info("💡 目前暫時無法取得 ^VIX 歷史行情數據。")
 
-    st.write("---")
-    st.markdown("### 📈 美元兌新台幣走勢與月線 (20MA)")
-    df_usdtwd = fetch_and_calc("USDTWD=X")
-    if df_usdtwd is None:
-        df_usdtwd = fetch_and_calc("TWD=X")
+        st.write("---")
+        st.markdown("### 📈 美元兌新台幣走勢與月線 (20MA)")
+        df_usdtwd = fetch_and_calc("USDTWD=X")
+        if df_usdtwd is None:
+            df_usdtwd = fetch_and_calc("TWD=X")
 
-    if df_usdtwd is not None:
-        st.line_chart(df_usdtwd[['Close', 'MA20']].dropna().tail(60))
-    else:
-        st.write("暫時無法取得匯率走勢。")
+        if df_usdtwd is not None:
+            st.line_chart(df_usdtwd[['Close', 'MA20']].dropna().tail(60))
+        else:
+            st.write("暫時無法取得匯率走勢。")
 
-# ================= 模式 9：🧠 八大機構級 AI 研究員工作總部 =================
-elif st.session_state.main_mode == "ai_agents":
-    _fx_rate = safe_float(global_forex.get("twd_rate"), 32.0) if isinstance(global_forex, dict) else 32.0
-    _latest_rss = fetch_live_macro_rss("台股 OR 美股 OR CPI OR 聯準會 OR 台積電 OR 費半")
-    render_ai_research_hub_mode(
-        api_key=get_gemini_api_key(),
-        model_name=str(st.session_state.get("gemini_model_choice", GEMINI_DEFAULT_MODEL)),
-        usd_twd_rate=_fx_rate,
-        latest_news_list=_latest_rss,
-    )
+    # ================= 模式 9：🧠 八大機構級 AI 研究員工作總部 =================
+    elif st.session_state.main_mode == "ai_agents":
+        _fx_rate = safe_float(global_forex.get("twd_rate"), 32.0) if isinstance(global_forex, dict) else 32.0
+        _latest_rss = fetch_live_macro_rss("台股 OR 美股 OR CPI OR 聯準會 OR 台積電 OR 費半")
+        render_ai_research_hub_mode(
+            api_key=get_gemini_api_key(),
+            model_name=str(st.session_state.get("gemini_model_choice", GEMINI_DEFAULT_MODEL)),
+            usd_twd_rate=_fx_rate,
+            latest_news_list=_latest_rss,
+        )
 
-# ================= 模式 10：⚡ 八大核心量化選股、DCF 估值與熔斷風控中心 =================
-elif st.session_state.main_mode == "quant_suite":
-    render_quant_enhancer_hub_mode()
+    # ================= 模式 10：⚡ 八大核心量化選股、DCF 估值與熔斷風控中心 =================
+    elif st.session_state.main_mode == "quant_suite":
+        render_quant_enhancer_hub_mode()
 
-# ================= 模式 11：🏛️ 彭博平替 9 頁跨市場研究台 (V10.26) =================
-elif st.session_state.main_mode == "research_desk":
-    render_research_desk_hub_mode()
+    # ================= 模式 11：🏛️ 彭博平替 9 頁跨市場研究台 (V10.26) =================
+    elif st.session_state.main_mode == "research_desk":
+        render_research_desk_hub_mode()
 
-# ================= 模式 12：🧭 V10.27 交易員風控與出場工具鏈 =================
-elif st.session_state.main_mode == "tradermonty_suite":
-    render_tradermonty_suite_hub_mode()
+    # ================= 模式 12：🧭 V10.27 交易員風控與出場工具鏈 =================
+    elif st.session_state.main_mode == "tradermonty_suite":
+        render_tradermonty_suite_hub_mode()
 
-# ================= 模式 13：📱 V11 行動即時籌碼決策室 (即時量價×盤口五檔×艾略特波浪三維度) =================
-elif st.session_state.main_mode == "mobile_chip_live":
-    render_mobile_chip_hub_mode(
-        market_fn=_refresh_market,
-        batch_fn=fetch_twse_realtime_batch,
-        fetch_twse_realtime_fn=fetch_twse_realtime,
-        quote_status_fn=twse_display_status,
-        stock_names=GLOBAL_STOCK_NAMES,
-        tw_favorites=user_memory.get("tw_favorites", []),
-    )
+    # ================= 模式 13：📱 V11 行動即時籌碼決策室 (即時量價×盤口五檔×艾略特波浪三維度) =================
+    elif st.session_state.main_mode == "mobile_chip_live":
+        render_mobile_chip_hub_mode(
+            market_fn=_refresh_market,
+            batch_fn=fetch_twse_realtime_batch,
+            fetch_twse_realtime_fn=fetch_twse_realtime,
+            quote_status_fn=twse_display_status,
+            stock_names=GLOBAL_STOCK_NAMES,
+            tw_favorites=user_memory.get("tw_favorites", []),
+        )
 
-# ================= 模式 14：⚡ V11.5 一鍵全 67 檔跨市即時戰報 (54時段預測×LINE自動切篇) =================
-elif st.session_state.main_mode == "daily_warroom_report":
-    render_daily_warroom_report_mode(
-        market_fn=_refresh_market,
-        fetch_live_batch_fn=fetch_twse_realtime_batch,
-        extra_symbols=[(s, GLOBAL_STOCK_NAMES.get(s, s.split(".")[0]))
-                       for s in user_memory.get("tw_favorites", []) if isinstance(s, str)],
-        stock_names=GLOBAL_STOCK_NAMES,
-    )
+    # ================= 模式 14：⚡ V11.5 一鍵全 67 檔跨市即時戰報 (54時段預測×LINE自動切篇) =================
+    elif st.session_state.main_mode == "daily_warroom_report":
+        render_daily_warroom_report_mode(
+            market_fn=_refresh_market,
+            fetch_live_batch_fn=fetch_twse_realtime_batch,
+            extra_symbols=[(s, GLOBAL_STOCK_NAMES.get(s, s.split(".")[0]))
+                           for s in user_memory.get("tw_favorites", []) if isinstance(s, str)],
+            stock_names=GLOBAL_STOCK_NAMES,
+        )
 
-# ================= 模式 15：🤖 V11.6 本機模擬自動交易唯讀監控面板 =================
-elif st.session_state.main_mode == "sim_monitor":
-    render_sim_monitor_panel_mode()
+    # ================= 模式 15：🤖 V11.6 本機模擬自動交易唯讀監控面板 =================
+    elif st.session_state.main_mode == "sim_monitor":
+        render_sim_monitor_panel_mode()
 
-# ================= 模式 16：🔬 V11.7 深度個股技術分析 × 葛蘭碧八大法則 =================
-elif st.session_state.main_mode == "stock_analysis_v117":
-    render_stock_analysis_v117_mode(stock_names=GLOBAL_STOCK_NAMES)
+    # ================= 模式 16：🔬 V11.7 深度個股技術分析 × 葛蘭碧八大法則 =================
+    elif st.session_state.main_mode == "stock_analysis_v117":
+        render_stock_analysis_v117_mode(stock_names=GLOBAL_STOCK_NAMES)
 
-# ================= 模式 17：🔎 V11.10 全市場上市條件選股器（TWSE BWIBBU_d ＋ T86） =================
-elif st.session_state.main_mode == "twse_screener":
-    from market_screener_v1110 import render_twse_market_screener_mode
+    # ================= 模式 17：🔎 V11.10 全市場上市條件選股器（TWSE BWIBBU_d ＋ T86） =================
+    elif st.session_state.main_mode == "twse_screener":
+        from market_screener_v1110 import render_twse_market_screener_mode
 
-    def _jump_to_tw_diag(code: str) -> None:
-        st.session_state["tw_stock_input_val"] = f"{code}.TW"
-        st.session_state["main_mode"] = "tw_stock"
-        st.rerun()
+        def _jump_to_tw_diag(code: str) -> None:
+            ticker = f"{code}.TW"
+            st.session_state.update(tw_ticker_field=ticker, selected_tw_ticker=ticker,
+                                    analysis_cache_tw=None, auto_run_tw=True)
+            st.session_state["main_mode"] = "tw_stock"
+            st.rerun()
 
-    render_twse_market_screener_mode(
-        stock_names=GLOBAL_STOCK_NAMES,
-        on_pick_stock_fn=_jump_to_tw_diag,
-    )
+        render_twse_market_screener_mode(
+            stock_names=GLOBAL_STOCK_NAMES,
+            on_pick_stock_fn=_jump_to_tw_diag,
+        )
 
 # 盤中 30 秒非阻塞式自動刷新控制器 (僅在即時看盤室且勾選時啟動前端計時，不阻塞 Python 執行緒)
 if auto_refresh and st.session_state.get("main_mode") == "live_watch":
