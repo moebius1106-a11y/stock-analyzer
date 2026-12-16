@@ -2346,6 +2346,345 @@ def _record_live_tick_delta(code: str, twse_live: dict | None) -> None:
 
 
 # ==============================================================================
+# 四之二、 v11.9.5 庫存動態（使用者自行輸入持股，只存在本次工作階段，不連券商、不寫帳本）
+# ==============================================================================
+PF_MAX_ROWS = 30
+PF_COLUMNS = ["代號", "股數", "成本均價"]
+
+
+def parse_portfolio_rows(frame: pd.DataFrame | None) -> tuple[list[dict[str, Any]], list[str]]:
+    """把表格輸入轉成持股清單。代號驗證沿用換股規則；重複代號合併並以股數加權成本。"""
+    if frame is None or not isinstance(frame, pd.DataFrame) or frame.empty:
+        return [], []
+    merged: dict[str, dict[str, Any]] = {}
+    problems: list[str] = []
+    for i, row in enumerate(frame.head(PF_MAX_ROWS).itertuples(index=False), start=1):
+        raw_code, raw_shares, raw_cost = (list(row) + [None, None, None])[:3]
+        if (raw_code is None or str(raw_code).strip() in ("", "nan", "None")) and (
+                raw_shares is None or pd.isna(raw_shares)):
+            continue
+        code, err = _validate_switch_code(str(raw_code or ""), "")
+        if err:
+            problems.append(f"第 {i} 列代號「{str(raw_code)[:12]}」無效或屬隔離標的")
+            continue
+        try:
+            shares_f = float(raw_shares)
+            if not np.isfinite(shares_f) or shares_f <= 0 or shares_f != int(shares_f) or shares_f > 1e9:
+                raise ValueError
+            shares = int(shares_f)
+        except (TypeError, ValueError, OverflowError):
+            problems.append(f"第 {i} 列 {code} 股數需為正整數（1 張 = 1000 股）")
+            continue
+        cost: float | None = None
+        if raw_cost is not None and not (isinstance(raw_cost, float) and np.isnan(raw_cost)) and str(raw_cost).strip():
+            try:
+                cost = float(raw_cost)
+                if not np.isfinite(cost) or cost <= 0 or cost > 1e7:
+                    raise ValueError
+            except (TypeError, ValueError, OverflowError):
+                problems.append(f"第 {i} 列 {code} 成本均價無效，已略過成本")
+                cost = None
+        rec = merged.setdefault(code, {"code": code, "shares": 0, "cost_total": 0.0, "cost_shares": 0})
+        rec["shares"] += shares
+        if cost is not None:
+            rec["cost_total"] += cost * shares
+            rec["cost_shares"] += shares
+    out = []
+    for rec in merged.values():
+        cost = rec["cost_total"] / rec["cost_shares"] if rec["cost_shares"] == rec["shares"] else None
+        out.append({"code": rec["code"], "shares": rec["shares"], "cost": cost})
+    if len(frame) > PF_MAX_ROWS:
+        problems.append(f"最多計算前 {PF_MAX_ROWS} 列")
+    return out, problems
+
+
+def portfolio_quote(code: str, fetch_fn: Callable[[str], dict | None], stock_names: dict[str, str],
+                    now: datetime | None = None) -> dict[str, Any]:
+    """取得一檔持股的現價與比較基準。只用實際成交或日線收盤，參考價（買一、賣一、昨收）不計損益。"""
+    now = (now or datetime.now(TAIPEI_TZ)).astimezone(TAIPEI_TZ)
+    sym = _to_yf_ticker(code, stock_names)
+    name = stock_names.get(sym) or stock_names.get(code) or code
+    live = _checked_live(fetch_fn, sym)
+    if (live and live.get("is_trading") is True and live.get("date_str") == now.strftime("%Y%m%d")):
+        try:
+            prev = float(live.get("yesterday_close") or 0)
+            px = float(live["match_price"])
+            if prev > 0 and np.isfinite(prev) and px > 0:
+                return {"name": live.get("name") or name, "price": px, "prev": prev,
+                        "source": f"成交 {live.get('time', '')}", "day": now.strftime("%Y-%m-%d")}
+        except (TypeError, ValueError, KeyError):
+            pass
+    hp = _checked_history(sym, sym.upper().endswith(".TWO"))
+    last, prev, df = hp.get("last_close"), hp.get("prev_close"), hp.get("df")
+    if last and prev and last > 0 and prev > 0 and isinstance(df, pd.DataFrame) and len(df) >= 2:
+        day = str(df["date"].iloc[-1])
+        return {"name": name, "price": float(last), "prev": float(prev),
+                "source": f"日線 {day}", "day": "20" + day.replace("/", "-")}
+    return {"name": name, "price": None, "prev": None, "source": "★待核對", "day": None}
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _fetch_benchmark() -> dict[str, Any]:
+    """加權指數最近兩個交易日收盤（Yahoo，可能延遲）。取不到時回傳空值，畫面標待核對。"""
+    try:
+        h = yf.Ticker("^TWII").history(period="7d", auto_adjust=False)
+        closes = h["Close"].astype(float)
+        closes = closes[np.isfinite(closes) & (closes > 0)]
+        if len(closes) < 2:
+            return {"pct": None, "day": None}
+        idx = closes.index[-1]
+        if getattr(idx, "tzinfo", None) is not None:
+            idx = idx.tz_convert(TAIPEI_TZ)
+        return {"pct": (closes.iloc[-1] / closes.iloc[-2] - 1.0) * 100.0, "day": idx.strftime("%Y-%m-%d")}
+    except Exception:
+        return {"pct": None, "day": None}
+
+
+def compute_portfolio_pulse(rows: list[dict[str, Any]], bench_pct: float | None = None) -> dict[str, Any]:
+    """彙總今日損益、漲跌家數、集中度與影響排行。無價格的持股不計入合計，另列待核對。"""
+    priced, pending = [], []
+    for r in rows:
+        px, prev, sh = r.get("price"), r.get("prev"), r.get("shares", 0)
+        if px is None or prev is None or not (px > 0 and prev > 0) or sh <= 0:
+            pending.append(r)
+            continue
+        pnl = (px - prev) * sh
+        cost = r.get("cost")
+        priced.append({**r, "day_pnl": pnl, "day_pct": (px / prev - 1.0) * 100.0,
+                       "value": px * sh, "prev_value": prev * sh,
+                       "unreal": (px - cost) * sh if cost else None,
+                       "ret_pct": (px / cost - 1.0) * 100.0 if cost else None})
+    value = sum(p["value"] for p in priced)
+    prev_value = sum(p["prev_value"] for p in priced)
+    day_pnl = sum(p["day_pnl"] for p in priced)
+    for p in priced:
+        p["weight"] = p["value"] / value * 100.0 if value > 0 else 0.0
+    move = sum(abs(p["day_pnl"]) for p in priced)
+    for p in priced:
+        p["share"] = abs(p["day_pnl"]) / move * 100.0 if move > 0 else 0.0
+    eps = 1e-9
+    up = sum(1 for p in priced if p["day_pnl"] > eps)
+    down = sum(1 for p in priced if p["day_pnl"] < -eps)
+    day_pct = day_pnl / prev_value * 100.0 if prev_value > 0 else None
+    cost_rows = [p for p in priced if p.get("unreal") is not None]
+    days = sorted({p.get("day") for p in priced if p.get("day")})
+    return {
+        "rows": sorted(priced, key=lambda p: -abs(p["day_pnl"])),
+        "pending": pending,
+        "value": value, "day_pnl": day_pnl, "day_pct": day_pct,
+        "up": up, "down": down, "flat": len(priced) - up - down, "count": len(priced),
+        "down_ratio": down / len(priced) * 100.0 if priced else None,
+        "bench_pct": bench_pct,
+        "vs_bench": (day_pct - bench_pct) if (day_pct is not None and bench_pct is not None) else None,
+        "unreal": sum(p["unreal"] for p in cost_rows) if cost_rows else None,
+        "top_weight": max(priced, key=lambda p: p["weight"]) if priced else None,
+        "days": days,
+    }
+
+
+def portfolio_summary_text(pulse: dict[str, Any]) -> list[str]:
+    """只描述數字發生了什麼，不給買賣建議。"""
+    if not pulse["count"]:
+        return ["尚未取得任何持股的有效價格，暫無法彙總（★待核對）。"]
+    out = []
+    pnl, pct = pulse["day_pnl"], pulse["day_pct"]
+    verb = "增加" if pnl > 0 else ("減少" if pnl < 0 else "持平")
+    pct_s = f"（{pct:+.2f}%）" if pct is not None else ""
+    out.append(f"持股市值較前一交易日{verb} {abs(pnl):,.0f} 元{pct_s}。" if pnl else "持股市值與前一交易日持平。")
+    top = pulse["rows"][0]
+    if abs(top["day_pnl"]) > 0:
+        out.append(f"變動最大的是 {top['name']}（{top['day_pnl']:+,.0f} 元），占今日變動的 {top['share']:.0f}%。")
+    tw = pulse["top_weight"]
+    if tw and tw["weight"] >= 50 and pulse["count"] > 1:
+        out.append(f"{tw['name']} 占持股市值 {tw['weight']:.0f}%，部位集中，整體損益主要隨它變動。")
+    if pulse["vs_bench"] is not None:
+        rel = "優於" if pulse["vs_bench"] > 0 else ("落後" if pulse["vs_bench"] < 0 else "等於")
+        out.append(f"同期加權指數 {pulse['bench_pct']:+.2f}%，持股表現{rel}大盤 {abs(pulse['vs_bench']):.2f} 個百分點。")
+    if len(pulse["days"]) > 1:
+        out.append("各檔價格日期不同（" + "、".join(pulse["days"]) + "），合計僅供參考。")
+    if pulse["pending"]:
+        out.append(f"另有 {len(pulse['pending'])} 檔查無有效價格，未計入（★待核對）。")
+    return out
+
+
+def _pf_palette() -> dict[str, str]:
+    # 台股慣例紅漲綠跌；亮暗兩組都經色覺檢核，數字另帶正負號，不只靠顏色辨識。
+    if _is_dark_theme():
+        return {"up": "#EF4444", "down": "#10B981", "flat": "#64748B", "track": "#1E293B",
+                "txt": "#F8FAFC", "sub": "#94A3B8", "accent": "#38BDF8", "tile": "rgba(15,23,42,0.82)",
+                "line": "rgba(148,163,184,0.18)"}
+    return {"up": "#DC2626", "down": "#059669", "flat": "#94A3B8", "track": "#E2E8F0",
+            "txt": "#0F172A", "sub": "#64748B", "accent": "#0284C7", "tile": "rgba(255,255,255,0.94)",
+            "line": "rgba(148,163,184,0.28)"}
+
+
+def _pf_ring(pulse: dict[str, Any], c: dict[str, str]) -> str:
+    n = pulse["count"]
+    r, circ = 52, 2 * np.pi * 52
+    segs, start = [], 0.0
+    for k, col in (("up", c["up"]), ("flat", c["flat"]), ("down", c["down"])):
+        frac = pulse[k] / n if n else 0
+        if frac > 0:
+            length = frac * circ
+            gap = 3 if frac < 1 else 0
+            segs.append(f'<circle cx="64" cy="64" r="{r}" fill="none" stroke="{col}" stroke-width="12" '
+                        f'stroke-dasharray="{max(length - gap, 0):.2f} {circ:.2f}" stroke-dashoffset="{-start:.2f}" '
+                        f'transform="rotate(-90 64 64)"><title>{ {"up": "上漲", "flat": "平盤", "down": "下跌"}[k] } '
+                        f'{pulse[k]} 檔</title></circle>')
+            start += length
+    big = f"{pulse['down_ratio']:.0f}%" if pulse["down_ratio"] is not None else "★"
+    return (f'<svg viewBox="0 0 128 128" width="100%" height="100%" role="img" '
+            f'aria-label="持股下跌比例 {big}"><circle cx="64" cy="64" r="{r}" fill="none" '
+            f'stroke="{c["track"]}" stroke-width="12"/>{"".join(segs)}'
+            f'<text x="64" y="64" text-anchor="middle" font-size="26" font-weight="800" fill="{c["txt"]}">{big}</text>'
+            f'<text x="64" y="86" text-anchor="middle" font-size="12" fill="{c["sub"]}">持股下跌</text></svg>')
+
+
+def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any]) -> None:
+    c = _pf_palette()
+    sign = lambda v: c["up"] if v > 0 else (c["down"] if v < 0 else c["sub"])  # noqa: E731
+    pnl, pct = pulse["day_pnl"], pulse["day_pct"]
+    pct_s = f"{pct:+.2f}%" if pct is not None else "★待核對"
+    if pulse["vs_bench"] is not None:
+        rel = "領先" if pulse["vs_bench"] > 0 else ("落後" if pulse["vs_bench"] < 0 else "持平")
+        bench_big = f"{rel} {abs(pulse['vs_bench']):.2f}%"
+        bench_sub = f"比大盤・加權 {pulse['bench_pct']:+.2f}%（{escape(str(bench.get('day') or ''))}）"
+    else:
+        bench_big, bench_sub = "★待核對", "比大盤・加權指數未取得"
+    unreal = pulse["unreal"]
+    unreal_s = f"{unreal:+,.0f}" if unreal is not None else "未填成本"
+    srcs = sorted({str(r.get("source", "")).split(" ")[0] for r in pulse["rows"]} - {""})
+    times = sorted({str(r.get("source", "")) for r in pulse["rows"]})
+    stamp = "、".join(times[:2]) + ("…" if len(times) > 2 else "")
+    mini = (f'border-top:1px solid {c["line"]};padding-top:8px;display:grid;'
+            f'grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;')
+    cell = lambda label, val, col: (  # noqa: E731
+        f'<div style="min-width:0;"><div style="font-size:0.72rem;color:{c["sub"]};white-space:nowrap;'
+        f'overflow:hidden;text-overflow:ellipsis;">{label}</div>'
+        f'<div style="font-size:0.98rem;font-weight:800;color:{col};font-variant-numeric:tabular-nums;'
+        f'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{val}</div></div>')
+    unreal_col = sign(unreal) if unreal is not None else c["sub"]
+    bench_col = c["txt"] if pulse["vs_bench"] is not None else c["sub"]
+    st.markdown(
+        f'<div class="v11-card">'
+        f'<div style="display:flex;gap:10px;align-items:center;">'
+        f'<div style="flex:1 1 auto;min-width:0;">'
+        f'<div style="font-size:0.8rem;color:{c["sub"]};">今日損益（{pulse["count"]} 檔）</div>'
+        f'<div style="font-size:clamp(1.7rem,8vw,2.4rem);line-height:1.15;font-weight:800;color:{sign(pnl)};'
+        f'font-variant-numeric:tabular-nums;letter-spacing:-0.02em;">{pnl:+,.0f}</div>'
+        f'<div style="font-size:0.95rem;font-weight:700;color:{sign(pnl)};font-variant-numeric:tabular-nums;">{pct_s}</div>'
+        f'</div>'
+        f'<div style="flex:0 0 104px;text-align:center;">'
+        f'<div style="width:104px;height:104px;">{_pf_ring(pulse, c)}</div>'
+        f'<div style="font-size:0.7rem;color:{c["sub"]};white-space:nowrap;">漲 {pulse["up"]}・平 {pulse["flat"]}・跌 {pulse["down"]}</div>'
+        f'</div></div>'
+        f'<div style="{mini}margin-top:8px;">'
+        f'{cell("持股市值", f"{pulse["value"]:,.0f}", c["txt"])}'
+        f'{cell("未實現損益", unreal_s, unreal_col)}'
+        f'{cell("比大盤", bench_big, bench_col)}'
+        f'</div>'
+        f'<div style="font-size:0.7rem;color:{c["sub"]};margin-top:6px;overflow-wrap:anywhere;">'
+        f'價格：{escape(stamp) or "★待核對"}'
+        f'{"｜加權 " + format(pulse["bench_pct"], "+.2f") + "%（" + escape(str(bench.get("day"))) + "）" if bench.get("day") and pulse["bench_pct"] is not None else "｜加權指數★待核對"}'
+        f'{"｜價格來源混合" if len(srcs) > 1 else ""}</div>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+    lines = "".join(f"<li>{escape(s)}</li>" for s in portfolio_summary_text(pulse))
+    st.markdown(f'<div class="v11-card"><div class="v11-card-hdr"><span>📝 今天帳上發生了什麼</span></div>'
+                f'<ul style="margin:0;padding-left:1.05rem;font-size:0.88rem;line-height:1.55;color:{c["txt"]};">{lines}</ul></div>',
+                unsafe_allow_html=True)
+
+    rows = pulse["rows"][:10]
+    if rows:
+        peak = max(abs(r["day_pnl"]) for r in rows) or 1.0
+        bars = []
+        for r in rows:
+            w = abs(r["day_pnl"]) / peak * 50.0
+            left = 50.0 - w if r["day_pnl"] < 0 else 50.0
+            tip = escape(f"{r['name']} {r['code']}｜今日 {r['day_pct']:+.2f}%｜損益 {r['day_pnl']:+,.0f}｜占變動 {r['share']:.0f}%｜{r.get('source', '')}")
+            bars.append(
+                f'<div title="{tip}" style="display:grid;grid-template-columns:minmax(0,5.5em) 1fr auto;gap:8px;align-items:center;padding:5px 0;">'
+                f'<span style="font-size:0.84rem;font-weight:700;color:{c["txt"]};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{escape(r["name"])}</span>'
+                f'<span style="position:relative;height:12px;border-left:0;">'
+                f'<span style="position:absolute;left:50%;top:-3px;bottom:-3px;border-left:1px solid {c["sub"]};"></span>'
+                f'<span style="position:absolute;left:{left:.1f}%;width:{max(w, 0.8):.1f}%;top:0;bottom:0;background:{sign(r["day_pnl"])};'
+                f'border-radius:{"4px 0 0 4px" if r["day_pnl"] < 0 else "0 4px 4px 0"};"></span></span>'
+                f'<span style="font-size:0.82rem;font-weight:700;color:{c["txt"]};font-variant-numeric:tabular-nums;">{r["day_pnl"]:+,.0f}</span></div>')
+        st.markdown(f'<div class="v11-card"><div class="v11-card-hdr"><span>⚖️ 今日影響排行（左跌右漲）</span>'
+                    f'<span class="v11-sub-badge">依金額</span></div>{"".join(bars)}</div>', unsafe_allow_html=True)
+
+        conc = sorted(pulse["rows"], key=lambda r: -r["weight"])[:10]
+        cbars = "".join(
+            f'<div title="{escape(r["name"])} 市值 {r["value"]:,.0f}" style="display:grid;grid-template-columns:minmax(0,5.5em) 1fr 3.4em;gap:8px;align-items:center;padding:4px 0;">'
+            f'<span style="font-size:0.84rem;color:{c["txt"]};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{escape(r["name"])}</span>'
+            f'<span style="height:10px;background:{c["track"]};border-radius:4px;overflow:hidden;">'
+            f'<span style="display:block;height:100%;width:{r["weight"]:.1f}%;background:{c["accent"]};border-radius:0 4px 4px 0;"></span></span>'
+            f'<span style="font-size:0.82rem;text-align:right;color:{c["txt"]};font-variant-numeric:tabular-nums;">{r["weight"]:.1f}%</span></div>'
+            for r in conc)
+        st.markdown(f'<div class="v11-card"><div class="v11-card-hdr"><span>🎯 持股集中度（市值占比）</span></div>{cbars}</div>',
+                    unsafe_allow_html=True)
+
+
+def render_portfolio_page(fetch_fn: Callable[[str], dict | None], stock_names: dict[str, str]) -> None:
+    top = st.container()  # 總覽放第一屏；輸入表格在下方折疊區，先讀表再回填總覽
+    base = st.session_state.get("pf_table")
+    if not isinstance(base, pd.DataFrame):
+        base = pd.DataFrame({"代號": pd.Series(dtype="string"), "股數": pd.Series(dtype="float"),
+                             "成本均價": pd.Series(dtype="float")})
+    has_rows = bool(parse_portfolio_rows(base)[0])
+    with st.expander(f"✏️ 編輯持股（{len(parse_portfolio_rows(base)[0])} 檔）", expanded=not has_rows):
+        st.caption("1 張 = 1000 股，零股照實填；成本均價選填。資料只留在這次瀏覽，不連券商、不寫帳本，關閉頁面即清除。")
+        up = st.file_uploader("載入持股 CSV（欄位依序：代號、股數、成本均價）", type=["csv"], key="pf_upload")
+        if up is not None:
+            try:
+                loaded = pd.read_csv(up, dtype={"代號": str}, nrows=PF_MAX_ROWS + 1)
+                if list(loaded.columns[:3]) == PF_COLUMNS:
+                    base = loaded[PF_COLUMNS]
+                else:
+                    st.warning("CSV 欄位需依序為：代號、股數、成本均價")
+            except Exception:
+                st.warning("無法讀取這個 CSV，請確認為 UTF-8 文字檔")
+        edited = st.data_editor(
+            base, key="pf_editor", num_rows="dynamic", hide_index=True, use_container_width=True,
+            column_config={
+                "代號": st.column_config.TextColumn("代號", help="例如 2330、0050、6488", max_chars=8),
+                "股數": st.column_config.NumberColumn("股數", help="1 張 = 1000 股，零股照實填", min_value=1, step=1, format="%d"),
+                "成本均價": st.column_config.NumberColumn("成本均價", help="選填，用來算未實現損益", min_value=0.0, format="%.2f"),
+            },
+        )
+        st.session_state["pf_table"] = edited
+        st.download_button("下載持股 CSV", data=edited[PF_COLUMNS].to_csv(index=False).encode("utf-8-sig"),
+                           file_name="holdings.csv", mime="text/csv", key="pf_download")
+    holdings, problems = parse_portfolio_rows(edited)
+    with top:
+        for p in problems:
+            st.warning(p)
+        if not holdings:
+            st.info("在下方「編輯持股」輸入代號與股數，這裡會顯示今日損益、漲跌檔數、與大盤比較、影響排行和集中度。")
+            return
+        now = datetime.now(TAIPEI_TZ)
+        with ThreadPoolExecutor(max_workers=5) as ex:
+            quotes = list(ex.map(lambda h: portfolio_quote(h["code"], fetch_fn, stock_names, now), holdings))
+        rows = [{**h, **q} for h, q in zip(holdings, quotes)]
+        bench = _fetch_benchmark()
+        pulse = compute_portfolio_pulse(rows, bench.get("pct"))
+        _render_portfolio_pulse(pulse, bench)
+        detail = pd.DataFrame([{
+            "代號": r["code"], "名稱": r["name"], "股數": r["shares"], "現價": r["price"], "前一收": r["prev"],
+            "今日%": round(r["day_pct"], 2), "今日損益": round(r["day_pnl"]), "市值": round(r["value"]),
+            "占比%": round(r["weight"], 1), "成本均價": r.get("cost"),
+            "未實現損益": round(r["unreal"]) if r.get("unreal") is not None else None,
+            "報酬率%": round(r["ret_pct"], 2) if r.get("ret_pct") is not None else None,
+            "價格來源": r.get("source", ""),
+        } for r in pulse["rows"]] + [{"代號": r["code"], "名稱": r["name"], "股數": r["shares"], "價格來源": "★待核對"}
+                                       for r in pulse["pending"]])
+        with st.expander("📋 逐檔明細", expanded=False):
+            st.dataframe(detail, hide_index=True, use_container_width=True)
+        st.caption("損益只用實際成交價或日線收盤，買一、賣一等參考價不計入。僅供研究，非投資建議。")
+
+
+# ==============================================================================
 # 五、 V11 主控介面：第 14 大主導覽模式（手機潔淨版面・波浪三大鐵律×費波測距×三維度）
 # ==============================================================================
 def render_mobile_chip_hub_mode(
@@ -2432,6 +2771,9 @@ def render_mobile_chip_hub_mode(
         st.warning(switch_err)
 
     # Keep uploads and daily reports outside the auto-refresh fragment.
+    if st.toggle("💼 庫存動態｜今日損益、下跌比例、比大盤、影響排行", key="pf_open"):
+        render_portfolio_page(fetch_twse_realtime_fn, stock_names)
+        return
     if st.toggle("籌碼研究｜法人、資券、股權、分點、均線", key="c45_open"):
         from chip_views import render
 
