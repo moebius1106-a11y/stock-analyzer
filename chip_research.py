@@ -315,6 +315,7 @@ def price_frame(history):
     if (
         not isinstance(history, pd.DataFrame)
         or not set(keys) <= set(history)
+        or any(list(history.columns).count(k) != 1 for k in keys)
         or history.empty
     ):
         raise ValueError("無可用日 K")

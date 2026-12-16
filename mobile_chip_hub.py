@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from html import escape
 import time
 from typing import Any, Callable, Sequence
 
@@ -27,6 +28,7 @@ import streamlit as st
 import yfinance as yf
 
 from chip_research import SYMBOL
+from stock_analysis_v117 import regular_trade
 
 try:
     import plotly.graph_objects as go
@@ -277,6 +279,7 @@ def inject_mobile_v11_css() -> None:
         /* 首屏一秒定多空雷達卡（霜白科技玻璃擬態） */
         .v11-hero-top {{
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             justify-content: space-between;
             gap: 8px;
@@ -290,8 +293,14 @@ def inject_mobile_v11_css() -> None:
             color: {t['txt_pri']};
             box-shadow: {t['card_shadow']};
         }}
-        .v11-hero-name {{ font-size: 1.06rem; font-weight: 800; color: {t['txt_pri']}; letter-spacing: -0.01em; }}
-        .v11-hero-sub {{ font-size: 0.72rem; color: {t['txt_mut']}; margin-top: 3px; }}
+        .v11-hero-name {{ font-size: 1.06rem; font-weight: 800; color: {t['txt_pri']}; letter-spacing: -0.01em; overflow-wrap: anywhere; }}
+        .v11-hero-sub {{
+            flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center;
+            gap: 3px 18px; padding-top: 7px; border-top: 1px solid {t['hero_sep']};
+            font-size: 0.82rem; line-height: 1.6; color: {t['txt_pri']};
+            font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+        }}
+        .v11-hero-sub > span:first-child {{ white-space: nowrap; }}
         .v11-hero-right {{ text-align: right; flex-shrink: 0; }}
         .v11-price {{ font-size: 1.2rem; font-weight: 800; color: {t['txt_pri']}; }}
         .v11-pct {{
@@ -560,8 +569,9 @@ def inject_mobile_v11_css() -> None:
             display: flex; align-items: baseline; gap: 6px;
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
         }}
-        .v11-wl-name {{ font-size: 0.94rem; font-weight: 800; color: {t['txt_pri']}; }}
-        .v11-wl-code {{ font-size: 0.75rem; color: {t['txt_mut']}; }}
+        .v11-wl-name {{ font-size: 0.94rem; font-weight: 800; color: {t['txt_pri']}; overflow-wrap: anywhere; min-width: 0; overflow: hidden; text-overflow: ellipsis; }}
+        .v11-wl-code {{ font-size: 0.75rem; color: {t['txt_mut']}; flex-shrink: 0; }}
+        .v11-wl-status {{ font-size: 0.78rem; color: {t['txt_sec']}; overflow-wrap: anywhere; }}
         .v11-wl-spark {{ width: 74px; height: 30px; flex-shrink: 0; }}
         .v11-wl-right {{ text-align: right; flex-shrink: 0; min-width: 78px; }}
         .v11-wl-px {{ font-size: 0.96rem; font-weight: 800; color: {t['txt_pri']}; }}
@@ -672,7 +682,7 @@ def _refresh_ticks_if_due(
     last_ts = float(st.session_state.get("mc_last_tick_pull_ts", 0.0))
     if force or (now_ts - last_ts >= min_interval_sec):
         st.session_state["mc_watchlist"] = fetch_fn(st.session_state.get("mc_watchlist", []))
-        st.session_state["mc_last_tick_pull_ts"] = now_ts
+        st.session_state["mc_last_tick_pull_ts"] = time.monotonic()
         st.session_state["mc_last_tick_str"] = datetime.now(TAIPEI_TZ).strftime("%H:%M:%S")
         return True
     return False
@@ -1486,7 +1496,7 @@ def _render_hero_radar_card(
     is_live_auto: bool = False,
 ) -> None:
     code = str(symbol_info.get("code", "")).removesuffix(".TWO").removesuffix(".TW").strip()
-    name = str(symbol_info.get("name", code))
+    name = escape(str(symbol_info.get("name", code)))
     live_price = symbol_info.get("price")
     pct = symbol_info.get("pct_change")
     tags = list(symbol_info.get("tags", []))
@@ -1536,11 +1546,13 @@ def _render_hero_radar_card(
             dist_txt, lead_tag = f"距防線 +{dist_pct:.2f}%", ("站穩防線上方", "bull")
         pos_txt = f"區間位階 {prog:.0f}%"
     else:
-        bias_txt, bias_cls, bar_col = "防線計算中", "v11-pill-warn", COLOR_DEFENSE
+        bias_txt, bias_cls, bar_col = "防線待核對", "v11-pill-warn", COLOR_DEFENSE
         dist_txt, prog, lead_tag, pos_txt = "★待核對", 0.0, ("資料待核對", "warn"), "區間位階 ★待核對"
 
     tag_pairs: list[tuple[str, str]] = [lead_tag]
     for tg in tags[:3]:
+        if tg == lead_tag[0]:
+            continue
         if any(k in tg for k in ("連買", "買超", "大戶", "站穩", "多頭", "溢價", "+")):
             tag_pairs.append((tg, "bull"))
         elif any(k in tg for k in ("防守", "警戒", "禁加碼", "整理")):
@@ -1550,21 +1562,21 @@ def _render_hero_radar_card(
         else:
             tag_pairs.append((tg, ""))
 
-    tags_html = "".join(f'<span class="v11-tag {c}">{t}</span>' for t, c in tag_pairs[:4])
-    sub_st = f" · {status_label}" if status_label else ""
-
-    pulse_cls = "v11-pulse-dot" if is_live_auto else "v11-pulse-idle"
+    tags_html = "".join(f'<span class="v11-tag {c}">{escape(str(t))}</span>' for t, c in tag_pairs[:4])
+    sub_st = escape(str(status_label or "行情待核對"))
+    pulse_cls = "v11-pulse-dot" if is_live_auto and "盤中即時撮合" in sub_st else "v11-pulse-idle"
     dot_left = max(3.0, min(97.0, prog))
     st.markdown(
         f'<div class="v11-hero-top">'
         f'  <div>'
         f'    <div class="v11-hero-name">{name} ({code})</div>'
-        f'    <div class="v11-hero-sub"><span class="{pulse_cls}"></span>更新 {updated_at}{sub_st}</div>'
         f'  </div>'
         f'  <div class="v11-hero-right">'
         f'    <span class="v11-price">{px_str}</span>'
         f'    <span class="v11-pct {pct_cls}">{pct_str}</span>'
         f'  </div>'
+        f'  <div class="v11-hero-sub"><span><span class="{pulse_cls}"></span>介面更新 {escape(str(updated_at))}</span>'
+        f'    <span>{sub_st}</span></div>'
         f'</div>'
         f'<div class="v11-hero-body">'
         f'  <div class="v11-row-between">'
@@ -1591,11 +1603,33 @@ def _live_price_for_last_bar(history_df, twse_live):
 
     參考價（買一、賣一、昨收）不是成交；報價日與最後一根不同日時，覆蓋會改寫前一交易日的 K 棒。
     """
-    if not isinstance(twse_live, dict) or not twse_live.get("is_trading"):
+    if not isinstance(twse_live, dict) or twse_live.get("is_trading") is not True:
         return None
     try:
+        if isinstance(twse_live.get("match_price"), bool):
+            return None
         px = float(twse_live.get("match_price") or 0.0)
+        if not np.isfinite(px) or px <= 0:
+            return None
+        hi_raw, lo_raw = twse_live.get("high"), twse_live.get("low")
+        if hi_raw is not None or lo_raw is not None:
+            if isinstance(hi_raw, bool) or isinstance(lo_raw, bool):
+                return None
+            hi = float(hi_raw) if hi_raw is not None else None
+            lo = float(lo_raw) if lo_raw is not None else None
+            if hi is not None and (not np.isfinite(hi) or hi <= 0):
+                return None
+            if lo is not None and (not np.isfinite(lo) or lo <= 0):
+                return None
+            if hi is not None and lo is not None and hi < lo:
+                return None
+            if hi is not None and px > hi:
+                return None
+            if lo is not None and px < lo:
+                return None
         quote_day = datetime.strptime(str(twse_live.get("date_str") or "").strip(), "%Y%m%d").date()
+        if quote_day.strftime("%Y%m%d") != twse_live.get("date_str"):
+            return None
         raw = history_df["date"].iloc[-1]
         if isinstance(raw, str):
             last_day = datetime.strptime(raw.strip(), "%y/%m/%d").date()
@@ -1603,7 +1637,7 @@ def _live_price_for_last_bar(history_df, twse_live):
             last_day = pd.Timestamp(raw).date()
     except (TypeError, ValueError, KeyError, IndexError, AttributeError):
         return None
-    return px if px > 0 and quote_day == last_day else None
+    return px if quote_day == last_day else None
 
 
 def _render_aligned_chip_chart(
@@ -1712,7 +1746,7 @@ def _render_aligned_chip_chart(
             col=1,
         )
 
-    vals = plot_df[col_name].fillna(0.0)
+    vals = plot_df[col_name]  # 指標暖機期保留缺值，避免顯示成零。
     if col_name == "volume_lots":
         colors = [
             COLOR_UP if float(c) >= float(o) else COLOR_DOWN
@@ -1736,14 +1770,15 @@ def _render_aligned_chip_chart(
         xaxis_rangeslider_visible=False,
         hovermode="x unified",
     )
-    fig.update_xaxes(type="category", nticks=5, showgrid=True, gridcolor=gr_col, row=1, col=1)
-    fig.update_xaxes(type="category", nticks=5, showgrid=True, gridcolor=gr_col, row=2, col=1)
-    fig.update_yaxes(showgrid=True, gridcolor=gr_col, side="right", row=1, col=1)
-    fig.update_yaxes(showgrid=True, gridcolor=gr_col, side="right", row=2, col=1)
+    fig.update_xaxes(type="category", nticks=5, showgrid=True, gridcolor=gr_col, tickfont=dict(color=f_col), row=1, col=1)
+    fig.update_xaxes(type="category", nticks=5, showgrid=True, gridcolor=gr_col, tickfont=dict(color=f_col), row=2, col=1)
+    fig.update_yaxes(showgrid=True, gridcolor=gr_col, side="right", tickfont=dict(color=f_col), row=1, col=1)
+    fig.update_yaxes(showgrid=True, gridcolor=gr_col, side="right", tickfont=dict(color=f_col), row=2, col=1)
 
     st.plotly_chart(
         fig,
         use_container_width=True,
+        theme=None,
         config={"displayModeBar": False, "scrollZoom": False},
     )
 
@@ -1764,7 +1799,8 @@ def _render_orderbook_depth(bids: list[tuple[float, int]], asks: list[tuple[floa
     b_sum = sum(v for _, v in clean_b)
     a_sum = sum(v for _, v in clean_a)
     tot = max(b_sum + a_sum, 1)
-    b_pct = round((b_sum / tot) * 100.0, 1)
+    has_vol = (b_sum + a_sum) > 0  # v11.9.4：只有價格、沒有張數時不判斷買賣強弱
+    b_pct = round((b_sum / tot) * 100.0, 1) if has_vol else 50.0
     a_pct = round(100.0 - b_pct, 1)
     max_v = max([v for _, v in clean_b] + [v for _, v in clean_a] + [1])
 
@@ -1792,7 +1828,9 @@ def _render_orderbook_depth(bids: list[tuple[float, int]], asks: list[tuple[floa
         f'<div class="v11-card">'
         f'  <div class="v11-card-hdr"><span>📊 盤口五檔量能與委買賣比</span>'
         + (
-            f'<span class="v11-pill v11-pill-bull">買盤強勢 {b_pct:.1f}%</span>'
+            '<span class="v11-sub-badge">量能待核對</span>'
+            if not has_vol
+            else f'<span class="v11-pill v11-pill-bull">買盤強勢 {b_pct:.1f}%</span>'
             if b_pct >= 65.0
             else (
                 f'<span class="v11-pill v11-pill-bear">賣壓偏重 {a_pct:.1f}%</span>'
@@ -1810,7 +1848,7 @@ def _render_orderbook_depth(bids: list[tuple[float, int]], asks: list[tuple[floa
 
 
 def _render_tick_tape(ticks: list[dict], big_lot_threshold: int = 50, key_prefix: str = "v11_tape") -> None:
-    only_big = st.toggle(f"只看大單（單筆 >= {big_lot_threshold} 張）", value=False, key=f"{key_prefix}_big")
+    only_big = st.toggle(f"只看大量區間（累計 >= {big_lot_threshold} 張）", value=False, key=f"{key_prefix}_big")
     filtered = [t for t in (ticks or []) if (not only_big) or int(t.get("vol", 0)) >= big_lot_threshold]
 
     rows = []
@@ -1825,15 +1863,15 @@ def _render_tick_tape(ticks: list[dict], big_lot_threshold: int = 50, key_prefix
         rows.append(
             f'<div class="v11-tick-row {"v11-tick-big" if is_big else ""}">'
             f'  <span class="v11-tick-tm">{tm}</span>'
-            f'  <span style="color:{col}; font-weight:700;">{px:.2f} ({side}{" · 大單" if is_big else ""})</span>'
+            f'  <span style="color:{col}; font-weight:700;">{px:.2f} ({side}{" · 大量" if is_big else ""})</span>'
             f'  <span class="v11-tick-vol">{vol:,} 張</span>'
             f'</div>'
         )
 
-    body = "".join(rows) if rows else '<div class="v11-stage-desc" style="margin-bottom:0;">尚無符合門檻的盤中增量／分時大單紀錄。</div>'
+    body = "".join(rows) if rows else '<div class="v11-stage-desc" style="margin-bottom:0;">尚無符合門檻的區間量價紀錄。</div>'
     st.markdown(
         f'<div class="v11-card">'
-        f'  <div class="v11-card-hdr"><span>⚡ 盤中增量／分時成交明細</span><span class="v11-sub-badge">大單 ≥ {big_lot_threshold} 張</span></div>'
+        f'  <div class="v11-card-hdr"><span>⚡ 分時量價</span><span class="v11-sub-badge">大量區間 ≥ {big_lot_threshold} 張</span></div>'
         f'  {body}'
         f'</div>',
         unsafe_allow_html=True,
@@ -1893,12 +1931,13 @@ def _render_watchlist_cards(watchlist: list[dict], selected_code: str, key_prefi
         tags_html = ""
         for tg in r.get("tags", [])[:2]:
             tcls = "warn" if any(k in tg for k in ("防守", "警戒", "禁加碼")) else ("bull" if any(k in tg for k in ("站穩", "多頭", "+")) else "")
-            tags_html += f'<span class="v11-tag {tcls}">{tg}</span>'
+            tags_html += f'<span class="v11-tag {tcls}">{escape(str(tg))}</span>'
 
         st.markdown(
             f'<div class="v11-wl-card {"active" if c == selected_code else ""}">'
             f'  <div class="v11-wl-left">'
-            f'    <div class="v11-wl-title"><span class="v11-wl-name">{nm}</span><span class="v11-wl-code">{c}</span></div>'
+            f'    <div class="v11-wl-title" title="{escape(str(nm))} ({c})"><span class="v11-wl-name">{escape(str(nm))}</span><span class="v11-wl-code">{c}</span></div>'
+            f'    <div class="v11-wl-status">{escape(str(r.get("status_label") or "行情待核對"))}</div>'
             f'    <div class="v11-tags" style="margin-top:4px;">{tags_html}</div>'
             f'  </div>'
             f'  {_build_sparkline_svg(r.get("spark_prices", []), pct)}'
@@ -1996,12 +2035,12 @@ def _validate_switch_code(raw_input: str, current_code: str) -> tuple[str | None
 def _to_yf_ticker(code: str, stock_names: dict[str, str]) -> str:
     code = code.strip().upper()
     c = _clean_code(code)
+    if code.endswith((".TW", ".TWO")):
+        return code
     if f"{c}.TWO" in stock_names:
         return f"{c}.TWO"
     if f"{c}.TW" in stock_names:
         return f"{c}.TW"
-    if code.endswith((".TW", ".TWO")):
-        return code
     return f"{c}.TW" if c and c[0].isdigit() else c
 
 
@@ -2024,7 +2063,7 @@ def _download_symbol_history_raw(yf_ticker: str) -> tuple[str, pd.DataFrame | No
         candidates.append(yf_ticker[:-3] + ".TWO")
     for sym in candidates:
         try:
-            hist = yf.Ticker(sym).history(period="6mo")
+            hist = yf.Ticker(sym).history(period="6mo", auto_adjust=False)
             if hist is not None and not hist.empty and len(hist) >= 10:
                 return sym, hist
         except Exception:
@@ -2045,27 +2084,22 @@ def _load_symbol_history_pack(yf_ticker: str) -> dict[str, Any]:
         h = hist.copy()
         if isinstance(h.columns, pd.MultiIndex):
             h.columns = h.columns.get_level_values(0)
-        df = h[["Open", "High", "Low", "Close", "Volume"]].dropna().copy()
-        df = df[df["Close"] > 0]
-        if len(df) < 10:
+        from stock_analysis_v117 import _wilder, checked_daily_frame, momentum_series
+        df = checked_daily_frame(h)
+        if df is None or len(df) < 10:
             return empty
 
-        df["ma5"] = df["Close"].rolling(5, min_periods=3).mean()
-        df["ma20"] = df["Close"].rolling(20, min_periods=10).mean()
-        df["ma60"] = df["Close"].rolling(60, min_periods=30).mean()
+        for n in (5, 20, 60):
+            df[f"ma{n}"] = df["Close"].rolling(n).mean()
 
         hl = df["High"] - df["Low"]
         hc = (df["High"] - df["Close"].shift()).abs()
         lc = (df["Low"] - df["Close"].shift()).abs()
-        df["atr14"] = pd.concat([hl, hc, lc], axis=1).max(axis=1).rolling(14, min_periods=7).mean()
-
-        ema12 = df["Close"].ewm(span=12, adjust=False).mean()
-        ema26 = df["Close"].ewm(span=26, adjust=False).mean()
-        dif = ema12 - ema26
-        macd = dif.ewm(span=9, adjust=False).mean()
-        df["dif"] = dif
-        df["macd"] = macd
-        df["osc"] = dif - macd
+        tr = pd.concat([hl, hc, lc], axis=1).max(axis=1)
+        df["atr14"] = pd.Series(_wilder(tr.tolist(), 14, start=1), index=df.index, dtype=float)
+        _, dif, macd, osc = momentum_series(df["Close"].astype(float).tolist())
+        for key, values in (("dif", dif), ("macd", macd), ("osc", osc)):
+            df[key] = pd.Series(values, index=df.index, dtype=float)
 
         df["volume_lots"] = (df["Volume"] / 1000.0).round(0)
         day_range = (df["High"] - df["Low"]).replace(0, np.nan)
@@ -2119,15 +2153,7 @@ def _load_symbol_history_pack(yf_ticker: str) -> dict[str, Any]:
 @st.cache_data(ttl=120, show_spinner=False)
 def _fetch_intraday_bar_tape(yf_ticker: str) -> list[dict]:
     try:
-        candidates = [yf_ticker]
-        if yf_ticker.upper().endswith(".TW"):
-            candidates.append(yf_ticker[:-3] + ".TWO")
-        df = None
-        for sym in candidates:
-            tmp = yf.Ticker(sym).history(period="1d", interval="5m")
-            if tmp is not None and not tmp.empty:
-                df = tmp
-                break
+        df = yf.Ticker(yf_ticker).history(period="1d", interval="5m", auto_adjust=False)
         if df is None or df.empty:
             return []
         if isinstance(df.columns, pd.MultiIndex):
@@ -2141,7 +2167,7 @@ def _fetch_intraday_bar_tape(yf_ticker: str) -> list[dict]:
             o = float(r.get("Open", c))
             rows.append(
                 {
-                    "time": idx.strftime("%H:%M"),
+                    "time": idx.strftime("%m/%d %H:%M"),
                     "price": c,
                     "side": "外盤偏多" if c >= o else "內盤偏空",
                     "vol": vol_lots,
@@ -2188,6 +2214,7 @@ def _fetch_sector_heatmap_snapshot() -> list[dict]:
 
 def _build_initial_watchlist(favorites: list[str], stock_names: dict[str, str]) -> list[dict]:
     seen: set[str] = set()
+    pinned = {_clean_code(f) for f in favorites or [] if str(f).strip().upper().endswith((".TW", ".TWO"))}
     ordered: list[tuple[str, str]] = []
     for fav in favorites or []:
         c = _clean_code(fav)
@@ -2207,6 +2234,7 @@ def _build_initial_watchlist(favorites: list[str], stock_names: dict[str, str]) 
     return [
         {
             "code": _clean_code(yf_tk),
+            "market_pinned": _clean_code(yf_tk) in pinned,
             "yf_ticker": yf_tk,
             "name": name,
             "price": None,
@@ -2219,19 +2247,79 @@ def _build_initial_watchlist(favorites: list[str], stock_names: dict[str, str]) 
     ]
 
 
+def _checked_history(symbol: str, pinned: bool = True) -> dict:
+    """Discard a mismatched response before using prices, charts or the next ticker."""
+    pack = _load_symbol_history_pack(symbol)
+    if not isinstance(pack, dict):
+        return {}
+    code = _clean_code(symbol)
+    resolved = str(pack.get("resolved_ticker", symbol)).strip().upper()
+    allowed = {code, symbol.upper()}
+    if not pinned and symbol.upper().endswith(".TW"):
+        allowed.add(code + ".TWO")
+    if resolved not in allowed or code in RESTRICTED_CODES:
+        return {}
+    return {**pack, "resolved_ticker": symbol if resolved == code else resolved}
+
+
+def _checked_live(fetch, symbol: str) -> dict | None:
+    try:
+        q = fetch(symbol)
+        market = "otc" if symbol.upper().endswith(".TWO") else "tse"
+        if not isinstance(q, dict) or q.get("code", _clean_code(symbol)) != _clean_code(symbol):
+            return None
+        if q.get("market", market) != market or isinstance(q.get("match_price"), bool):
+            return None
+        px = float(q["match_price"])
+        if px > 0 and np.isfinite(px):
+            return {**q, "market": market, "match_price": px}
+    except (ValueError, TypeError, KeyError, OverflowError, OSError):
+        pass
+    return None
+
+
+def _clear_tape(code: str) -> None:
+    for key in ("mc_prev_lots", "mc_tick_tape", "mc_tick_source"):
+        st.session_state.setdefault(key, {}).pop(code, None)
+
+
 def _record_live_tick_delta(code: str, twse_live: dict | None) -> None:
-    if not twse_live or not twse_live.get("is_trading"):
+    """Only form a delta from ordered samples from the same trading session."""
+    if not isinstance(twse_live, dict) or twse_live.get("is_trading") is not True:
+        _clear_tape(code)
         return
-    lots = int(twse_live.get("lots", 0))
-    px = float(twse_live.get("match_price", 0.0))
-    if lots <= 0 or px <= 0:
+    try:
+        day, clock = twse_live["date_str"], twse_live["time"]
+        stamp = datetime.strptime(day + clock, "%Y%m%d%H:%M:%S")
+        market = twse_live["market"]
+        raw = twse_live["lots"]
+        lots = int(raw)
+        px = float(twse_live["match_price"])
+        if (twse_live.get("code", code) != code or market not in ("tse", "otc")
+                or stamp.strftime("%Y%m%d%H:%M:%S") != day + clock
+                or not "09:00:00" <= clock <= "13:30:00"
+                or isinstance(raw, bool) or lots <= 0 or lots != float(raw)
+                or not np.isfinite(px) or px <= 0):
+            raise ValueError
+    except (ValueError, TypeError, KeyError, OverflowError):
+        _clear_tape(code)
         return
+
+    sources = st.session_state.setdefault("mc_tick_source", {})
+    previous = sources.get(code)
+    if previous and previous[0] == market and (day, clock) < previous[1:]:
+        return
+    if not previous or previous[:2] != (market, day):
+        _clear_tape(code)
+    sources[code] = (market, day, clock)
 
     prev_map = st.session_state.setdefault("mc_prev_lots", {})
     tape_map = st.session_state.setdefault("mc_tick_tape", {})
     prev_lots = prev_map.get(code)
+    if prev_lots is not None and lots <= prev_lots:
+        return
     prev_map[code] = lots
-    if prev_lots is None or lots <= prev_lots:
+    if prev_lots is None:
         return
 
     delta = lots - prev_lots
@@ -2309,19 +2397,27 @@ def render_mobile_chip_hub_mode(
                 current = next((x for x in watch if x["code"] == new_c), None)
                 yf_tk = _to_yf_ticker(custom_in, stock_names)
                 explicit = custom_in.strip().upper().endswith((".TW", ".TWO"))
+                # v11.9.5：只有新增、同代號改市場或尚未抓過時才強制重抓整份自選（避免取價失敗時重複切換觸發強制重抓）。
+                needs_pull = (current is None or not st.session_state.get("mc_last_tick_pull_ts")
+                              or (explicit and current.get("yf_ticker") != yf_tk))
+                if current and explicit:
+                    current["market_pinned"] = True
                 if current and explicit and current.get("yf_ticker") != yf_tk:
                     current.update(yf_ticker=yf_tk, price=None, pct_change=None,
+                                   name=stock_names.get(yf_tk, new_c),
                                    tags=["自訂檢視"], spark_prices=[], status_label="")
                     current.pop("twse_live", None)
-                    for key in ("mc_prev_lots", "mc_tick_tape"):
-                        st.session_state[key].pop(new_c, None)
+                    _clear_tape(new_c)
                 if current is None:
                     st.session_state["mc_watchlist"].insert(
                         0,
                         {
                             "code": new_c,
+                            "market_pinned": explicit,
                             "yf_ticker": yf_tk,
-                            "name": stock_names.get(yf_tk, stock_names.get(new_c, new_c)),
+                            # 明確指定市場時只查該市場的名稱，不回退到未帶市場的舊名。
+                            "name": (stock_names.get(yf_tk, new_c) if explicit
+                                     else stock_names.get(yf_tk, stock_names.get(new_c, new_c))),
                             "price": None,
                             "pct_change": None,
                             "tags": ["自訂檢視"],
@@ -2329,7 +2425,8 @@ def render_mobile_chip_hub_mode(
                             "status_label": "",
                         },
                     )
-                st.session_state["mc_last_tick_pull_ts"] = 0.0
+                if needs_pull:
+                    st.session_state["mc_last_tick_pull_ts"] = 0.0
                 st.rerun()
     if switch_err:
         st.warning(switch_err)
@@ -2345,7 +2442,9 @@ def render_mobile_chip_hub_mode(
         ) or _to_yf_ticker(selected, stock_names)
         render(
             selected, [item["code"] for item in st.session_state["mc_watchlist"]],
-            lambda: _load_symbol_history_pack(symbol), RESTRICTED_CODES,
+            lambda: _checked_history(symbol, any(
+                r.get("market_pinned") for r in st.session_state["mc_watchlist"] if r["code"] == selected
+            )), RESTRICTED_CODES,
         )
         return
 
@@ -2365,7 +2464,7 @@ def render_mobile_chip_hub_mode(
         for item in wl:
             c = item["code"]
             yf_tk = item.get("yf_ticker") or _to_yf_ticker(c, stock_names)
-            hist_map[c] = _load_symbol_history_pack(yf_tk)
+            hist_map[c] = _checked_history(yf_tk, bool(item.get("market_pinned")))
 
         def _fetch_one(item: dict) -> tuple[dict, dict | None]:
             row = dict(item)
@@ -2374,12 +2473,14 @@ def render_mobile_chip_hub_mode(
             yf_tk = hp.get("resolved_ticker") or row.get("yf_ticker") or _to_yf_ticker(c, stock_names)
             row["yf_ticker"] = yf_tk
 
-            twse_live = fetch_twse_realtime_fn(yf_tk)
-            if (not twse_live or twse_live.get("match_price", 0) <= 0) and yf_tk.upper().endswith(".TW"):
-                otc_live = fetch_twse_realtime_fn(yf_tk[:-3] + ".TWO")
-                if otc_live and otc_live.get("match_price", 0) > 0:
+            twse_live = _checked_live(fetch_twse_realtime_fn, yf_tk)
+            if (not twse_live and not row.get("market_pinned") and yf_tk.upper().endswith(".TW")
+                    and hp.get("df") is None and not hp.get("last_close")):
+                otc_live = _checked_live(fetch_twse_realtime_fn, yf_tk[:-3] + ".TWO")
+                if otc_live:
                     twse_live = otc_live
                     row["yf_ticker"] = yf_tk[:-3] + ".TWO"
+                    hp = {}
 
             if twse_live and twse_live.get("match_price", 0) > 0:
                 px = float(twse_live["match_price"])
@@ -2397,13 +2498,17 @@ def render_mobile_chip_hub_mode(
                 row["price"] = px
                 row["pct_change"] = pct
                 row["status_label"] = "⚪ 日線收盤參考"
+                daily = hp.get("df")
+                if isinstance(daily, pd.DataFrame) and "date" in daily and len(daily):
+                    row["status_label"] += f" · {daily['date'].iloc[-1]}"
                 row["twse_live"] = None
             else:
                 row.update(price=None, pct_change=None, twse_live=None, status_label="🟡 行情待核對")
 
             spark = list(hp.get("spark") or [])
-            if row.get("price") and spark:
-                spark = spark[:-1] + [float(row["price"])]
+            last_price = _live_price_for_last_bar(hp.get("df"), twse_live)
+            if last_price is not None and spark and regular_trade(twse_live, datetime.now(TAIPEI_TZ)):
+                spark = spark[:-1] + [last_price]
             row["spark_prices"] = spark
 
             tags: list[str] = []
@@ -2425,20 +2530,18 @@ def render_mobile_chip_hub_mode(
 
         updated = []
         for row, twse_live in results:
-            if twse_live:
-                _record_live_tick_delta(row["code"], twse_live)
+            _record_live_tick_delta(row["code"], twse_live)
             updated.append(row)
         return updated
 
-    if manual_refresh or st.session_state.get("mc_last_tick_pull_ts") is None:
-        _refresh_ticks_if_due(_pull_live_watchlist, min_interval_sec=0.0, force=True)
+    if manual_refresh:
+        st.session_state["mc_last_tick_pull_ts"] = 0.0
 
     # === 局部刷新區：首屏雷達 ＋ 動態圖表 ＋ 四大潔淨行動分頁 ===
     def _render_live_cockpit() -> None:
         sel_code = st.session_state["mc_selected_code"]
-        cur_chk = next((x for x in st.session_state["mc_watchlist"] if x["code"] == sel_code), None)
-        need_force = cur_chk is not None and cur_chk.get("price") is None
-        _refresh_ticks_if_due(_pull_live_watchlist, min_interval_sec=8.0, force=need_force)
+        _refresh_ticks_if_due(_pull_live_watchlist, min_interval_sec=8.0,
+                             force=not st.session_state.get("mc_last_tick_pull_ts"))
 
         wl = st.session_state["mc_watchlist"]
         cur = next((x for x in wl if x["code"] == sel_code), None)
@@ -2456,12 +2559,13 @@ def render_mobile_chip_hub_mode(
             }
 
         yf_tk = cur.get("yf_ticker") or _to_yf_ticker(sel_code, stock_names)
-        hp = _load_symbol_history_pack(yf_tk)
+        hp = _checked_history(yf_tk, bool(cur.get("market_pinned")))
         twse_live = cur.get("twse_live")
-        if "twse_live" not in cur:
-            twse_live = fetch_twse_realtime_fn(yf_tk)
-        if twse_live:
-            _record_live_tick_delta(sel_code, twse_live)
+        badge = (quote_status_fn(twse_live) if twse_live and quote_status_fn
+                 else cur.get("status_label", ""))
+        if twse_live and not regular_trade(twse_live, datetime.now(TAIPEI_TZ)):
+            _clear_tape(sel_code)
+            twse_live = None
 
         # 1. 首屏一秒定多空防線雷達卡
         _render_hero_radar_card(
@@ -2469,8 +2573,7 @@ def render_mobile_chip_hub_mode(
             defense_price=hp.get("defense_price"),
             target_price=hp.get("target_price"),
             updated_at=st.session_state["mc_last_tick_str"],
-            status_label=(quote_status_fn(twse_live) if twse_live and quote_status_fn
-                          else cur.get("status_label", "")),
+            status_label=badge,
             is_live_auto=bool(live_auto),
         )
 
@@ -2501,7 +2604,7 @@ def render_mobile_chip_hub_mode(
             _render_aligned_chip_chart(
                 history_df=hp.get("df"),
                 defense_price=hp.get("defense_price"),
-                live_price=_live_price_for_last_bar(hp.get("df"), cur.get("twse_live")),
+                live_price=_live_price_for_last_bar(hp.get("df"), twse_live),
                 key_prefix=f"v11_cc_{sel_code}",
             )
         else:
@@ -2531,17 +2634,24 @@ def render_mobile_chip_hub_mode(
                 st.info(ew_res.get("reason", "★待核對：歷史資料不足。"))
 
         with tab_micro:
-            bids = list(zip(twse_live.get("bid_prices", []), twse_live.get("bid_vols", []))) if twse_live else []
-            asks = list(zip(twse_live.get("ask_prices", []), twse_live.get("ask_vols", []))) if twse_live else []
+            book = twse_live if "盤中即時撮合" in badge else None
+            bids = list(zip(book.get("bid_prices", []), book.get("bid_vols", []))) if book else []
+            asks = list(zip(book.get("ask_prices", []), book.get("ask_vols", []))) if book else []
             _render_orderbook_depth(bids=bids, asks=asks)
-            with st.expander("⚡ 展開逐筆／分時成交明細（支援只看大單）", expanded=False):
+            with st.expander("⚡ 分時量價（區間彙總）", expanded=False):
                 live_tape = st.session_state.get("mc_tick_tape", {}).get(sel_code, [])
                 tape_show = live_tape if live_tape else _fetch_intraday_bar_tape(yf_tk)
+                st.caption("報價間累計張數差，方向為推估" if live_tape else "5 分 K 彙總，方向由開收價推估")
                 _render_tick_tape(ticks=tape_show, big_lot_threshold=50, key_prefix=f"v11_tp_{sel_code}")
 
         with tab_wl:
+            cards = [
+                {**row, "status_label": quote_status_fn(row["twse_live"])}
+                if row.get("twse_live") and quote_status_fn else row
+                for row in wl
+            ]
             picked = _render_watchlist_cards(
-                watchlist=st.session_state["mc_watchlist"],
+                watchlist=cards,
                 selected_code=sel_code,
                 key_prefix="v11_wl",
             )
