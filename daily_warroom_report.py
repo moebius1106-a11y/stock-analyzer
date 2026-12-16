@@ -136,10 +136,20 @@ def collect_extra_symbols(tw_favorites=None, stock_names=None, session=None, typ
     return out
 
 
+def _quote_time(q, now):
+    remote = q.get("_source_now")
+    if isinstance(remote, datetime) and remote.tzinfo and remote.date() == now.date():
+        if 0 < (remote-now).total_seconds() <= 20:
+            return remote
+    return now
+
+
 def apply_live_quotes(rows: list[dict[str, Any]], quotes: dict[str, dict[str, Any]] | None,
                       now: datetime | None = None) -> list[dict[str, Any]]:
     """用證交所當日實際成交價覆蓋日線收盤。參考價（未成交）不覆蓋；每列標示價格來源與時間。"""
     now = (now or datetime.now(TAIPEI_TZ)).astimezone(TAIPEI_TZ)
+    from stock_analysis_v117 import regular_trade
+    from market_live import delayed_close
     today = now.strftime("%Y%m%d")
     out = []
     for r in rows:
@@ -151,13 +161,17 @@ def apply_live_quotes(rows: list[dict[str, Any]], quotes: dict[str, dict[str, An
             try:
                 px, prev = float(q["match_price"]), float(q.get("yesterday_close") or 0)
                 tick = str(q.get("time") or "")
-                live_ok = px > 0 and prev > 0 and math.isfinite(px) and math.isfinite(prev) \
-                    and "09:00:00" <= tick <= "13:30:00" and tick <= now.strftime("%H:%M:%S")
-            except (TypeError, ValueError, KeyError):
+                sym = row.get("yf_sym") or ""
+                market = "otc" if sym.endswith(".TWO") else "tse"
+                late = delayed_close(q, _quote_time(q, now))
+                live_ok = ((regular_trade(q, _quote_time(q, now)) or late) and not isinstance(q["yesterday_close"], bool)
+                           and math.isfinite(prev) and prev > 0 and q.get("market", market) == market
+                           and q.get("code", row.get("code")) == row.get("code"))
+            except (TypeError, ValueError, KeyError, OverflowError):
                 live_ok = False
         if live_ok:
             row["live"] = True
-            row["src"] = f"成交 {tick}"
+            row["src"] = f"延後收盤 {tick}" if late else f"成交 {tick}"
             row["close"] = round(px, 2)
             row["chg_pct"] = round((px / prev - 1.0) * 100.0, 2)
             try:
@@ -210,18 +224,19 @@ def _next_tw_trading_day(now_tw: datetime) -> tuple[str, str, str]:
     wd_map = ["一", "二", "三", "四", "五", "六", "日"]
     hm = now_tw.strftime("%H:%M")
 
-    if now_tw.weekday() < 5 and "09:00" <= hm <= "13:30":
+    from stock_analysis_v117 import _is_tw_trading_day
+    if _is_tw_trading_day(now_tw.date()) and "09:00:00" <= now_tw.strftime("%H:%M:%S") < "13:30:00":
         target_dt = now_tw
         if hm < "10:00":
             phase = "盤中開盤換手期（09:00–10:00 禁追高／靜待 10:00 確認點）"
         else:
             phase = f"盤中即時推演（已過 10:00 確認點・目前 {hm}）"
-    elif now_tw.weekday() < 5 and hm < "09:00":
+    elif _is_tw_trading_day(now_tw.date()) and hm < "09:00":
         target_dt = now_tw
         phase = "今日盤前開盤預測（鎖定 09:00 開盤與 10:00 確認點）"
     else:
         target_dt = now_tw + timedelta(days=1)
-        while target_dt.weekday() >= 5:
+        while not _is_tw_trading_day(target_dt.date()):
             target_dt += timedelta(days=1)
         phase = "次一交易日開盤與全日預測（鎖定 09:00 開盤與 10:00 確認點）"
 
@@ -911,17 +926,27 @@ def build_warroom_report_parts(
     now_tw = datetime.now(TAIPEI_TZ)
     target_date_full, target_wd_str, session_phase = _next_tw_trading_day(now_tw)
 
-    us = bundle["us_quotes"]
+    import market_live as market
+    us = dict(bundle["us_quotes"])
+    direct = bool(twse_dash and twse_dash.get("market98"))
+    index = twse_dash.get("index") if direct else None
+    fx = twse_dash.get("fx") if direct else None
+    if direct:
+        us["TWD"] = ({"ok": True, "price": fx["price"]} if fx and fx["usable"] else {"ok": False})
     tw_pack = bundle["tw_pack"]
     p2330 = bundle["p2330"]
     p8039 = bundle["p8039"]
     macro_snap = bundle["macro_snap"]
     lead_bias = float(bundle["lead_bias_pct"])
+    model_ready = not direct or all(us.get(k, {}).get("ok") for k in ("TSM", "SOX", "NQ"))
     wl67 = bundle["watchlist_67"]
 
     tw_base = 0.0
     tw_base_pct = 0.0
-    if twse_dash and _safe_f(twse_dash.get("twii_price")) and float(twse_dash["twii_price"]) > 1000:
+    if direct:
+        if index and index["usable"]:
+            tw_base, tw_base_pct = index["price"], index["pct"]
+    elif twse_dash and _safe_f(twse_dash.get("twii_price")) and float(twse_dash["twii_price"]) > 1000:
         tw_base = float(twse_dash["twii_price"])
         tw_base_pct = float(twse_dash.get("twii_pct", 0.0))
     elif tw_pack.get("ok"):
@@ -940,9 +965,11 @@ def build_warroom_report_parts(
     vix_px = us.get("VIX", {}).get("price") if us.get("VIX", {}).get("ok") else None
     spx_px = us.get("SPX", {}).get("price") if us.get("SPX", {}).get("ok") else None
     jpy_px = us.get("JPY", {}).get("price") if us.get("JPY", {}).get("ok") else None
-    twd_px = us.get("TWD", {}).get("price") if us.get("TWD", {}).get("ok") else 32.8
+    twd_px = us.get("TWD", {}).get("price") if us.get("TWD", {}).get("ok") else None
 
-    if (vix_px is not None and vix_px >= 25.0) or (spx_px is not None and spx_px < 7000.0):
+    if vix_px is None and spx_px is None:
+        light_tag, cash_band = "跨市資料不足", "暫停"
+    elif (vix_px is not None and vix_px >= 25.0) or (spx_px is not None and spx_px < 7000.0):
         light_tag = "🔴 紅燈高防禦"
         cash_band = "35%～40%"
     elif (vix_px is not None and vix_px >= 20.0) or (jpy_px is not None and jpy_px >= 160.0):
@@ -975,18 +1002,26 @@ def build_warroom_report_parts(
     sections: list[str] = []
 
     vix_disp = f"{vix_px:.2f}" if vix_px is not None else "★待核對"
+    context98 = (f"證交所 {index['day']} {index['time']} {index['status']}　"
+                 f"{index['price']:,.2f}（{index['pct']:+.2f}%） 昨收 {index['prev']:,.2f}"
+                 if index else "證交所加權暫缺")
+    fx98 = (f"USD/TWD {fx['price']:.3f}（{market.view_meta(fx)}）" if fx else "USD/TWD 待核對")
     sec1 = "\n".join([
-        f"🚨【台股防禦燈號與操作紀律（V11.5 全模組標準｜{session_phase}）】",
+        f"🚨【跨市風險模型（與加權漲跌分列）（V11.5 全模組標準｜{session_phase}）】",
         f"- 當前燈號：{light_tag}（VIX {vix_disp}｜跨市領先動能 {lead_bias:+.2f}%｜華爾街費半 {_q_str('SOX', ',.1f')}）。",
         f"- 防禦現金水位：建議保留 {cash_band} 防禦現金（已扣 T+2 交割款）。",
         "- 升級 🔴 紅燈觸發條件：若標普 500 有效跌破 7,000 點，或 VIX 重新站上 25，立即升格紅燈（現金拉高至 35%～40%、暫停進場）。",
         "- 硬性風控紅線：僅限現股零股（ROD 限價單）、09:00～10:00 嚴禁衝動追高或接急跌刀；不做空、不當沖、零槓桿；💎★ 00631L 永遠嚴禁再加碼與攤平；永久禁區 3443/3037/3374/5274 與風險隔離 2314/76101 全面攔截。",
     ])
+    if direct:
+        if not model_ready:
+            sec1 = sec1.replace(f"跨市領先動能 {lead_bias:+.2f}%", "跨市資料不足，動能暫停估算")
+        sec1 = context98 + "\n" + fx98 + "\n" + sec1
     sections.append(sec1)
 
     ws_line1 = f"費半 {_q_str('SOX', ',.1f')}｜博通 {_q_str('AVGO', ',.2f', '$')}｜美光 {_q_str('MU', ',.2f', '$')}｜輝達 {_q_str('NVDA', ',.2f', '$')}"
     ws_line2 = f"TSM ADR {_q_str('TSM', ',.2f', '$')}｜超微 {_q_str('AMD', ',.2f', '$')}｜谷哥 {_q_str('GOOGL', ',.2f', '$')}｜那指期 {_q_str('NQ', ',.1f')}"
-    ws_line3 = f"標普 {_q_str('SPX', ',.1f')}｜10Y美債 {_q_str('TNX', '.2f', '%', False)}｜DXY {_q_str('DXY', '.2f', '', False)}｜日圓 {_q_str('JPY', '.2f', '', False)}｜台幣 {_q_str('TWD', '.2f', '', False)}"
+    ws_line3 = f"標普 {_q_str('SPX', ',.1f')}｜10Y美債 {_q_str('TNX', '.2f', '%', False)}｜DXY {_q_str('DXY', '.2f', '', False)}｜日圓 {_q_str('JPY', '.2f', '', False)}｜美元兌台幣 {_q_str('TWD', '.3f', '', False)}"
     ws_line4 = f"黃金 {_q_str('GOLD', ',.1f', '$')}｜WTI {_q_str('WTI', '.2f', '$')}｜布蘭特 {_q_str('BRENT', '.2f', '$')}｜BTC {_q_str('BTC', ',.0f', '$')}｜台指期 {_q_str('WTX', ',.0f')}"
 
     shock_d = macro_snap["shock_diag"] if macro_snap else "★待核對"
@@ -1011,7 +1046,7 @@ def build_warroom_report_parts(
     ])
     sections.append(sec2)
 
-    if tw_base > 0 and tw_pack.get("ok"):
+    if tw_base > 0 and tw_pack.get("ok") and model_ready:
         hi60, lo60 = tw_pack["hi60"], tw_pack["lo60"]
         span60 = max(hi60 - lo60, 1.0)
         f236 = lo60 + span60 * 0.236
@@ -1041,10 +1076,10 @@ def build_warroom_report_parts(
             "  4. 12:30～13:30 🟡 尾盤結算微調：防當沖獲利回吐，依 5MA 與月線確認留倉強度。",
         ])
     else:
-        sec3 = f"🔮【二、{target_wd_str} 台股預測】\n- 加權指數歷史基準：★待核對"
+        sec3 = f"🔮【二、{target_wd_str} 台股預測】\n- 加權或跨市資料不足，暫停情境估算"
     sections.append(sec3)
 
-    if not compact_mode and tw_base > 0:
+    if not compact_mode and tw_base > 0 and model_ready:
         slot_lines = _build_54_slots_5min_table(tw_base, lead_bias, close_up_prob)
         sec4 = "\n".join([
             f"⏱️【三、{target_wd_str} 全日 54 時段（09:00–13:30）每 5 分鐘規則式情境估算表】",
@@ -1118,7 +1153,9 @@ def build_warroom_report_parts(
     live_at = bundle.get("live_at") or "★待核對"
     meta_line = (f"盤勢更新：{bundle['generated_at']}｜個股即時報價：{live_at}｜台股基準：{tw_base_str}"
                  f"｜台指期：{wtx_str}｜台股紅漲綠跌")
-    report_title = f"V11.5 全模組戰報｜跨市五維度 ✕ 54時段預測 ✕ 全{len(wl67)}檔（{target_wd_str}）"
+    if direct:
+        meta_line = (f"{context98}｜個股查詢 {live_at}｜背景資料 {bundle['generated_at']}｜台股紅漲綠跌")
+    report_title = f"V11.9.8 全模組戰報｜跨市五維度 ✕ 54時段預測 ✕ 全{len(wl67)}檔（{target_wd_str}）"
 
     parts = split_line_memo_parts(
         report_title=report_title,
@@ -1138,6 +1175,7 @@ def build_warroom_report_parts(
         "tw_base": tw_base,
         "tw_base_pct": tw_base_pct,
         "open_up_prob": open_up_prob,
+        "model_ready": model_ready,
         "close_up_prob": close_up_prob,
         "sox_str": _q_str("SOX", ",.1f"),
         "tsm_str": _q_str("TSM", ",.2f", "$"),
@@ -1150,14 +1188,15 @@ def build_warroom_report_parts(
 # ==============================================================================
 # 三、 V11.5 主控渲染介面（一鍵點擊即產出・LINE 記事本自動切篇一鍵複製）
 # ==============================================================================
-@st.cache_data(ttl=20, show_spinner=False)
+@st.cache_data(ttl=10, show_spinner=False)
 def _cached_live_quotes(_fetch_batch_fn, symbols: tuple) -> tuple[dict[str, Any], str, dict[str, Any]]:
-    """個股即時報價只快取 20 秒，與 5 分鐘的盤勢資料分開，畫面才是當下狀態。"""
+    """快取短於 20 秒的畫面更新間隔，避免抓取耗時讓下一輪沿用舊批次。"""
     try:
         quotes = _fetch_batch_fn(list(symbols)) or {}
     except Exception:
         quotes = {}
-    status = getattr(_fetch_batch_fn, "last_status", None) or {}
+    status = (getattr(getattr(_fetch_batch_fn, "worker", None), "status", None)
+              or getattr(_fetch_batch_fn, "last_status", None) or {})
     return quotes, datetime.now(TAIPEI_TZ).strftime("%H:%M:%S"), dict(status)
 
 
@@ -1166,6 +1205,7 @@ def render_daily_warroom_report_mode(
     fetch_live_batch_fn: Callable[[list[str]], dict[str, Any]] | None = None,
     extra_symbols: list[tuple[str, str]] | None = None,
     stock_names: dict[str, str] | None = None,
+    market_fn=None,
 ) -> None:
     """渲染一鍵戰報：內建清單＋自選股＋行動自選卡＋庫存＋手動追加，盤中以證交所成交價覆蓋日線收盤."""
     _inject_warroom_css()
@@ -1185,6 +1225,8 @@ def render_daily_warroom_report_mode(
         )
     with c_top2:
         if st.button(f"🔄 立即重新連線刷新全 {n_total} 檔", type="primary", use_container_width=True, key="v115_wr_force_refresh"):
+            if market_fn:
+                market_fn(force=True)
             fetch_full_warroom_bundle.clear()
             _cached_live_quotes.clear()
             if fetch_twse_dashboard_fn is not None and hasattr(fetch_twse_dashboard_fn, "clear"):
@@ -1193,6 +1235,16 @@ def render_daily_warroom_report_mode(
                 fetch_global_weekly_radar_snapshot.clear()
             st.rerun()
 
+    import market_live as market
+    auto = st.toggle("自動更新戰報與加權走勢（20 秒）", value=market.is_open(market.clock()), key="auto98_wr")
+    @st.fragment(run_every=20 if auto else None)
+    def _refresh_report():
+        _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
+                            fetch_twse_dashboard_fn, market_fn)
+    _refresh_report()
+
+
+def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn, fetch_twse_dashboard_fn, market_fn):
     with st.spinner(f"⚡ 正在同步華爾街終盤、台股基準、波浪三維度與全 {n_total} 檔自選股即時報價..."):
         bundle = dict(fetch_full_warroom_bundle(extra))
         if fetch_live_batch_fn is not None:
@@ -1203,7 +1255,10 @@ def render_daily_warroom_report_mode(
                 hit = next((r for r in bundle["watchlist_67"] if r.get("code") == code and r.get("live")), None)
                 if hit and isinstance(bundle.get(key), dict):
                     bundle[key] = {**bundle[key], "live": {k: hit[k] for k in ("close", "chg_pct", "src")}}
-            bundle["live_at"] = f"{live_at} 取得 {len(quotes)} 檔"
+            valid = watchlist_counts(bundle["watchlist_67"])["live"]
+            bundle["live_at"] = f"{live_at} 收到 {len(quotes)} 檔，採用 {valid} 檔"
+            if link.get("failed_batches"):
+                st.warning(f"證交所 {link['failed_batches']} 批未完整取得。只列已核對成交，其餘分開標示。")
             bundle["link"] = link
             if link.get("ok") is False:
                 st.warning(f"證交所即時報價未取得（{escape_txt(str(link.get('reason', '')))}），"
@@ -1211,14 +1266,29 @@ def render_daily_warroom_report_mode(
         else:
             bundle["watchlist_67"] = apply_live_quotes(bundle["watchlist_67"], {})
         twse_dash = None
-        if fetch_twse_dashboard_fn is not None:
+        import market_live as market
+        if market_fn is not None:
+            snap = market_fn()
+            twse_dash = market.dash_fields(snap)
+        elif fetch_twse_dashboard_fn is not None:
             try:
                 twse_dash = fetch_twse_dashboard_fn()
             except Exception:
                 twse_dash = None
         built = build_warroom_report_parts(bundle=bundle, twse_dash=twse_dash, compact_mode=compact_opt)
 
+    if market_fn:
+        market.market_chart(snap, key="report", dark=_is_dark_mode())
+        tiles = market.breadth_html(bundle["watchlist_67"], snap["index"], _is_dark_mode())
+        if tiles:
+            with st.expander(f"自選股漲跌分布　{built['counts']['live']} 檔當日成交", expanded=False):
+                st.caption("依漲跌幅排序，格內為成交價與最後成交時間。日線、隔離與缺報價者均未計入。")
+                st.markdown(tiles, unsafe_allow_html=True)
     parts = built["parts"]
+    prediction = (f"開 {built['open_up_prob']}% / 收 {built['close_up_prob']}%"
+                  if built["model_ready"] else "資料不足，暫停估算")
+    momentum = (f"跨市動能 {bundle['lead_bias_pct']:+.2f}% · 非大盤漲跌"
+                if built["model_ready"] else "需核對費半、TSM 與那指期")
     total_chars = sum(len(p) for p in parts)
 
     st.markdown(
@@ -1235,14 +1305,14 @@ def render_daily_warroom_report_mode(
         </div>
         <div class="wr-kpi-grid">
             <div class="wr-kpi">
-                <div class="wr-kpi-lbl">台股防禦燈號／現金</div>
+                <div class="wr-kpi-lbl">跨市風險模型 · 非加權方向</div>
                 <div class="wr-kpi-val">{built['light_tag']}</div>
-                <div class="wr-kpi-sub">建議現金 {built['cash_band']}</div>
+                <div class="wr-kpi-sub">參考現金 {built['cash_band']}</div>
             </div>
             <div class="wr-kpi">
-                <div class="wr-kpi-lbl">{built['target_wd_str']} 收紅機率</div>
-                <div class="wr-kpi-val">開 {built['open_up_prob']}% / 收 {built['close_up_prob']}%</div>
-                <div class="wr-kpi-sub">跨市動能 {bundle['lead_bias_pct']:+.2f}%</div>
+                <div class="wr-kpi-lbl">{built['target_wd_str']} 跨市模型估算</div>
+                <div class="wr-kpi-val">{prediction}</div>
+                <div class="wr-kpi-sub">{momentum}</div>
             </div>
             <div class="wr-kpi">
                 <div class="wr-kpi-lbl">華爾街費半 / TSM ADR</div>
@@ -1251,7 +1321,7 @@ def render_daily_warroom_report_mode(
             </div>
             <div class="wr-kpi">
                 <div class="wr-kpi-lbl">全 {built['total_67_cnt']} 檔價格來源</div>
-                <div class="wr-kpi-val">即時 {built['counts']['live']}｜日線 {built['counts']['daily']}</div>
+                <div class="wr-kpi-val">當日成交 {built['counts']['live']}｜日線 {built['counts']['daily']}</div>
                 <div class="wr-kpi-sub">待核對 {built['counts']['pending']}｜隔離 {built['counts']['restricted']}｜報價 {escape_txt(bundle.get('live_at') or '★待核對')}</div>
             </div>
         </div>
@@ -1275,9 +1345,9 @@ def render_daily_warroom_report_mode(
 
     full_blob = ("\n\n" + "=" * 32 + "\n\n").join(parts)
     st.download_button(
-        label="💾 下載完整 V11.5 戰報純文字檔 (.txt)",
+        label="💾 下載完整 V11.9.8 戰報純文字檔 (.txt)",
         data=full_blob.encode("utf-8"),
-        file_name=f"V11_5_Warroom_Report_{datetime.now(TAIPEI_TZ).strftime('%Y%m%d_%H%M')}.txt",
+        file_name=f"V11_9_8_Warroom_Report_{datetime.now(TAIPEI_TZ).strftime('%Y%m%d_%H%M')}.txt",
         mime="text/plain",
         use_container_width=True,
         key="v115_wr_dl_txt",
