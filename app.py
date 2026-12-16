@@ -1229,10 +1229,58 @@ def twse_display_status(quote, now=None):
     return f"{twse_quote_status(day, tick, now)} · 報價 {tick}"
 
 
-def fetch_twse_realtime(ticker: str):
+TWSE_MIS_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                  "Chrome/131.0.0.0 Safari/537.36",
+    "Referer": "https://mis.twse.com.tw/stock/fibest.jsp",
+    "Accept": "application/json, text/javascript, */*; q=0.01",
+}
+_TWSE_MIS_SESSION = None
+_TWSE_MIS_WARMED_TS = 0.0
+
+
+def _get_twse_mis_session():
+    """共用並預熱證交所 mis 連線（先取首頁 cookie），10 分鐘重新預熱；測試替身沒有 Session 時回傳 None。"""
+    global _TWSE_MIS_SESSION, _TWSE_MIS_WARMED_TS
+    if not hasattr(requests, "Session"):
+        return None
+    now_m = time.monotonic()
+    if _TWSE_MIS_SESSION is None or (now_m - _TWSE_MIS_WARMED_TS) > 600.0:
+        sess = requests.Session()
+        try:
+            sess.get("https://mis.twse.com.tw/stock/index.jsp", headers=TWSE_MIS_HEADERS, timeout=(2.5, 4.0))
+        except Exception:
+            pass
+        _TWSE_MIS_SESSION = sess
+        _TWSE_MIS_WARMED_TS = now_m
+    return _TWSE_MIS_SESSION
+
+
+def _twse_getter():
+    try:
+        sess = _get_twse_mis_session()
+    except Exception:
+        sess = None
+    return sess.get if sess is not None else requests.get
+
+
+def fetch_twse_realtime(ticker: str, payload=None):
+    """證交所 mis 即時報價。payload 為已取得的回應（批次查詢用），給定時不再連網。
+
+    v11.9.6：成交熱絡時 z 常為 "-"，最新成交改放在 trade 物件（trade.z、trade.t）。
+    z 缺值時讀 trade，成交時間須在一般交易時段內才算成交；否則仍是參考價。
+    每次呼叫把連線結果記在 fetch_twse_realtime.last_status，畫面可據此說明為何退回日線。
+    """
     import re
     from decimal import Decimal
     import unicodedata
+
+    def _status(ok, reason):
+        try:
+            fetch_twse_realtime.last_status = {
+                "ok": ok, "reason": reason, "at": datetime.now(TAIPEI_TZ).strftime("%H:%M:%S")}
+        except Exception:
+            pass
 
     code, market = normalize_ticker(ticker)
     if market in ("us", "futures"):
@@ -1240,7 +1288,7 @@ def fetch_twse_realtime(ticker: str):
 
     ex_ch = f"{market}_{code}.tw"
     url = f"https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch={ex_ch}&json=1&delay=0"
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+    headers = dict(globals().get("TWSE_MIS_HEADERS") or {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
 
     def number(value, *, units=False, missing=0.0):
         """Only explicitly empty cells may use a fallback."""
@@ -1266,10 +1314,29 @@ def fetch_twse_realtime(ticker: str):
         return [number(s, units=units, missing=0) for s in raw.rstrip("_").split("_")[:5]]
 
     try:
-        resp = requests.get(url, headers=headers, timeout=(1.5, 2.5))
-        if resp.status_code == 200:
+        if payload is None:
+            resp, err = None, None
+            getter = globals()["_twse_getter"]() if "_twse_getter" in globals() else requests.get
+            for _ in range(2):  # 雲端主機到證交所偶有逾時，重試一次
+                try:
+                    resp = getter(url, headers=headers, timeout=(3.0, 4.0))
+                    break
+                except Exception as exc:
+                    err = exc
+            if resp is None:
+                name = type(err).__name__.lower() if err else ""
+                _status(False, "證交所連線逾時" if "timeout" in name else "證交所連線失敗")
+                return None
+            if resp.status_code != 200:
+                _status(False, f"證交所回應 HTTP {resp.status_code}")
+                return None
             data = resp.json()
+        else:
+            data = payload
+        if True:
             msg_arr = data.get("msgArray") if isinstance(data, dict) else None
+            if not isinstance(msg_arr, list) or not msg_arr:
+                _status(False, "證交所查無此代號報價")
             if isinstance(msg_arr, list):
                 # 支援混合清單，只接受唯一一筆符合請求代碼和交易市場的報價。
                 matches = [row for row in msg_arr if isinstance(row, dict)
@@ -1277,12 +1344,27 @@ def fetch_twse_realtime(ticker: str):
                            and ("ex" not in row or (isinstance(row["ex"], str)
                                 and row["ex"].strip().lower() == market))]
                 if len(matches) != 1:
+                    if msg_arr:
+                        _status(False, "證交所回應代號或市場不符")
                     return None
                 item = matches[0]
                 y_close = number(item.get("y"))
                 b_prices, a_prices = levels("b"), levels("a")
                 b_vols, a_vols = levels("g", units=True), levels("f", units=True)
                 actual = number(item.get("z"))
+                trade_time = None
+                trade = item.get("trade")
+                if not actual and isinstance(trade, dict):
+                    t_price = number(trade.get("z"))
+                    t_tick = trade.get("t")
+                    try:
+                        t_ok = (isinstance(t_tick, str)
+                                and datetime.strptime(t_tick, "%H:%M:%S").strftime("%H:%M:%S") == t_tick
+                                and "09:00:00" <= t_tick <= "13:30:00")
+                    except ValueError:
+                        t_ok = False
+                    if t_price > 0 and t_ok:
+                        actual, trade_time = t_price, t_tick
                 z_price = actual or (b_prices or [0])[0] or (a_prices or [0])[0] or y_close
                 if z_price <= 0:
                     return None
@@ -1300,7 +1382,8 @@ def fetch_twse_realtime(ticker: str):
                             or ch in "<>\"'`" for ch in raw)):
                     stock_name = ""
                 date_str = item.get("d", "")
-                time_str = item.get("t", "")
+                quote_time = item.get("t", "")
+                time_str = trade_time or quote_time
                 status_label = twse_quote_status(date_str, time_str)
 
                 result = {
@@ -1324,14 +1407,68 @@ def fetch_twse_realtime(ticker: str):
                     "ask_prices": a_prices,
                     "ask_vols": a_vols
                 }
+                if trade_time:
+                    result["quote_time"] = quote_time
                 if stock_name and stock_name != code:
                     suffix = "TWO" if market == "otc" else "TW"
                     GLOBAL_STOCK_NAMES[f"{code}.{suffix}"] = stock_name
                     GLOBAL_STOCK_NAMES[code] = stock_name
+                _status(True, "證交所即時連線正常")
                 return result
     except Exception:
-        pass
+        _status(False, "證交所回應格式不符")
     return None
+
+
+fetch_twse_realtime.last_status = {"ok": None, "reason": "尚未連線", "at": ""}
+
+
+def fetch_twse_realtime_batch(tickers, chunk=30):
+    """一次查多檔（每批最多 30 檔，一個請求），回傳 {ticker: quote}；逐檔解析沿用 fetch_twse_realtime。"""
+    ordered = []
+    for t in tickers or []:
+        code, market = normalize_ticker(str(t))
+        if market in ("tse", "otc") and t not in ordered:
+            ordered.append(t)
+    out = {}
+    failed = 0
+    headers = dict(globals().get("TWSE_MIS_HEADERS") or {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+    getter = globals()["_twse_getter"]() if "_twse_getter" in globals() else requests.get
+    for i in range(0, len(ordered), chunk):
+        part = ordered[i:i + chunk]
+        # 代號保留大寫：00631L、00981A 若轉小寫，證交所會回傳空資料
+        keys = "|".join(f"{normalize_ticker(t)[1]}_{normalize_ticker(t)[0]}.tw" for t in part)
+        url = f"https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch={keys}&json=1&delay=0"
+        data = None
+        for _ in range(2):
+            try:
+                resp = getter(url, headers=headers, timeout=(3.0, 6.0))
+                data = resp.json() if resp.status_code == 200 else None
+                break
+            except Exception:
+                data = None
+        if not isinstance(data, dict):
+            failed += 1
+            continue
+        rows = data.get("msgArray")
+        for t in part:
+            code = normalize_ticker(t)[0]
+            sub = [r for r in rows if isinstance(r, dict) and str(r.get("c", "")).strip().upper() == code] \
+                if isinstance(rows, list) else []
+            q = fetch_twse_realtime(t, payload={"msgArray": sub})
+            if q:
+                out[t] = q
+    batches = -(-len(ordered) // chunk) if ordered else 0
+    fetch_twse_realtime_batch.last_status = {
+        "ok": bool(out) or (batches > 0 and failed < batches),
+        "reason": ("證交所連線逾時或失敗" if batches and failed == batches
+                   else f"取得 {len(out)} / {len(ordered)} 檔"),
+        "at": datetime.now(TAIPEI_TZ).strftime("%H:%M:%S"),
+    }
+    return out
+
+
+fetch_twse_realtime_batch.last_status = {"ok": None, "reason": "尚未連線", "at": ""}
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def resolve_tw_ticker(ticker_input: str) -> str:
@@ -4208,7 +4345,7 @@ st.markdown(
     <div class="v113-topbar">
         <div class="v113-brand">
             <span class="v113-brand-title">📊 股期決策站</span>
-            <span class="v113-ver-pill">V11.9.5</span>
+            <span class="v113-ver-pill">V11.9.7</span>
         </div>
         <div class="v113-live-tag">
             <span class="{_hdr_dot_cls}"></span>
@@ -4502,6 +4639,18 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
         st.markdown("""
         > ⚠️ **最高安全與免責宣告**：本系統**純粹提供量化分析與紀律檢核建議，非投資建議**；全面遵守**「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」**原則，僅供現股零股（ROD 限價）波段研究參考，最終決策由使用者自行負責。
 
+        ### V11.9.7 更新
+
+        - 整合 Antigravity 修正：證交所連線先預熱並帶瀏覽器標頭；一鍵戰報可併入行動自選卡、庫存持股與手動追加代號；戰報日線改用未還原價，與即時價口徑一致。
+        - 庫存動態：新增檢視焦點（影響排行、集中度含 HHI、未實現賺賠）、合成示範與清空按鈕；股數或成本填成勾選值、或成交時間超過 13:30 時不採用。
+        - 比對時修正 Antigravity 版本的錯誤：成交熱絡股票批次抓不到、無日線個股讓戰報當掉、接受未來時間成交、把即時價標成昨日收盤。
+
+        ### V11.9.6 更新
+
+        - 修正盤中即時報價：證交所在成交熱絡時把最新成交放在 trade 欄位，原本誤判為參考價（實測 67 檔中 64 檔受影響），現在正確顯示成交價與成交時間。
+        - 證交所連線失敗時標明原因（逾時、無資料、HTTP 錯誤），不再只顯示「日線收盤參考」。
+        - 一鍵戰報：納入你的自選股，檔數依實際清單顯示；盤中以證交所成交價覆蓋日線並逐檔標示來源與時間，即時報價每 20 秒更新。
+
         ### V11.9.5 更新
 
         - 行動籌碼室新增「💼 庫存動態」：自行輸入持股後，第一屏顯示今日損益、漲跌檔數環圖、持股市值、未實現損益與比大盤，下方是摘要、影響排行和集中度。持股只留在這次瀏覽，不連券商、不寫帳本。
@@ -4565,7 +4714,7 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
         ### 📝 V11 更新日誌（2026/12/12 單檔扁平架構 × 艾略特波浪三維度）
         - 單檔扁平化 `mobile_chip_hub.py` 根除雲端部署缺檔錯誤，整合 **艾略特波浪三大鐵律 × 費波那契與修正波測距 × 均線／量能／MACD 三維度共振**。
 
-        ### 🌟 系統定位與 V11.9.5 核心架構（17 大主導覽介面・模組編號至 45）
+        ### 🌟 系統定位與 V11.9.7 核心架構（17 大主導覽介面・模組編號至 45）
         - **📡 即時域**：`📱 行動籌碼室`（預設首頁）、`📺 大盤分時`、`📢 外電法說`
         - **⚡ 置頂直達**：`⚡ 一鍵戰報`（緊鄰即時置頂，1 鍵產出華爾街終盤＋54 時段 5 分鐘表＋2330/★8039 波浪三維度＋全 67 檔 LINE 自動切篇）
         - **🔍 診斷域**：`🔬 十大指標×葛蘭碧`、`🇹🇼 台股診斷`、`🇺🇸 美股診斷`、`📊 ETF 專區`、`⚡ 台灣期貨`、`📈 美股期貨`
@@ -5466,7 +5615,13 @@ elif st.session_state.main_mode == "mobile_chip_live":
 
 # ================= 模式 14：⚡ V11.5 一鍵全 67 檔跨市即時戰報 (54時段預測×LINE自動切篇) =================
 elif st.session_state.main_mode == "daily_warroom_report":
-    render_daily_warroom_report_mode(fetch_twse_dashboard_fn=fetch_twse_market_dashboard)
+    render_daily_warroom_report_mode(
+        fetch_twse_dashboard_fn=fetch_twse_market_dashboard,
+        fetch_live_batch_fn=fetch_twse_realtime_batch,
+        extra_symbols=[(s, GLOBAL_STOCK_NAMES.get(s, s.split(".")[0]))
+                       for s in user_memory.get("tw_favorites", []) if isinstance(s, str)],
+        stock_names=GLOBAL_STOCK_NAMES,
+    )
 
 # ================= 模式 15：🤖 V11.6 本機模擬自動交易唯讀監控面板 =================
 elif st.session_state.main_mode == "sim_monitor":
