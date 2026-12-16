@@ -2093,6 +2093,20 @@ def _load_symbol_history_pack(yf_ticker: str) -> dict[str, Any]:
         if isinstance(h.columns, pd.MultiIndex):
             h.columns = h.columns.get_level_values(0)
         from stock_analysis_v117 import _wilder, checked_daily_frame, momentum_series
+        official = False
+        if (resolved.endswith(".TW") and isinstance(h.index, pd.DatetimeIndex)
+                and h.index.is_monotonic_increasing and h.index.is_unique
+                and "Close" in h and pd.isna(h["Close"].iloc[-1])):
+            from desk_ui.reader import verified_bar
+            now_tw = datetime.now(TAIPEI_TZ)
+            stamp = h.index[-1]
+            day = (stamp.tz_convert(TAIPEI_TZ) if stamp.tzinfo else stamp).date()
+            if day < now_tw.date() or (day == now_tw.date() and now_tw.hour >= 14):
+                bar = verified_bar(_clean_code(resolved), day, h.iloc[-1])
+                if bar:
+                    for field, value in bar.items():
+                        h.loc[stamp, field] = value
+                    official = True
         df = checked_daily_frame(h)
         if df is None or len(df) < 10:
             return empty
@@ -2145,6 +2159,7 @@ def _load_symbol_history_pack(yf_ticker: str) -> dict[str, Any]:
 
         return {
             "df": out_df,
+            "official_close": official,
             "defense_price": defense_price,
             "target_price": target_price,
             "spark": spark,
@@ -2449,7 +2464,8 @@ def portfolio_quote(code: str, fetch_fn: Callable[[str], dict | None], stock_nam
     if last and prev and last > 0 and prev > 0 and isinstance(df, pd.DataFrame) and len(df) >= 2:
         day = str(df["date"].iloc[-1])
         return {"name": name, "price": float(last), "prev": float(prev),
-                "source": f"日線 {day}", "day": "20" + day.replace("/", "-")}
+                "source": ("證交所日報 " if hp.get("official_close") else "日線 ") + day,
+                "day": "20" + day.replace("/", "-")}
     return {"name": name, "price": None, "prev": None, "source": "★待核對", "day": None}
 
 
@@ -2560,12 +2576,14 @@ def _pf_ring(pulse: dict[str, Any], c: dict[str, str]) -> str:
                         f'transform="rotate(-90 64 64)"><title>{ {"up": "上漲", "flat": "平盤", "down": "下跌"}[k] } '
                         f'{pulse[k]} 檔</title></circle>')
             start += length
-    big = f"{pulse['down_ratio']:.0f}%" if pulse["down_ratio"] is not None else "★"
+    key = max(("up", "down", "flat"), key=lambda k: pulse[k])
+    direction = {"up": "上漲", "down": "下跌", "flat": "平盤"}[key]
+    big = f"{100 * pulse[key] / n:.0f}%" if n else "★"
     return (f'<svg viewBox="0 0 128 128" width="100%" height="100%" role="img" '
-            f'aria-label="持股下跌比例 {big}"><circle cx="64" cy="64" r="{r}" fill="none" '
+            f'aria-label="持股{direction}比例 {big}"><circle cx="64" cy="64" r="{r}" fill="none" '
             f'stroke="{c["track"]}" stroke-width="12"/>{"".join(segs)}'
             f'<text x="64" y="64" text-anchor="middle" font-size="26" font-weight="800" fill="{c["txt"]}">{big}</text>'
-            f'<text x="64" y="86" text-anchor="middle" font-size="12" fill="{c["sub"]}">持股下跌</text></svg>')
+            f'<text x="64" y="86" text-anchor="middle" font-size="12" fill="{c["sub"]}">持股{direction}</text></svg>')
 
 
 def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any], focus: str = "全部總覽") -> None:
@@ -2600,7 +2618,7 @@ def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any], focus:
     unreal_col = sign(unreal) if unreal is not None else c["sub"]
     bench_col = c["txt"] if pulse["vs_bench"] is not None else c["sub"]
     st.markdown(
-        f'<div class="v11-card" role="region" aria-label="今日損益總覽">'
+        f'<div class="v11-card rd-pulse" role="region" aria-label="今日損益總覽">'
         f'<div style="display:flex;gap:10px;align-items:center;">'
         f'<div style="flex:1 1 auto;min-width:0;">'
         f'<div style="font-size:0.8rem;color:{c["sub"]};">{period}損益（{pulse["count"]} 檔）</div>'
@@ -2612,7 +2630,7 @@ def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any], focus:
         f'<div style="width:104px;height:104px;">{_pf_ring(pulse, c)}</div>'
         f'<div style="font-size:0.7rem;color:{c["sub"]};white-space:nowrap;">漲 {pulse["up"]}・平 {pulse["flat"]}・跌 {pulse["down"]}</div>'
         f'</div></div>'
-        f'<div style="{mini}margin-top:8px;">'
+        f'<div class="rd-mini" style="{mini}margin-top:8px;">'
         f'{cell("持股市值", f"{pulse["value"]:,.0f}", c["txt"])}'
         f'{cell("未實現損益", unreal_s, unreal_col)}'
         f'{cell("比大盤", bench_big, bench_col)}'
@@ -2760,7 +2778,7 @@ def render_portfolio_page(fetch_fn: Callable[[str], dict | None], stock_names: d
             st.info("在下方「編輯持股」輸入代號與股數（或點「載入合成示範持股」），這裡會顯示今日損益、漲跌檔數、與大盤比較、影響排行和集中度。")
             return
         focus = _safe_segmented_control(
-            "檢視焦點", ["全部總覽", "影響排行", "集中度", "未實現賺賠"], default="全部總覽", key="pf_view_tab"
+            "檢視焦點", ["全部總覽", "影響排行", "集中度", "持股表現", "持股法人", "未實現賺賠"], default="全部總覽", key="pf_view_tab"
         )
         import market_live as market
         auto = st.toggle("庫存與加權同步更新（10 秒）", value=market.is_open(market.clock()), key="pf_auto98")
@@ -2768,6 +2786,16 @@ def render_portfolio_page(fetch_fn: Callable[[str], dict | None], stock_names: d
         def _pulse():
             _refresh_holdings(fetch_fn, stock_names, market_fn, batch_fn, holdings, focus)
         _pulse()
+
+
+def _align_portfolio_dates(rows, days, today):
+    if len(days) <= 1:
+        return
+    target = max((day for day in days if day and day <= today), default="")
+    for row in rows:
+        if not target or row.get("day") != target:
+            row.update(price=None, prev=None)
+    st.warning(f"持股報價日期不同，僅彙總 {target or '可核對日期'} 有報價的持股，其他列為待核對。")
 
 
 def _refresh_holdings(fetch_fn, stock_names, market_fn, batch_fn, holdings, focus):
@@ -2784,11 +2812,7 @@ def _refresh_holdings(fetch_fn, stock_names, market_fn, batch_fn, holdings, focu
     bench = (snap["index"] or {}) if snap else _fetch_benchmark()
     matched = market.matched_benchmark(bench, rows)
     days = {r.get("day") for r in rows if r.get("price")}
-    if len(days)>1:
-        for row in rows:
-            if row.get("day") != now.date().isoformat():
-                row.update(price=None,prev=None)
-        st.warning("持股報價日期不同，僅以今日可核對的持股彙總。")
+    _align_portfolio_dates(rows, days, now.date().isoformat())
     pulse = compute_portfolio_pulse(rows, matched)
     pulse["historical"] = bool(days and now.date().isoformat() not in days)
     if pulse["historical"]:
@@ -2799,6 +2823,11 @@ def _refresh_holdings(fetch_fn, stock_names, market_fn, batch_fn, holdings, focu
         _render_portfolio_pulse(pulse, bench, focus=focus)
     else:
         st.info("暫無可計價持股，損益待核對。")
+    if focus in ("持股表現", "持股法人"):
+        from desk_ui.reader import compare
+        compare(rows, focus, lambda c: _to_yf_ticker(c, stock_names),
+                lambda sym: _checked_history(sym, False), _fetch_twse_t86_latest_map,
+                set(RESTRICTED_CODES) | set(ISOLATED_CODES))
     if snap:
         composition = tuple(sorted((r["code"],r["shares"]) for r in holdings))
         market.market_chart(snap, key="portfolio", label="持股", series_key=composition,
@@ -2836,7 +2865,7 @@ def render_mobile_chip_hub_mode(
     stock_names: dict[str, str],
     tw_favorites: list[str] | None = None,
     quote_status_fn: Callable[[dict], str] | None = None,
-    market_fn=None, batch_fn=None,
+    market_fn=None, batch_fn=None, news_fn=None, local_news_fn=None,
 ) -> None:
     """渲染 V11 行動即時籌碼與波浪三維度決策室（iPhone iOS / Android 雙平台優化）."""
     inject_mobile_v11_css()
@@ -2855,7 +2884,7 @@ def render_mobile_chip_hub_mode(
         st.session_state["mc_quick_code_input"] = st.session_state["mc_selected_code"]
     tools = st.container(key="v11_tools")
     with tools:
-        c_in, c_btn, left, right, r_c1, r_c2 = st.columns([1.1, .8, 1.1, 1.1, 1.05, .8], vertical_alignment="center")
+        c_in, c_btn, r_c1, r_c2 = st.columns([2.4, 1, 1.2, 1], vertical_alignment="center")
     with c_in:
         custom_in = st.text_input(
             "台股代號",
@@ -2865,7 +2894,7 @@ def render_mobile_chip_hub_mode(
         )
     switch_err: str | None = None
     with c_btn:
-        if st.button("切換標的", use_container_width=True, key="v11_btn_switch"):
+        if st.button("切換", width="stretch", key="v11_btn_switch"):
             new_c, switch_err = _validate_switch_code(
                 custom_in, st.session_state["mc_selected_code"]
             )
@@ -2910,10 +2939,39 @@ def render_mobile_chip_hub_mode(
         st.warning(switch_err)
 
     # Keep uploads and daily reports outside the auto-refresh fragment.
-    with left:
-        portfolio_open = st.toggle("庫存動態", key="pf_open")
-    with right:
-        research_open = st.toggle("籌碼研究", key="c45_open", disabled=portfolio_open)
+    from desk_ui import reader
+
+    def navigate(view, toggle=None):
+        for key in ("pf_open", "c45_open"):
+            if toggle != key:
+                st.session_state[key] = False
+        st.session_state["reader_view"] = view if not toggle or st.session_state[toggle] else "個股"
+
+    section = st.session_state.get("reader_view", "個股")
+    if section in ("庫存動態", "籌碼研究") and not (st.session_state.get("pf_open") or st.session_state.get("c45_open")):
+        section = "個股"
+    with st.container(key="reader_nav", horizontal=True, gap="small"):
+        for label, tab_key in (("個股","quote"), ("自選股","watch"), ("分時五檔","book"),
+                               ("庫存動態","pf_open"), ("籌碼研究","c45_open"),
+                               ("財務","company"), ("新聞","news")):
+            if tab_key in ("pf_open", "c45_open"):
+                st.toggle(label, key=tab_key, on_change=navigate, args=(label, tab_key))
+            else:
+                st.button(label, key="rd_" + tab_key, on_click=navigate, args=(label,),
+                          type="primary" if section == label else "secondary")
+    portfolio_open = st.session_state.get("pf_open")
+    research_open = st.session_state.get("c45_open")
+    if section in ("財務", "新聞"):
+        selected = st.session_state["mc_selected_code"]
+        entry = next((r for r in st.session_state["mc_watchlist"] if r["code"] == selected), {})
+        symbol = entry.get("yf_ticker") or _to_yf_ticker(selected, stock_names)
+        if selected in RESTRICTED_CODES or selected in ISOLATED_CODES:
+            st.warning("此標的已隔離，暫停查詢。")
+        elif section == "財務":
+            reader.financial(selected, symbol)
+        else:
+            reader.news(symbol, news_fn, local_news_fn, stock_names.get(symbol) or selected)
+        return
     if portfolio_open:
         render_portfolio_page(fetch_twse_realtime_fn, stock_names, market_fn, batch_fn)
         return
@@ -2939,7 +2997,7 @@ def render_mobile_chip_hub_mode(
     with r_c1:
         live_auto = st.toggle("自動 10 秒", value=in_market_hours, key="v11_live_auto")
     with r_c2:
-        manual_refresh = st.button("立即刷新", use_container_width=True, key="v11_manual_ref")
+        manual_refresh = st.button("刷新", width="stretch", key="v11_manual_ref")
 
     t86_map, t86_date = _fetch_twse_t86_latest_map()
 
@@ -2981,7 +3039,7 @@ def render_mobile_chip_hub_mode(
                 pct = round(((px - yc) / yc) * 100.0, 2) if yc > 0 else 0.0
                 row["price"] = px
                 row["pct_change"] = pct
-                row["status_label"] = "⚪ 日線收盤參考"
+                row["status_label"] = "⚪ 證交所日報收盤" if hp.get("official_close") else "⚪ 日線收盤參考"
                 daily = hp.get("df")
                 if isinstance(daily, pd.DataFrame) and "date" in daily and len(daily):
                     row["status_label"] += f" · {daily['date'].iloc[-1]}"
@@ -3016,7 +3074,7 @@ def render_mobile_chip_hub_mode(
             row["ma60_badge"] = ma60_badge
             if ma60_badge["status"] in ("above", "below"):
                 tags.append(ma60_badge["label"])
-            inst_rec = t86_map.get(c)
+            inst_rec = t86_map.get(c) if row["yf_ticker"].endswith(".TW") else None
             if inst_rec and inst_rec["total_lots"] != 0:
                 tags.append(f"法人{inst_rec['total_lots']:+,.3f}張")
             elif hp.get("ma5") and hp.get("ma20"):
@@ -3059,6 +3117,25 @@ def render_mobile_chip_hub_mode(
             }
 
         yf_tk = cur.get("yf_ticker") or _to_yf_ticker(sel_code, stock_names)
+        if section == "自選股":
+            st.caption("點選一檔開啟個股解讀。小圖顯示近期日線，漲跌幅以各卡的報價時間為準。")
+            cards = [
+                {**row, "status_label": quote_status_fn(row["twse_live"])}
+                if row.get("twse_live") and quote_status_fn else row
+                for row in wl
+            ]
+            picked = _render_watchlist_cards(
+                watchlist=cards,
+                selected_code=sel_code,
+                key_prefix="v11_wl",
+            )
+            if picked:
+                st.session_state["reader_view"] = "個股"
+                st.session_state["mc_selected_code"] = picked
+                st.session_state["mc_pending_quick_code"] = picked  # V11.8.3：延後到輸入框建立前套用
+                st.rerun()
+
+            return
         hp = _checked_history(yf_tk, bool(cur.get("market_pinned")))
         twse_live = cur.get("twse_live")
         badge = (quote_status_fn(twse_live) if twse_live and quote_status_fn
@@ -3067,11 +3144,38 @@ def render_mobile_chip_hub_mode(
             _clear_tape(sel_code)
             twse_live = None
 
+        if section == "分時五檔":
+            st.subheader(f"{cur.get('name') or sel_code}　{sel_code} · 分時五檔")
+            if sel_code in RESTRICTED_CODES or sel_code in ISOLATED_CODES:
+                st.warning("此標的已隔離，暫停盤口顯示。")
+                return
+            st.caption(badge or "行情待核對")
+            from desk_ui import minutes
+            minutes.render(yf_tk, _is_dark_theme())
+            st.caption("左邊是委買，右邊是委賣。長條越長代表掛單量越大，掛單仍可能撤回。")
+            book = twse_live if "盤中即時撮合" in badge else None
+            bids = list(zip(book.get("bid_prices", []), book.get("bid_vols", []))) if book else []
+            asks = list(zip(book.get("ask_prices", []), book.get("ask_vols", []))) if book else []
+            _render_orderbook_depth(bids=bids, asks=asks)
+            with st.expander("⚡ 分時量價（區間彙總）", expanded=False):
+                live_tape = st.session_state.get("mc_tick_tape", {}).get(sel_code, [])
+                tape_show = live_tape if live_tape else _fetch_intraday_bar_tape(yf_tk)
+                st.caption("報價間累計張數差，方向為推估" if live_tape else "5 分 K 彙總，方向由開收價推估")
+                _render_tick_tape(ticks=tape_show, big_lot_threshold=50, key_prefix=f"v11_tp_{sel_code}")
+            if market_fn:
+                import market_live as market
+                prev = float((twse_live or {}).get("yesterday_close") or 0)
+                change = (float(twse_live["match_price"])/prev-1)*100 if prev > 0 else None
+                market.market_chart(market_fn(), key="book", label=sel_code, pct=change, series_key=yf_tk,
+                                    dark=_is_dark_theme())
+            return
         from desk_ui import synchronized_frame, render as render_desk
         ew_sens_key = f"v11_ew_sens_{sel_code}"
         sens_label = st.session_state.get(ew_sens_key, "標準 5.0%")
         rev_pct = {"短波 3.5%": 3.5, "標準 5.0%": 5.0, "大波 7.5%": 7.5}.get(sens_label, 5.0)
         frame, note = synchronized_frame(hp.get("df"), twse_live, datetime.now(TAIPEI_TZ), yf_tk)
+        if hp.get("official_close") and not note.startswith(("盤中", "收盤 ")):
+            note += " · 末筆取自證交所日報"
         ew_res = analyze_elliott_wave_v11(frame, reversal_pct=rev_pct)
         restricted = sel_code in RESTRICTED_CODES or sel_code in ISOLATED_CODES
         if restricted or sel_code == "00631L":
@@ -3080,6 +3184,8 @@ def render_mobile_chip_hub_mode(
             frame, ew_res, note, "daily_desk_"+yf_tk, name=cur.get("name") or sel_code,
             symbol=yf_tk, status=badge, price=cur.get("price"), pct=cur.get("pct_change"),
             defense=hp.get("defense_price"), upper=hp.get("target_price"), tags=cur.get("tags",[]),
+            institutions=t86_map.get(sel_code) if yf_tk.endswith(".TW") else None, inst_day=t86_date,
+            dark="深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme","")),
             feed="每 10 秒查詢" if live_auto else "手動刷新")
         if not shown:
             st.info(note + "，互動圖暫停。請核對行情來源。")
@@ -3093,6 +3199,11 @@ def render_mobile_chip_hub_mode(
                 status_label=badge,
                 is_live_auto=bool(live_auto),
             )
+            if not restricted and twse_live and "盤中即時撮合" in badge:
+                _render_orderbook_depth(
+                    bids=list(zip(twse_live.get("bid_prices", []), twse_live.get("bid_vols", []))),
+                    asks=list(zip(twse_live.get("ask_prices", []), twse_live.get("ask_vols", []))),
+                )
     
         if market_fn:
             import market_live as market
@@ -3103,7 +3214,7 @@ def render_mobile_chip_hub_mode(
                                     pct=change, series_key=yf_tk,
                                     dark="深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme","")))
         # 官方三大法人簡潔列
-        inst_rec = t86_map.get(sel_code)
+        inst_rec = t86_map.get(sel_code) if yf_tk.endswith(".TW") else None
         if inst_rec:
             st.caption(
                 f"🏦 證交所三大法人（{t86_date}）：外陸資 {inst_rec['foreign_lots']:+,.3f} 張 ｜ "
@@ -3119,10 +3230,7 @@ def render_mobile_chip_hub_mode(
             if ew_res.get("has_data"):
                 _render_elliott_wave_chart(ew_res)
 
-        # 3. 四大潔淨行動分頁（手機單手秒切換）
-        tab_ew, tab_micro, tab_wl, tab_sec = st.tabs(
-            ["波浪結構", "盤口五檔", "自選籌碼", "族群熱力"]
-        )
+        tab_ew, tab_sec = st.tabs(["波浪結構", "族群熱力"])
 
         with tab_ew:
             chosen_sens = _safe_segmented_control(
@@ -3138,33 +3246,6 @@ def render_mobile_chip_hub_mode(
                 _render_elliott_wave_cards(ew_res)
             else:
                 st.info(ew_res.get("reason", "★待核對：歷史資料不足。"))
-
-        with tab_micro:
-            book = twse_live if "盤中即時撮合" in badge else None
-            bids = list(zip(book.get("bid_prices", []), book.get("bid_vols", []))) if book else []
-            asks = list(zip(book.get("ask_prices", []), book.get("ask_vols", []))) if book else []
-            _render_orderbook_depth(bids=bids, asks=asks)
-            with st.expander("⚡ 分時量價（區間彙總）", expanded=False):
-                live_tape = st.session_state.get("mc_tick_tape", {}).get(sel_code, [])
-                tape_show = live_tape if live_tape else _fetch_intraday_bar_tape(yf_tk)
-                st.caption("報價間累計張數差，方向為推估" if live_tape else "5 分 K 彙總，方向由開收價推估")
-                _render_tick_tape(ticks=tape_show, big_lot_threshold=50, key_prefix=f"v11_tp_{sel_code}")
-
-        with tab_wl:
-            cards = [
-                {**row, "status_label": quote_status_fn(row["twse_live"])}
-                if row.get("twse_live") and quote_status_fn else row
-                for row in wl
-            ]
-            picked = _render_watchlist_cards(
-                watchlist=cards,
-                selected_code=sel_code,
-                key_prefix="v11_wl",
-            )
-            if picked and picked != sel_code:
-                st.session_state["mc_selected_code"] = picked
-                st.session_state["mc_pending_quick_code"] = picked  # V11.8.3：延後到輸入框建立前套用
-                st.rerun()
 
         with tab_sec:
             st.caption("台股 8 大核心族群代表股平均漲跌幅與領漲指標（紅漲綠跌）")

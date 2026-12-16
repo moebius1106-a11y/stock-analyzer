@@ -157,9 +157,14 @@ def fx_tick():
 
 
 @st.cache_data(ttl=45, show_spinner=False)
-def history():
+def history(session_day=None):
     try:
         raw, remote, _ = _get(TREND)
+        # Accept a historical series only for the independently validated index day.
+        if session_day is not None and session_day != remote.date():
+            if not 0 < (remote.date() - session_day).days <= 14:
+                return []
+            remote = datetime.combine(session_day, datetime.max.time(), tzinfo=remote.tzinfo)
         return decode_series(raw, remote)
     except (requests.RequestException, KeyError, ValueError, TypeError, AttributeError, OSError):
         return []
@@ -243,8 +248,11 @@ def header_html(snap, tsm="", sox=""):
     dot = "v113-pulse-dot" if active else "v113-pulse-dot v113-idle"
     label = view_meta(idx) if idx else "行情★待核對"
     head = (f'<div class="v113-topbar"><div class="v113-brand">'
-            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.11.0</span>'
-            f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div></div>')
+            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0</span>'
+            f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div>'
+            '<a class="rd-link" href="https://stocks-two-omega.vercel.app/?openExternalBrowser=1" '
+            'target="_blank" rel="noopener noreferrer" aria-label="外部風險站，另開分頁">外部風險站 '
+            '<span aria-hidden="true">↗</span></a></div>' )
     tw = "加權 ★待核對"
     if idx:
         css = "tw-up" if idx["pct"] > 0 else ("tw-down" if idx["pct"] < 0 else "tw-flat")
@@ -284,7 +292,7 @@ def market_chart(snap, *, label=None, pct=None, series_key=None, key="market", d
         return
     from live_visuals import collect, quote_board
     observed = collect(st.session_state, "index", idx, idx["price"], idx["prev"])
-    points = trend_points(idx, history() + observed)
+    points = trend_points(idx, history(idx["stamp"].date()) + observed)
     samples = observe(st.session_state, idx, series_key, pct, label) if label else []
     bg, ink, sub, line, up, down, accent = (
         ("#101F31", "#EEF6FF", "#B2C5D9", "#304155", "#FF8181", "#47D8A7", "#86BCFF")
@@ -292,6 +300,8 @@ def market_chart(snap, *, label=None, pct=None, series_key=None, key="market", d
     )
     tone = lambda n: up if n > 0 else down if n < 0 else sub
     st.html(quote_board(st.session_state, idx, fx, points, label, pct, series_key, profit, dark))
+    if idx["stamp"].date() < clock().date():
+        st.caption(f"歷史分時 · {idx['day']}，目前尚無當日加權分時。")
     if len(points) < 2:
         st.caption("分時序列尚未取得，僅顯示已核對的快照。")
         return

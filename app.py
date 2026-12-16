@@ -928,6 +928,7 @@ def fetch_categorized_news(query_str: str, max_items: int = 15):
                     "title": title,
                     "link": link,
                     "source": source_name,
+                    "published_rfc": pub_date,
                     "pub_date": clean_date
                 })
     except Exception:
@@ -3334,9 +3335,13 @@ def fetch_stock_news(ticker: str):
             if pub_ts > 0:
                 pub_time = datetime.fromtimestamp(pub_ts, tz=TAIPEI_TZ).strftime("%m/%d %H:%M")
             elif pub_date_str:
-                pub_time = str(pub_date_str)[:16].replace("T", " ")
+                try:
+                    published = datetime.fromisoformat(str(pub_date_str).replace("Z", "+00:00"))
+                    pub_time = published.astimezone(TAIPEI_TZ).strftime("%m/%d %H:%M") if published.tzinfo else "時間待核對"
+                except ValueError:
+                    pub_time = "時間待核對"
             else:
-                pub_time = "即時"
+                pub_time = "時間待核對"
 
             formatted.append({
                 "title": title,
@@ -4669,6 +4674,10 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
         st.markdown("""
         > ⚠️ **最高安全與免責宣告**：本系統**純粹提供量化分析與紀律檢核建議，非投資建議**；全面遵守**「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」**原則，僅供現股零股（ROD 限價）波段研究參考，最終決策由使用者自行負責。
 
+        ### V11.12.0　亮白看盤
+        - 頁首直達外部風險站。行動籌碼室可直接切換個股、自選、分時、庫存、籌碼、財務和新聞。
+        - 點選日 K 讀懂當天走勢，展開多空對照與法人明細。庫存可比較持股表現與法人動向。
+
         ### V11.11.0 更新
         - 新增可逐點解讀的日 K、走勢、波浪、量價指標與轉折導航。行情快照和歷史日線各自標示時間。
         - 導覽與圖表適應手機寬度。遇到超出可視區的選項，可依提示左右滑動。
@@ -4761,7 +4770,7 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
         ### 📝 V11 更新日誌（2026/12/12 單檔扁平架構 × 艾略特波浪三維度）
         - 單檔扁平化 `mobile_chip_hub.py` 根除雲端部署缺檔錯誤，整合 **艾略特波浪三大鐵律 × 費波那契與修正波測距 × 均線／量能／MACD 三維度共振**。
 
-        ### 🌟 系統定位與 V11.11.0 核心架構（18 大主導覽介面・模組編號至 47）
+        ### 🌟 系統定位與 V11.12.0 核心架構（18 大主導覽介面・模組編號至 47）
         - **📡 即時域**：`📱 行動籌碼室`（預設首頁・含季線標籤與持股 ETF 配息行事曆）、`📺 大盤分時`、`📢 外電法說`
         - **⚡ 置頂直達**：`⚡ 一鍵戰報`（緊鄰即時置頂，1 鍵產出華爾街終盤＋54 時段 5 分鐘表＋2330/★8039 波浪三維度＋全自選股季線統計＋LINE 自動切篇）
         - **🔍 診斷域**：`🔬 十大指標×葛蘭碧`、`🇹🇼 台股診斷`、`🇺🇸 美股診斷`、`📊 ETF 專區`（含模組 46 配息行事曆）、`⚡ 台灣期貨`、`📈 美股期貨`
@@ -5656,6 +5665,8 @@ with _primary_workspace:
     # ================= 模式 13：📱 V11 行動即時籌碼決策室 (即時量價×盤口五檔×艾略特波浪三維度) =================
     elif st.session_state.main_mode == "mobile_chip_live":
         render_mobile_chip_hub_mode(
+            news_fn=fetch_stock_news,
+            local_news_fn=fetch_categorized_news,
             market_fn=_refresh_market,
             batch_fn=fetch_twse_realtime_batch,
             fetch_twse_realtime_fn=fetch_twse_realtime,

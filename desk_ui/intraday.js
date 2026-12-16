@@ -15,6 +15,7 @@ export default function({parentElement:root,data:d}){
  input{min-width:0;flex:1;height:43px;accent-color:#69e8d6;cursor:ew-resize;touch-action:pan-y}
  button{font:600 13px system-ui;color:#83ebde;cursor:pointer;background:#1f4054;border:1px solid #40617a;border-radius:6px;min-width:54px;min-height:40px}
  :focus-visible{outline:2px solid #83ebde;outline-offset:1px}
+ ${d.dark?'':'.cursor{background:#f4f8ff;color:#182f51;border:1px solid #d4e1f5}.read strong{color:#132f4b}.note,header{color:#445e79}button,time{color:#1557b7}button{background:white;border-color:#b8cfee;min-height:44px}input{accent-color:#1658bf}'}
  </style><header><time></time><span>加權分時 · 拖曳查看各筆</span></header><div class="read"><strong></strong><b></b></div><div class="note"></div><div class="controls"><input type="range" min="0" step="1" aria-label="按報價時間逐筆查看加權指數"/><button type="button">最新</button></div>`;
  const previous=root.querySelector('.cursor');
  if(previous)previous.replaceWith(box);else root.appendChild(box);
@@ -43,7 +44,7 @@ export default function({parentElement:root,data:d}){
   $('time').textContent=(d.usable?'':'回顧 · ')+stamp;
   $('strong').textContent=fmt(quote);
   $('b').textContent=(v>0?'▲ ':v<0?'▼ ':'＝ ')+sign(v)+' ('+sign(r)+'%)';
-  $('b').style.color=v>0?'#ff888e':v<0?'#55e8b0':'#deedff';
+  $('b').style.color=d.dark?(v>0?'#ff888e':v<0?'#55e8b0':'#deedff'):(v>0?'#be2540':v<0?'#057050':'#1a3658');
   const delta=i>0?quote-rows[i-1][1]:null;
   let note='昨收 '+fmt(d.prev)+(valid(delta)?'，較上筆 '+sign(delta)+' 點。':'，區間首筆。');
   if(d.name)note+=valid(other)?d.name+' '+sign(other)+'%，相對加權 '+sign(other-r)+' 個百分點。':'此時沒有同秒的'+d.name+'報價。';

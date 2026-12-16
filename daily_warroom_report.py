@@ -1159,7 +1159,7 @@ def build_warroom_report_parts(
                  f"｜台指期：{wtx_str}｜台股紅漲綠跌")
     if direct:
         meta_line = (f"{context98}｜個股查詢 {live_at}｜背景資料 {bundle['generated_at']}｜台股紅漲綠跌")
-    report_title = f"V11.11.0 全模組戰報｜跨市五維度 ✕ 54時段預測 ✕ 全{len(wl67)}檔（{target_wd_str}）"
+    report_title = f"V11.12.0 全模組戰報｜跨市五維度 ✕ 54時段預測 ✕ 全{len(wl67)}檔（{target_wd_str}）"
 
     parts = split_line_memo_parts(
         report_title=report_title,
@@ -1357,7 +1357,7 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
 
     full_blob = ("\n\n" + "=" * 32 + "\n\n").join(parts)
     st.download_button(
-        label="💾 下載完整 V11.11.0 戰報純文字檔 (.txt)",
+        label="💾 下載完整 V11.12.0 戰報純文字檔 (.txt)",
         data=full_blob.encode("utf-8"),
         file_name=f"V11_10_0_Warroom_Report_{datetime.now(TAIPEI_TZ).strftime('%Y%m%d_%H%M')}.txt",
         mime="text/plain",

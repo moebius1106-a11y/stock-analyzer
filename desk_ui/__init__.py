@@ -23,7 +23,8 @@ def _component(kind):
 
 
 def install():
-    st.html("<style>" + _asset("shell.css") + "</style>")
+    dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+    st.html("<style>" + _asset("shell.css") + _asset("reader.css") + ("" if dark else _asset("day.css")) + "</style>")
     _component("hints")(key="desk_scroll_hints", height=1)
 
 
@@ -34,6 +35,7 @@ def intraday_readout(key, points, prev, samples, label, usable):
             for t,p in points if number(p) is not None]
     if rows and number(prev) and prev > 0:
         _component("intraday")(data=dict(key="live98_"+key, rows=rows, prev=number(prev),
+                    dark="深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme","")),
                     name=str(label or ""), usable=bool(usable)), key="index_cursor_"+key)
 
 
@@ -114,7 +116,7 @@ def synchronized_frame(history, quote, now, symbol):
 
 
 def payload(frame, wave, note, *, name, symbol, status="", price=None, pct=None,
-            defense=None, upper=None, mode="candle", feed="", tags=()):
+            defense=None, upper=None, mode="candle", feed="", tags=(), institutions=None, inst_day="", dark=False):
     rows = []
     fields = ("open","high","low","close","ma5","ma20","ma60","dif","macd","osc","rsi","k","d",
               "atr","upper","lower","vol20","adx","mfi","cci","obv","flow")
@@ -135,6 +137,9 @@ def payload(frame, wave, note, *, name, symbol, status="", price=None, pct=None,
                            label=labeled.get(d,""),pending=bool(p.get("is_provisional",False))))
     return dict(bars=rows, pivots=pivots, symbol=str(symbol), name=str(name), status=str(status),
                 unit=unit, price=number(price), pct=number(pct), note=note, feed=feed, mode=mode,
+                dark=bool(dark), inst_day=str(inst_day or ""),
+                institutions=[number(institutions.get(k)) for k in
+                    ("foreign_lots","trust_lots","dealer_lots","total_lots")] if institutions and inst_day else [],
                 defense=number(defense),upper=number(upper),tags=[str(t) for t in tags][:3],
                 wave=str(wave.get("wave_type","")),threshold=number(wave.get("reversal_pct")),
                 reason=str(wave.get("reason","")), fib=[{"name":str(x["label"]),"value":number(x["price"])}
@@ -166,5 +171,5 @@ def technical(bars, series, dark=False):
     spread = frame.high-frame.low
     frame["flow"] = ((2*frame.close-frame.low-frame.high)/spread.where(spread>0)*frame.volume_lots).where(spread>0,0.)
     with st.expander("逐日解讀 · 點選 K 棒查看十項技術指標", expanded=True):
-        render(frame,None,"日線分析", "tech_readout", name="技術解讀", symbol="", mode="technical")
+        render(frame,None,"日線分析", "tech_readout", name="技術解讀", symbol="", mode="technical", dark=dark)
 

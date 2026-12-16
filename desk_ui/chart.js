@@ -5,7 +5,10 @@ export default function({parentElement:root,data:d}){
  const sign=(x,n=2)=>valid(x)?(x>0?'+':'')+fmt(x,n):'—';
  const pct=(a,b)=>valid(a)&&b>0?100*(a-b)/b:null;
  const tone=x=>x>0?'rise':x<0?'fall':'';
- const red='#ff7c83',green='#42dca0',cyan='#69e8d6',gold='#ffcb6b',blue='#77b5ff',muted='#9db3ca';
+ const day=!d.dark;
+ const [red,green,cyan,gold,blue,muted]=day?
+   ['#ca2542','#03805b','#007974','#a35c00','#225bc9','#526980']:
+   ['#ff7c83','#42dca0','#69e8d6','#ffcb6b','#77b5ff','#9db3ca'];
  const old=root.__desk;
  const same=old?.symbol===d.symbol&&old.init===d.mode;
  const s=same?old:{symbol:d.symbol,init:d.mode,mode:d.mode==='technical'?'candle':d.mode,count:d.mode==='wave'?120:60,metric:'volume',date:null};
@@ -22,13 +25,26 @@ export default function({parentElement:root,data:d}){
  const prevPrice=s.prev;s.prev=q;
  const code=d.symbol.replace(/\.TWO?$/,'');
  const fact=(a,b)=>'<div class="fact"><span>'+a+'</span><b>'+b+'</b></div>';
+ function recentTrend(){
+  const prices=bars.slice(-20).map(b=>b.close);
+  if(prices.length<2||!prices.every(valid))return '';
+  const lo=Math.min(...prices),hi=Math.max(...prices);
+  const y=x=>hi===lo?21:36-(x-lo)*30/(hi-lo);
+  const trend=prices.map((p,i)=>(i?'L':'M')+(4+i*120/(prices.length-1)).toFixed(1)+','+y(p).toFixed(1)).join(' ');
+  const color=day?'#2069d5':'#73c3ff';
+  return '<button type="button" class="spark-jump" data-jump="plot" aria-label="近 '+prices.length+' 筆日 K 走勢，跳至互動圖"><svg class="spark" viewBox="0 0 128 42" aria-hidden="true">'+
+    '<path d="'+trend+' L124,41 H4 Z" fill="'+color+'" opacity=".11"/><path class="spark-ink" d="'+trend+'" pathLength="1" fill="none" stroke="'+color+'" stroke-width="2.2" stroke-linejoin="round"/>'+
+    '<circle cx="124" cy="'+y(prices.at(-1))+'" r="3.1" fill="'+color+'"/></svg><span>看大圖 ↓</span></button>';
+ }
  const host=document.createElement('section');
- host.className='tw';host.setAttribute('aria-label','技術圖表與逐點解讀');
+ host.className=day?'tw day':'tw';host.setAttribute('aria-label','技術圖表與逐點解讀');
  host.innerHTML='<div class="top"><div><div class="brand">'+esc(d.name)+(code?'<span class="code">'+esc(code)+'</span>':'')+'</div><div class="feed"><i class="'+(d.note.includes('盤中')?'hot':'')+'"></i>'+esc(d.status||d.note)+'</div></div>'+
- '<div class="quote '+(valid(prevPrice)&&prevPrice!==q?'changed':'')+'"><b>'+fmt(q)+'</b><span class="'+tone(change)+'">'+(valid(change)?(change>0?'▲ ':change<0?'▼ ':'＝ ')+sign(change)+'%':'待核對')+'</span></div>'+
+ recentTrend()+'<div class="quote '+(valid(prevPrice)&&prevPrice!==q?'changed':'')+'"><b>'+fmt(q)+'</b><span class="'+tone(change)+'">'+(valid(change)?(change>0?'▲ ':change<0?'▼ ':'＝ ')+sign(change)+'%':'待核對')+'</span></div>'+
  '<div class="facts">'+fact('日 K',esc(lastBar.date).slice(-5))+fact('最高',fmt(lastBar.high))+fact('最低',fmt(lastBar.low))+fact('成交'+d.unit,fmt(lastBar.volume,0))+'</div></div>'+
+ '<div class="reader"><div class="brief"></div><div class="choices" role="group" aria-label="新手導讀">'+
+ btn('guide','compare','多空對照')+(d.mode==='technical'?'':btn('guide','flow','三大法人'))+btn('guide','help','怎麼看圖')+'</div></div><div class="explainer" hidden></div>'+
  '<div class="grid"><div class="art"><div class="tools"><div class="tabset" role="group" aria-label="圖形">'+
- btn('mode','candle',icon('candle')+'日 K')+btn('mode','line',icon('line')+'走勢')+(d.mode==='technical'?'':btn('mode','wave',icon('wave')+'波浪'))+
+ btn('mode','candle',icon('candle')+'日 K')+btn('mode','line',icon('line')+'收盤線')+(d.mode==='technical'?'':btn('mode','wave',icon('wave')+'波浪'))+
  '</div><div class="period" role="group" aria-label="顯示交易日">'+[20,60,120].map(c=>btn('count',c,c+'日')).join('')+'</div></div>'+
  '<div class="legend"></div><div class="point-read"></div><div class="plot" tabindex="0" role="slider" aria-label="逐日檢視，左右鍵切換，End 回最新"></div>'+
  '<div class="chart-info"><div class="picks" role="group" aria-label="副圖技術指標">'+first.map(m=>btn('metric',m,names[m])).join('')+
@@ -42,6 +58,49 @@ export default function({parentElement:root,data:d}){
  const points=()=>pivots.filter(p=>p.i>=Math.max(0,N-s.count));
  let width=0,layout,raf=0,force=!same;
  const barDate=t=>String(t).replaceAll('-','/').slice(-5);
+ function guide(i) {
+  const b=bars[i], oldBar=bars[i-1], diff=pct(b.close,oldBar?.close), position=pct(b.close,b.ma20);
+  const when=i===last?'最新日 K':'選取日 K';
+  const summary=valid(diff)?(diff===0?'與前日持平':'較前日'+(diff>0?'上漲 ':'下跌 ')+fmt(Math.abs(diff))+'%'):'前一日資料不足';
+  const average=valid(position)?(position===0?'與月線相同':(position>0?'高於':'低於')+'月線 '+fmt(Math.abs(position))+'%'):'月線待核對';
+  $('.brief').innerHTML='<b>'+when+' · '+esc(barDate(b.date))+'</b><span>'+summary+'，'+average+'。</span>';
+  const box=$('.explainer');
+  host.querySelectorAll('[data-guide]').forEach(el=>{
+    const on=s.guide===el.dataset.guide;
+    el.classList.toggle('on',on);el.setAttribute('aria-expanded',String(on));
+  });
+  box.hidden=!s.guide;
+  if(!s.guide)return;
+  let text='';
+  if(s.guide==='compare'){
+   const rules=[['當日漲跌',b.close,oldBar?.close,'前收'],['短期位置',b.close,b.ma5,'5 日均價'],
+    ['中期位置',b.close,b.ma20,'20 日均價'],['長期位置',b.close,b.ma60,'60 日均價']];
+   const validRules=rules.filter(([,v,base])=>valid(v)&&valid(base)&&base>0);
+   const up=validRules.filter(([,v,base])=>v>base).length;
+   const down=validRules.filter(([,v,base])=>v<base).length;
+   const flat=validRules.length-up-down;
+   text='<div class="score"><b class="rise">高於 '+up+' 項</b><span>相同 '+flat+' · 缺值 '+(rules.length-validRules.length)+'</span><b class="fall">低於 '+down+' 項</b></div>'+
+     '<div class="balance"><i style="width:'+25*up+'%"></i><i style="width:'+25*down+'%"></i></div><div class="evidence">'+
+     rules.map(([title,v,base,ref])=>{
+       const n=pct(v,base);
+       return '<div>'+title+'<b class="'+tone(n)+'">'+(valid(n)?sign(n)+'%':'待核對')+'</b><small>'+ref+' '+fmt(base)+'</small></div>';
+     }).join('')+'</div><div class="ex-note">以 '+esc(b.date)+' 的日 K 價格 '+fmt(b.close)+' 比對四個基準。條件彼此相關，數量不代表勝率。</div>';
+  }else if(s.guide==='flow'){
+   const amounts=d.institutions||[], labels=['外陸資','投信','自營商','合計'];
+   const peak=Math.max(1,...amounts.filter(valid).map(Math.abs));
+   text='<b>盤後買賣超 · '+esc(d.inst_day||'日期待核對')+'</b>';
+   if(amounts.some(valid))text+='<div class="evidence">'+labels.map((label,j)=>{
+     const n=amounts[j];
+     return '<div>'+label+'<b class="'+tone(n)+'">'+(valid(n)?sign(n,3):'待核對')+'</b><div class="flowbar"><i style="background:'+(n>0?red:green)+';width:'+(valid(n)?Math.abs(n)/peak*100:0)+'%"></i></div></div>';
+   }).join('')+'</div><div class="ex-note">單位為張。正值是買超，負值是賣超。此為最近取得的證交所日報，不隨日 K 選點改變。</div>';
+   else text+='<div class="ex-note">此標的暫無可核對的上市法人日報。可到「籌碼研究」查看來源與涵蓋範圍。</div>';
+  }else{
+   text='<div class="learn"><div><b>01　看日期</b>上方是最近報價。點圖或用左右鍵，讀取該日的開、高、低、收。</div>'+
+        '<div><b>02　看形狀</b>紅 K 代表收高於開盤，綠 K 代表收低。細線兩端是當天高低點，收盤線連起每日收價。</div>'+
+        '<div><b>03　看變化</b>MA20 是 20 天平均價。下方柱高代表成交量。'+(d.mode==='technical'?'切換副圖可讀指標說明。':'切到波浪，點金色轉折看說明，問號是暫定點。')+'</div></div>';
+  }
+  if(box.innerHTML!==text)box.innerHTML=text;
+ }
  function render(){
   const W=Math.floor(plot.getBoundingClientRect().width);
   if(W<100)return;
@@ -51,7 +110,7 @@ export default function({parentElement:root,data:d}){
   const x=i=>L+(i-a+.5)*step;
   if(selected<a){selected=last;s.date=null}
   const wave=s.mode==='wave', ps=points();
-  const curves=s.metric==='upper'?[['upper',blue,'上軌'],['ma20',gold,'中軌'],['lower',cyan,'下軌']]:[['ma5',gold,'MA5'],['ma20',blue,'MA20'],['ma60','#d2a4ff','MA60']];
+  const curves=s.metric==='upper'?[['upper',blue,'上軌'],['ma20',gold,'中軌'],['lower',cyan,'下軌']]:[['ma5',gold,'MA5'],['ma20',blue,'MA20'],['ma60',(day?'#7144bd':'#d2a4ff'),'MA60']];
   const vals=data.flatMap(b=>[b.low,b.high,...(wave?[]:curves.map(k=>b[k[0]]))]).filter(valid);
   const max=Math.max(...vals),min=Math.min(...vals),range=max-min||max*.02||1;
   const y=v=>B-(v-min+range*.06)/(range*1.12)*(B-T);
@@ -68,13 +127,13 @@ export default function({parentElement:root,data:d}){
   const currentY=y(lastBar.close);
   for(let n=0;n<5;n++){
    const val=min+n*(max-min)/4,yy=y(val);
-   grid+=line(L,yy,R,yy,'#25354a','3 4');
+   grid+=line(L,yy,R,yy,(day?'#dae4f1':'#25354a'),'3 4');
    if(Math.abs(yy-currentY)>17)grid+=txt(W-1,yy+4,fmt(val,max>999?0:2),muted,'end')
   }
   const times=mobile?4:6;
   for(let n=0;n<times;n++){
    const i=a+Math.round((data.length-1)*n/(times-1));
-   grid+=line(x(i),T,x(i),D,'#203047','2 5')+txt(n===0?L:n===times-1?R:x(i),D+18,barDate(bars[i].date),muted,n===0?'start':n===times-1?'end':'middle');
+   grid+=line(x(i),T,x(i),D,(day?'#dfebf7':'#203047'),'2 5')+txt(n===0?L:n===times-1?R:x(i),D+18,barDate(bars[i].date),muted,n===0?'start':n===times-1?'end':'middle');
   }
   if(s.mode==='line'){
    const p=pathFor('close',y);
@@ -83,7 +142,7 @@ export default function({parentElement:root,data:d}){
   }else{
    const w=Math.max(1,Math.min(18,step*.65));
    data.forEach((b,k)=>{
-    const xx=x(k+a),c=b.close>b.open?red:b.close<b.open?green:'#a9bfd6';
+    const xx=x(k+a),c=b.close>b.open?red:b.close<b.open?green:(day?'#718198':'#a9bfd6');
     body+=line(xx,y(b.high),xx,y(b.low),c,'',step>10?1.4:1)+rect(xx-w/2,Math.min(y(b.open),y(b.close)),w,Math.max(1.3,Math.abs(y(b.open)-y(b.close))),c)
    });
    if(wave)body='<g opacity=".51">'+body+'</g>';
@@ -93,7 +152,7 @@ export default function({parentElement:root,data:d}){
    for(const high of [true,false]){
     const key=high?'high':'low',p=high?Math.max(...data.map(b=>b.high)):Math.min(...data.map(b=>b.low)),i=a+data.findIndex(b=>b[key]===p);
     const xx=x(i),yy=y(p),dir=xx>R*.6?-1:1,ty=yy+(high?-13:13);
-    over+=path('M'+xx+' '+yy+'v'+(ty-yy)+'h'+dir*8,muted,1)+txt(xx+11*dir,ty+4,fmt(p),'#e1eefc',dir===1?'start':'end',11);
+    over+=path('M'+xx+' '+yy+'v'+(ty-yy)+'h'+dir*8,muted,1)+txt(xx+11*dir,ty+4,fmt(p),(day?'#233d5c':'#e1eefc'),dir===1?'start':'end',11);
    }
   }else{
    const occupied=[];
@@ -105,14 +164,14 @@ export default function({parentElement:root,data:d}){
     if(occupied.some(z=>Math.abs(z[0]-u)<23&&Math.abs(z[1]-v)<22))v+=p.kind==='H'?-19:19;
     v=Math.min(B+13,Math.max(11,v));
     const crowd=occupied.some(z=>Math.abs(z[0]-u)<21&&Math.abs(z[1]-v)<20);
-    over+='<circle cx="'+xx+'" cy="'+yy+'" r="4" stroke="'+gold+'" stroke-width="2" fill="'+(p.pending?'#0c1728':gold)+'"/>';
+    over+='<circle cx="'+xx+'" cy="'+yy+'" r="4" stroke="'+gold+'" stroke-width="2" fill="'+(p.pending?(day?'#ffffff':'#0c1728'):gold)+'"/>';
     if(!crowd){
      occupied.push([u,v]);
-     over+=rect(u-10,v-10,20,20,p.pending?'#4a3925':gold,10)+txt(u,v+4,tag,p.pending?gold:'#302012','middle',12);
+     over+=rect(u-10,v-10,20,20,p.pending?(day?'#fff4d6':'#4a3925'):gold,10)+txt(u,v+4,tag,p.pending?gold:(day?'#ffffff':'#302012'),'middle',12);
     }
    })
   }
-  over+=line(x(last),currentY,R+3,currentY,cyan,'3 3')+rect(R+2,currentY-10,W-R-2,20,'#17474b',4)+txt(W-3,currentY+4,fmt(lastBar.close,max>9999?0:2),cyan,'end',11);
+  over+=line(x(last),currentY,R+3,currentY,cyan,'3 3')+rect(R+2,currentY-10,W-R-2,20,(day?'#d8f7ed':'#17474b'),4)+txt(W-3,currentY+4,fmt(lastBar.close,max>9999?0:2),cyan,'end',11);
   const m=s.metric,keys=m==='k'?['k','d']:m==='osc'?['osc','dif','macd']:m==='upper'?['upper','lower','close']:[m];
   const vv=data.flatMap(b=>keys.map(k=>b[k])).filter(valid);
   const isBars=['volume','flow','osc'].includes(m);
@@ -122,7 +181,7 @@ export default function({parentElement:root,data:d}){
   const gy=n=>D-(n-low)/(high-low||1)*(D-V);
   if(vv.length&&data.some(b=>valid(b[m]))){
    const compact=n=>Math.abs(n)>=1e6?fmt(n/1e6,1)+'M':Math.abs(n)>=1e4?fmt(n/1000,1)+'k':fmt(n,Math.abs(n)>99?0:2);
-   sub+=line(L,V,R,V,'#30425a')+line(L,D,R,D,'#30425a')+txt(W,V+6,compact(high),muted,'end')+txt(W,D,compact(low),muted,'end');
+   sub+=line(L,V,R,V,(day?'#d6e1f2':'#30425a'))+line(L,D,R,D,(day?'#d6e1f2':'#30425a'))+txt(W,V+6,compact(high),muted,'end')+txt(W,D,compact(low),muted,'end');
    if(isBars){
     sub+=line(L,gy(0),R,gy(0),'#55647a');
     data.forEach((b,k)=>{const h=b[m],c=(m==='volume'?b.close-b.open:h)>=0?red:green,w=Math.min(17,Math.max(1,step*.64));
@@ -142,7 +201,7 @@ export default function({parentElement:root,data:d}){
   });
   const more=$('select');more.value=first.includes(m)?'':m;more.classList.toggle('active',!!more.value);
   $('.waves').innerHTML=wave?(ps.length?'<div class="wave-list" role="group" aria-label="波浪轉折點">'+ps.slice(-8).map((p,j)=>'<button class="'+(p.pending?'pending':'')+'" data-pivot="'+p.i+'" aria-label="'+esc(bars[p.i].date)+' '+(p.kind==='H'?'高點':'低點')+'">'+esc(p.label||barDate(bars[p.i].date))+(p.pending?' ?':'')+'</button>').join('')+'</div>':'<div class="flag">'+esc(d.reason||'這段期間沒有轉折，請切換較長區間。')+'</div>'):'';
-  $('.extra').textContent=wave?'實線為歷史轉折，虛線與 ? 為暫定點，後續資料可能改變。':'紅棒收高於開盤，綠棒收低於開盤。漲跌幅以昨收為準。';
+  $('.extra').textContent=wave?'實線為歷史轉折，虛線與 ? 為暫定點，後續資料可能改變。':s.mode==='line'?'連線表示各交易日的收盤價格。':'紅棒收高於開盤，綠棒收低於開盤。漲跌幅以昨收為準。';
   inspect(selected);
  }
  function inspect(i,mark=false){
@@ -150,11 +209,12 @@ export default function({parentElement:root,data:d}){
   const {a,x,y,D,B,V,L,R,T,step,txt,line,rect,W,ps,curves,wave}=layout;
   selected=Math.min(last,Math.max(a,i));i=selected;
   if(mark)s.date=i===last?null:bars[i].date;
+  guide(i);
   const b=bars[i],pre=bars[i-1],pivot=wave&&ps.find(p=>p.i===i);
   const xx=x(i),yy=y(pivot?pivot.value:b.close);
   plot.setAttribute('aria-valuenow',i+1);
   plot.setAttribute('aria-valuetext',b.date+' 收盤 '+fmt(b.close));
-  $('.cross').innerHTML=line(xx,T-5,xx,D,'#cae8fa','3 3')+line(L,yy,R,yy,'#afccdf','2 5')+
+  $('.cross').innerHTML=line(xx,T-5,xx,D,(day?'#3261a6':'#cae8fa'),'3 3')+line(L,yy,R,yy,(day?'#5f7a9e':'#afccdf'),'2 5')+
    '<circle cx="'+xx+'" cy="'+yy+'" r="8" fill="#69e8d62e"/><circle cx="'+xx+'" cy="'+yy+'" r="4.5" stroke="#112236" stroke-width="2" fill="'+(pivot?gold:cyan)+'"/>'+
    txt(L,B+28,names[s.metric]+'   '+fmt(b[s.metric],s.metric==='volume'?0:2)+(s.metric==='volume'?' '+d.unit:''),cyan,'start',12);
   $('.legend').innerHTML=wave?'<b class="warm">'+esc(d.wave||'波浪轉折')+'</b><span>轉折門檻 '+(d.threshold?fmt(d.threshold,1)+'%':'待確認')+'</span>':
@@ -220,6 +280,15 @@ export default function({parentElement:root,data:d}){
  };
  host.onclick=e=>{
   const el=e.target.closest('button');if(!el||el.disabled||!layout)return;
+  if(el.dataset.jump){
+   plot.focus({preventScroll:true});
+   host.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+   return
+  }
+  if(el.dataset.guide){
+   s.guide=s.guide===el.dataset.guide?null:el.dataset.guide;
+   guide(selected);return
+  }
   const {step,pivot,mode,count,metric}=el.dataset;
   if(step!==undefined){
    let target=+step?selected+(+step):last;
