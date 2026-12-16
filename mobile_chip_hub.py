@@ -2368,6 +2368,8 @@ def parse_portfolio_rows(frame: pd.DataFrame | None) -> tuple[list[dict[str, Any
             problems.append(f"第 {i} 列代號「{str(raw_code)[:12]}」無效或屬隔離標的")
             continue
         try:
+            if isinstance(raw_shares, bool):
+                raise ValueError
             shares_f = float(raw_shares)
             if not np.isfinite(shares_f) or shares_f <= 0 or shares_f != int(shares_f) or shares_f > 1e9:
                 raise ValueError
@@ -2378,6 +2380,8 @@ def parse_portfolio_rows(frame: pd.DataFrame | None) -> tuple[list[dict[str, Any
         cost: float | None = None
         if raw_cost is not None and not (isinstance(raw_cost, float) and np.isnan(raw_cost)) and str(raw_cost).strip():
             try:
+                if isinstance(raw_cost, bool):
+                    raise ValueError
                 cost = float(raw_cost)
                 if not np.isfinite(cost) or cost <= 0 or cost > 1e7:
                     raise ValueError
@@ -2405,7 +2409,8 @@ def portfolio_quote(code: str, fetch_fn: Callable[[str], dict | None], stock_nam
     sym = _to_yf_ticker(code, stock_names)
     name = stock_names.get(sym) or stock_names.get(code) or code
     live = _checked_live(fetch_fn, sym)
-    if (live and live.get("is_trading") is True and live.get("date_str") == now.strftime("%Y%m%d")):
+    if (live and live.get("is_trading") is True and live.get("date_str") == now.strftime("%Y%m%d")
+            and regular_trade(live, now)):
         try:
             prev = float(live.get("yesterday_close") or 0)
             px = float(live["match_price"])
@@ -2441,7 +2446,7 @@ def _fetch_benchmark() -> dict[str, Any]:
 
 
 def compute_portfolio_pulse(rows: list[dict[str, Any]], bench_pct: float | None = None) -> dict[str, Any]:
-    """彙總今日損益、漲跌家數、集中度與影響排行。無價格的持股不計入合計，另列待核對。"""
+    """彙總今日損益、漲跌家數、集中度（含 HHI）與影響排行。無價格的持股不計入合計，另列待核對。"""
     priced, pending = [], []
     for r in rows:
         px, prev, sh = r.get("price"), r.get("prev"), r.get("shares", 0)
@@ -2452,6 +2457,7 @@ def compute_portfolio_pulse(rows: list[dict[str, Any]], bench_pct: float | None 
         cost = r.get("cost")
         priced.append({**r, "day_pnl": pnl, "day_pct": (px / prev - 1.0) * 100.0,
                        "value": px * sh, "prev_value": prev * sh,
+                       "cost_val": cost * sh if cost else None,
                        "unreal": (px - cost) * sh if cost else None,
                        "ret_pct": (px / cost - 1.0) * 100.0 if cost else None})
     value = sum(p["value"] for p in priced)
@@ -2459,6 +2465,7 @@ def compute_portfolio_pulse(rows: list[dict[str, Any]], bench_pct: float | None 
     day_pnl = sum(p["day_pnl"] for p in priced)
     for p in priced:
         p["weight"] = p["value"] / value * 100.0 if value > 0 else 0.0
+    hhi = sum(p["weight"] ** 2 for p in priced) if priced else None
     move = sum(abs(p["day_pnl"]) for p in priced)
     for p in priced:
         p["share"] = abs(p["day_pnl"]) / move * 100.0 if move > 0 else 0.0
@@ -2467,6 +2474,9 @@ def compute_portfolio_pulse(rows: list[dict[str, Any]], bench_pct: float | None 
     down = sum(1 for p in priced if p["day_pnl"] < -eps)
     day_pct = day_pnl / prev_value * 100.0 if prev_value > 0 else None
     cost_rows = [p for p in priced if p.get("unreal") is not None]
+    unreal_total = sum(p["unreal"] for p in cost_rows) if cost_rows else None
+    cost_total = sum(p["cost_val"] for p in cost_rows) if cost_rows else None
+    unreal_pct = (unreal_total / cost_total * 100.0) if (unreal_total is not None and cost_total and cost_total > 0) else None
     days = sorted({p.get("day") for p in priced if p.get("day")})
     return {
         "rows": sorted(priced, key=lambda p: -abs(p["day_pnl"])),
@@ -2476,7 +2486,10 @@ def compute_portfolio_pulse(rows: list[dict[str, Any]], bench_pct: float | None 
         "down_ratio": down / len(priced) * 100.0 if priced else None,
         "bench_pct": bench_pct,
         "vs_bench": (day_pct - bench_pct) if (day_pct is not None and bench_pct is not None) else None,
-        "unreal": sum(p["unreal"] for p in cost_rows) if cost_rows else None,
+        "unreal": unreal_total,
+        "cost_total": cost_total,
+        "unreal_pct": unreal_pct,
+        "hhi": hhi,
         "top_weight": max(priced, key=lambda p: p["weight"]) if priced else None,
         "days": days,
     }
@@ -2540,7 +2553,7 @@ def _pf_ring(pulse: dict[str, Any], c: dict[str, str]) -> str:
             f'<text x="64" y="86" text-anchor="middle" font-size="12" fill="{c["sub"]}">持股下跌</text></svg>')
 
 
-def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any]) -> None:
+def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any], focus: str = "全部總覽") -> None:
     c = _pf_palette()
     sign = lambda v: c["up"] if v > 0 else (c["down"] if v < 0 else c["sub"])  # noqa: E731
     pnl, pct = pulse["day_pnl"], pulse["day_pct"]
@@ -2548,11 +2561,16 @@ def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any]) -> Non
     if pulse["vs_bench"] is not None:
         rel = "領先" if pulse["vs_bench"] > 0 else ("落後" if pulse["vs_bench"] < 0 else "持平")
         bench_big = f"{rel} {abs(pulse['vs_bench']):.2f}%"
-        bench_sub = f"比大盤・加權 {pulse['bench_pct']:+.2f}%（{escape(str(bench.get('day') or ''))}）"
     else:
-        bench_big, bench_sub = "★待核對", "比大盤・加權指數未取得"
+        bench_big = "★待核對"
     unreal = pulse["unreal"]
-    unreal_s = f"{unreal:+,.0f}" if unreal is not None else "未填成本"
+    unreal_pct = pulse.get("unreal_pct")
+    if unreal is not None and unreal_pct is not None:
+        unreal_s = f"{unreal:+,.0f} ({unreal_pct:+.1f}%)"
+    elif unreal is not None:
+        unreal_s = f"{unreal:+,.0f}"
+    else:
+        unreal_s = "未填成本"
     srcs = sorted({str(r.get("source", "")).split(" ")[0] for r in pulse["rows"]} - {""})
     times = sorted({str(r.get("source", "")) for r in pulse["rows"]})
     stamp = "、".join(times[:2]) + ("…" if len(times) > 2 else "")
@@ -2561,12 +2579,12 @@ def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any]) -> Non
     cell = lambda label, val, col: (  # noqa: E731
         f'<div style="min-width:0;"><div style="font-size:0.72rem;color:{c["sub"]};white-space:nowrap;'
         f'overflow:hidden;text-overflow:ellipsis;">{label}</div>'
-        f'<div style="font-size:0.98rem;font-weight:800;color:{col};font-variant-numeric:tabular-nums;'
-        f'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{val}</div></div>')
+        f'<div style="font-size:0.94rem;font-weight:800;color:{col};font-variant-numeric:tabular-nums;'
+        f'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="{escape(str(val))}">{val}</div></div>')
     unreal_col = sign(unreal) if unreal is not None else c["sub"]
     bench_col = c["txt"] if pulse["vs_bench"] is not None else c["sub"]
     st.markdown(
-        f'<div class="v11-card">'
+        f'<div class="v11-card" role="region" aria-label="今日損益總覽">'
         f'<div style="display:flex;gap:10px;align-items:center;">'
         f'<div style="flex:1 1 auto;min-width:0;">'
         f'<div style="font-size:0.8rem;color:{c["sub"]};">今日損益（{pulse["count"]} 檔）</div>'
@@ -2590,13 +2608,17 @@ def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any]) -> Non
         f'</div>',
         unsafe_allow_html=True,
     )
-    lines = "".join(f"<li>{escape(s)}</li>" for s in portfolio_summary_text(pulse))
-    st.markdown(f'<div class="v11-card"><div class="v11-card-hdr"><span>📝 今天帳上發生了什麼</span></div>'
-                f'<ul style="margin:0;padding-left:1.05rem;font-size:0.88rem;line-height:1.55;color:{c["txt"]};">{lines}</ul></div>',
-                unsafe_allow_html=True)
+    if focus == "全部總覽":
+        lines = "".join(f"<li>{escape(s)}</li>" for s in portfolio_summary_text(pulse))
+        st.markdown(
+            f'<div class="v11-card" role="region" aria-label="今天帳上發生了什麼" aria-live="polite">'
+            f'<div class="v11-card-hdr"><span>📝 今天帳上發生了什麼</span></div>'
+            f'<ul style="margin:0;padding-left:1.05rem;font-size:0.88rem;line-height:1.55;color:{c["txt"]};">{lines}</ul></div>',
+            unsafe_allow_html=True,
+        )
 
     rows = pulse["rows"][:10]
-    if rows:
+    if rows and focus in ("全部總覽", "影響排行"):
         peak = max(abs(r["day_pnl"]) for r in rows) or 1.0
         bars = []
         for r in rows:
@@ -2604,26 +2626,59 @@ def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any]) -> Non
             left = 50.0 - w if r["day_pnl"] < 0 else 50.0
             tip = escape(f"{r['name']} {r['code']}｜今日 {r['day_pct']:+.2f}%｜損益 {r['day_pnl']:+,.0f}｜占變動 {r['share']:.0f}%｜{r.get('source', '')}")
             bars.append(
-                f'<div title="{tip}" style="display:grid;grid-template-columns:minmax(0,5.5em) 1fr auto;gap:8px;align-items:center;padding:5px 0;">'
+                f'<div title="{tip}" aria-label="{tip}" style="display:grid;grid-template-columns:minmax(0,5.5em) 1fr auto;gap:8px;align-items:center;padding:5px 0;">'
                 f'<span style="font-size:0.84rem;font-weight:700;color:{c["txt"]};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{escape(r["name"])}</span>'
                 f'<span style="position:relative;height:12px;border-left:0;">'
                 f'<span style="position:absolute;left:50%;top:-3px;bottom:-3px;border-left:1px solid {c["sub"]};"></span>'
                 f'<span style="position:absolute;left:{left:.1f}%;width:{max(w, 0.8):.1f}%;top:0;bottom:0;background:{sign(r["day_pnl"])};'
                 f'border-radius:{"4px 0 0 4px" if r["day_pnl"] < 0 else "0 4px 4px 0"};"></span></span>'
                 f'<span style="font-size:0.82rem;font-weight:700;color:{c["txt"]};font-variant-numeric:tabular-nums;">{r["day_pnl"]:+,.0f}</span></div>')
-        st.markdown(f'<div class="v11-card"><div class="v11-card-hdr"><span>⚖️ 今日影響排行（左跌右漲）</span>'
-                    f'<span class="v11-sub-badge">依金額</span></div>{"".join(bars)}</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="v11-card" role="region" aria-label="今日影響排行">'
+            f'<div class="v11-card-hdr"><span>⚖️ 今日影響排行（左跌右漲）</span>'
+            f'<span class="v11-sub-badge">依金額</span></div>{"".join(bars)}</div>',
+            unsafe_allow_html=True,
+        )
 
+    if rows and focus in ("全部總覽", "集中度"):
         conc = sorted(pulse["rows"], key=lambda r: -r["weight"])[:10]
+        hhi = pulse.get("hhi")
+        if hhi is not None:
+            hhi_tier = "高度集中" if hhi >= 2500 else ("中度集中" if hhi >= 1500 else "相對分散")
+            hhi_badge = f'<span class="v11-sub-badge">HHI {hhi:,.0f} · {hhi_tier}</span>'
+        else:
+            hhi_badge = ""
         cbars = "".join(
             f'<div title="{escape(r["name"])} 市值 {r["value"]:,.0f}" style="display:grid;grid-template-columns:minmax(0,5.5em) 1fr 3.4em;gap:8px;align-items:center;padding:4px 0;">'
             f'<span style="font-size:0.84rem;color:{c["txt"]};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{escape(r["name"])}</span>'
-            f'<span style="height:10px;background:{c["track"]};border-radius:4px;overflow:hidden;">'
+            f'<span role="progressbar" aria-label="{escape(r["name"])} 市值占比" aria-valuenow="{r["weight"]:.1f}" aria-valuemin="0" aria-valuemax="100" '
+            f'style="height:10px;background:{c["track"]};border-radius:4px;overflow:hidden;">'
             f'<span style="display:block;height:100%;width:{r["weight"]:.1f}%;background:{c["accent"]};border-radius:0 4px 4px 0;"></span></span>'
             f'<span style="font-size:0.82rem;text-align:right;color:{c["txt"]};font-variant-numeric:tabular-nums;">{r["weight"]:.1f}%</span></div>'
             for r in conc)
-        st.markdown(f'<div class="v11-card"><div class="v11-card-hdr"><span>🎯 持股集中度（市值占比）</span></div>{cbars}</div>',
-                    unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="v11-card" role="region" aria-label="持股集中度">'
+            f'<div class="v11-card-hdr"><span>🎯 持股集中度（市值占比）</span>{hhi_badge}</div>{cbars}</div>',
+            unsafe_allow_html=True,
+        )
+
+    if rows and focus == "未實現賺賠":
+        cost_items = [r for r in sorted(pulse["rows"], key=lambda x: -(x.get("unreal") or 0.0)) if r.get("unreal") is not None]
+        if cost_items:
+            u_rows = "".join(
+                f'<div style="display:grid;grid-template-columns:minmax(0,5.5em) 1fr auto;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid {c["line"]};">'
+                f'<span style="font-size:0.84rem;font-weight:700;color:{c["txt"]};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{escape(r["name"])}</span>'
+                f'<span style="font-size:0.76rem;color:{c["sub"]};font-variant-numeric:tabular-nums;">成本 {r["cost"]:,.2f} → 現價 {r["price"]:,.2f}</span>'
+                f'<span style="font-size:0.82rem;font-weight:700;color:{sign(r["unreal"])};font-variant-numeric:tabular-nums;">{r["unreal"]:+,.0f} ({r["ret_pct"]:+.1f}%)</span></div>'
+                for r in cost_items[:10]
+            )
+            st.markdown(
+                f'<div class="v11-card" role="region" aria-label="未實現賺賠明細">'
+                f'<div class="v11-card-hdr"><span>💰 未實現賺賠（未計稅費與股利）</span></div>{u_rows}</div>',
+                unsafe_allow_html=True,
+            )
+        else:
+            st.info("目前尚未填入「成本均價」，請於下方「編輯持股」補填成本均價後檢視未實現賺賠。")
 
 
 def render_portfolio_page(fetch_fn: Callable[[str], dict | None], stock_names: dict[str, str]) -> None:
@@ -2635,16 +2690,35 @@ def render_portfolio_page(fetch_fn: Callable[[str], dict | None], stock_names: d
     has_rows = bool(parse_portfolio_rows(base)[0])
     with st.expander(f"✏️ 編輯持股（{len(parse_portfolio_rows(base)[0])} 檔）", expanded=not has_rows):
         st.caption("1 張 = 1000 股，零股照實填；成本均價選填。資料只留在這次瀏覽，不連券商、不寫帳本，關閉頁面即清除。")
+        c_demo, c_clr = st.columns(2)
+        with c_demo:
+            if st.button("🧪 載入合成示範持股", use_container_width=True, key="pf_load_demo"):
+                st.session_state["pf_table"] = pd.DataFrame(
+                    [["2330", 10000.0, 1500.0], ["2317", 10000.0, 180.0], ["0050", 5000.0, 175.0]],
+                    columns=PF_COLUMNS,
+                )
+                st.rerun()
+        with c_clr:
+            if st.button("🗑️ 清空持股", use_container_width=True, key="pf_clear_rows"):
+                st.session_state["pf_table"] = pd.DataFrame(
+                    {"代號": pd.Series(dtype="string"), "股數": pd.Series(dtype="float"),
+                     "成本均價": pd.Series(dtype="float")}
+                )
+                st.rerun()
         up = st.file_uploader("載入持股 CSV（欄位依序：代號、股數、成本均價）", type=["csv"], key="pf_upload")
         if up is not None:
-            try:
-                loaded = pd.read_csv(up, dtype={"代號": str}, nrows=PF_MAX_ROWS + 1)
-                if list(loaded.columns[:3]) == PF_COLUMNS:
-                    base = loaded[PF_COLUMNS]
-                else:
-                    st.warning("CSV 欄位需依序為：代號、股數、成本均價")
-            except Exception:
-                st.warning("無法讀取這個 CSV，請確認為 UTF-8 文字檔")
+            if getattr(up, "size", 0) > 2_000_000:
+                st.warning("檔案超過 2 MB 上限。")
+            else:
+                try:
+                    loaded = pd.read_csv(up, dtype={"代號": str}, encoding="utf-8-sig", nrows=PF_MAX_ROWS + 1)
+                    loaded.columns = [str(col).strip() for col in loaded.columns]
+                    if list(loaded.columns[:3]) == PF_COLUMNS:
+                        base = loaded[PF_COLUMNS]
+                    else:
+                        st.warning("CSV 欄位需依序為：代號、股數、成本均價")
+                except Exception:
+                    st.warning("無法讀取這個 CSV，請確認為 UTF-8 文字檔")
         edited = st.data_editor(
             base, key="pf_editor", num_rows="dynamic", hide_index=True, use_container_width=True,
             column_config={
@@ -2661,15 +2735,18 @@ def render_portfolio_page(fetch_fn: Callable[[str], dict | None], stock_names: d
         for p in problems:
             st.warning(p)
         if not holdings:
-            st.info("在下方「編輯持股」輸入代號與股數，這裡會顯示今日損益、漲跌檔數、與大盤比較、影響排行和集中度。")
+            st.info("在下方「編輯持股」輸入代號與股數（或點「載入合成示範持股」），這裡會顯示今日損益、漲跌檔數、與大盤比較、影響排行和集中度。")
             return
+        focus = _safe_segmented_control(
+            "檢視焦點", ["全部總覽", "影響排行", "集中度", "未實現賺賠"], default="全部總覽", key="pf_view_tab"
+        )
         now = datetime.now(TAIPEI_TZ)
         with ThreadPoolExecutor(max_workers=5) as ex:
             quotes = list(ex.map(lambda h: portfolio_quote(h["code"], fetch_fn, stock_names, now), holdings))
         rows = [{**h, **q} for h, q in zip(holdings, quotes)]
         bench = _fetch_benchmark()
         pulse = compute_portfolio_pulse(rows, bench.get("pct"))
-        _render_portfolio_pulse(pulse, bench)
+        _render_portfolio_pulse(pulse, bench, focus=focus)
         detail = pd.DataFrame([{
             "代號": r["code"], "名稱": r["name"], "股數": r["shares"], "現價": r["price"], "前一收": r["prev"],
             "今日%": round(r["day_pct"], 2), "今日損益": round(r["day_pnl"]), "市值": round(r["value"]),
@@ -2681,7 +2758,7 @@ def render_portfolio_page(fetch_fn: Callable[[str], dict | None], stock_names: d
                                        for r in pulse["pending"]])
         with st.expander("📋 逐檔明細", expanded=False):
             st.dataframe(detail, hide_index=True, use_container_width=True)
-        st.caption("損益只用實際成交價或日線收盤，買一、賣一等參考價不計入。僅供研究，非投資建議。")
+        st.caption("損益只用實際成交價或日線收盤，買一、賣一等參考價不計入。未實現損益未計稅費與股利。僅供研究，非投資建議。")
 
 
 # ==============================================================================
