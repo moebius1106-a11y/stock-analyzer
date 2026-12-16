@@ -1,0 +1,239 @@
+export default function({parentElement:root,data:d}){
+ const bars=d.bars,N=bars.length,last=N-1, pivots=d.pivots;
+ const esc=x=>String(x??'').replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]));
+ const valid=Number.isFinite, fmt=(v,n=2)=>valid(v)?v.toLocaleString('en-US',{minimumFractionDigits:n,maximumFractionDigits:n}):'—';
+ const sign=(x,n=2)=>valid(x)?(x>0?'+':'')+fmt(x,n):'—';
+ const pct=(a,b)=>valid(a)&&b>0?100*(a-b)/b:null;
+ const tone=x=>x>0?'rise':x<0?'fall':'';
+ const red='#ff7c83',green='#42dca0',cyan='#69e8d6',gold='#ffcb6b',blue='#77b5ff',muted='#9db3ca';
+ const old=root.__desk;
+ const same=old?.symbol===d.symbol&&old.init===d.mode;
+ const s=same?old:{symbol:d.symbol,init:d.mode,mode:d.mode==='technical'?'candle':d.mode,count:d.mode==='wave'?120:60,metric:'volume',date:null};
+ root.__desk=s;
+ const choice=bars.findIndex(b=>b.date===s.date);
+ let selected=choice<0?last:choice;
+ const names={volume:'成交量',osc:'MACD',rsi:'RSI',k:'KD',atr:'ATR',adx:'ADX',cci:'CCI',obv:'OBV',mfi:'MFI',flow:'價量淨流',upper:'布林帶'};
+ const metrics=Object.keys(names),first=metrics.slice(0,4);
+ const icons={candle:'<path d="M6 2v5m0 10v5M3 7h6v10H3zM17 2v3m0 8v9M14 5h6v8h-6z"/>',wave:'<path d="m2 18 6-11 5 7 6-10 3 4"/>',line:'<path d="m2 17 6-5 4 3 9-11M15 4h6v6"/>'};
+ const icon=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">'+icons[k]+'</svg>';
+ const btn=(act,k,text,title='')=>'<button type="button" data-'+act+'="'+k+'"'+(title?' aria-label="'+title+'"':'')+'>'+text+'</button>';
+ const lastBar=bars[last], q=valid(d.price)?d.price:lastBar.close;
+ const change=valid(d.price)?d.pct:pct(q,bars[last-1]?.close);
+ const prevPrice=s.prev;s.prev=q;
+ const code=d.symbol.replace(/\.TWO?$/,'');
+ const fact=(a,b)=>'<div class="fact"><span>'+a+'</span><b>'+b+'</b></div>';
+ const host=document.createElement('section');
+ host.className='tw';host.setAttribute('aria-label','技術圖表與逐點解讀');
+ host.innerHTML='<div class="top"><div><div class="brand">'+esc(d.name)+(code?'<span class="code">'+esc(code)+'</span>':'')+'</div><div class="feed"><i class="'+(d.note.includes('盤中')?'hot':'')+'"></i>'+esc(d.status||d.note)+'</div></div>'+
+ '<div class="quote '+(valid(prevPrice)&&prevPrice!==q?'changed':'')+'"><b>'+fmt(q)+'</b><span class="'+tone(change)+'">'+(valid(change)?(change>0?'▲ ':change<0?'▼ ':'＝ ')+sign(change)+'%':'待核對')+'</span></div>'+
+ '<div class="facts">'+fact('日 K',esc(lastBar.date).slice(-5))+fact('最高',fmt(lastBar.high))+fact('最低',fmt(lastBar.low))+fact('成交'+d.unit,fmt(lastBar.volume,0))+'</div></div>'+
+ '<div class="grid"><div class="art"><div class="tools"><div class="tabset" role="group" aria-label="圖形">'+
+ btn('mode','candle',icon('candle')+'日 K')+btn('mode','line',icon('line')+'走勢')+(d.mode==='technical'?'':btn('mode','wave',icon('wave')+'波浪'))+
+ '</div><div class="period" role="group" aria-label="顯示交易日">'+[20,60,120].map(c=>btn('count',c,c+'日')).join('')+'</div></div>'+
+ '<div class="legend"></div><div class="point-read"></div><div class="plot" tabindex="0" role="slider" aria-label="逐日檢視，左右鍵切換，End 回最新"></div>'+
+ '<div class="chart-info"><div class="picks" role="group" aria-label="副圖技術指標">'+first.map(m=>btn('metric',m,names[m])).join('')+
+ '<select aria-label="更多技術指標"><option value="" disabled>更多指標</option>'+metrics.slice(4).map(m=>'<option value="'+m+'">'+names[m]+'</option>').join('')+'</select></div><span class="guide">點圖或左右滑動查看</span></div>'+
+ '<div class="waves"></div></div><div class="side"><div class="side-head"></div><div class="ohlc"></div><div class="interp" aria-live="polite"></div><div class="detail"></div>'+
+ '<div class="step">'+btn('step',-1,'‹ 前一筆')+'<button type="button" class="reset" data-step="0">回到最新</button>'+btn('step',1,'後一筆 ›')+'</div></div></div>'+
+ '<div class="below"><span>'+esc(d.note)+'　·　'+esc(d.feed||'點選圖中任一交易日')+'</span><span class="extra"></span></div>';
+ const previous=root.querySelector('section.tw');
+ if(previous)previous.replaceWith(host);else root.appendChild(host);
+ const $=q=>host.querySelector(q), plot=$('.plot');
+ const points=()=>pivots.filter(p=>p.i>=Math.max(0,N-s.count));
+ let width=0,layout,raf=0,force=!same;
+ const barDate=t=>String(t).replaceAll('-','/').slice(-5);
+ function render(){
+  const W=Math.floor(plot.getBoundingClientRect().width);
+  if(W<100)return;
+  width=W;
+  const mobile=W<540, L=5,R=W-(mobile?53:63),T=30,B=mobile?204:249,V=B+38,D=V+(mobile?65:81),H=D+26;
+  const a=Math.max(0,N-s.count), data=bars.slice(a),step=(R-L)/data.length;
+  const x=i=>L+(i-a+.5)*step;
+  if(selected<a){selected=last;s.date=null}
+  const wave=s.mode==='wave', ps=points();
+  const curves=s.metric==='upper'?[['upper',blue,'上軌'],['ma20',gold,'中軌'],['lower',cyan,'下軌']]:[['ma5',gold,'MA5'],['ma20',blue,'MA20'],['ma60','#d2a4ff','MA60']];
+  const vals=data.flatMap(b=>[b.low,b.high,...(wave?[]:curves.map(k=>b[k[0]]))]).filter(valid);
+  const max=Math.max(...vals),min=Math.min(...vals),range=max-min||max*.02||1;
+  const y=v=>B-(v-min+range*.06)/(range*1.12)*(B-T);
+  const txt=(u,v,t,color=muted,anchor='start',sz=11)=>'<text x="'+u+'" y="'+v+'" fill="'+color+'" text-anchor="'+anchor+'" font-size="'+sz+'">'+esc(t)+'</text>';
+  const rect=(u,v,w,h,fill,r=0)=>'<rect x="'+u+'" y="'+v+'" width="'+w+'" height="'+h+'" rx="'+r+'" fill="'+fill+'"/>';
+  const line=(x1,y1,x2,y2,stroke,dash='',w=1)=>'<line x1="'+x1+'" x2="'+x2+'" y1="'+y1+'" y2="'+y2+'" stroke="'+stroke+'" stroke-width="'+w+'" stroke-dasharray="'+dash+'"/>';
+  function pathFor(key,f){
+   let gap=true,result='';
+   data.forEach((b,k)=>{if(valid(b[key])){result+=(gap?'M':'L')+x(a+k).toFixed(2)+' '+f(b[key]).toFixed(2);gap=false}else gap=true});
+   return result
+  }
+  const path=(v,col,w=1.6,fill='none')=>'<path d="'+v+'" stroke="'+col+'" fill="'+fill+'" stroke-width="'+w+'" stroke-linejoin="round" stroke-linecap="round"/>';
+  let grid='',body='',over='',sub='';
+  const currentY=y(lastBar.close);
+  for(let n=0;n<5;n++){
+   const val=min+n*(max-min)/4,yy=y(val);
+   grid+=line(L,yy,R,yy,'#25354a','3 4');
+   if(Math.abs(yy-currentY)>17)grid+=txt(W-1,yy+4,fmt(val,max>999?0:2),muted,'end')
+  }
+  const times=mobile?4:6;
+  for(let n=0;n<times;n++){
+   const i=a+Math.round((data.length-1)*n/(times-1));
+   grid+=line(x(i),T,x(i),D,'#203047','2 5')+txt(n===0?L:n===times-1?R:x(i),D+18,barDate(bars[i].date),muted,n===0?'start':n===times-1?'end':'middle');
+  }
+  if(s.mode==='line'){
+   const p=pathFor('close',y);
+   body+='<defs><linearGradient id="shade" x1="0" x2="0" y1="0" y2="1"><stop stop-color="'+cyan+'" stop-opacity=".29"/><stop offset="100%" stop-color="'+cyan+'" stop-opacity=".01"/></linearGradient></defs>'+
+         path(p+'L'+x(last)+' '+B+'L'+x(a)+' '+B+'Z','none',0,'url(#shade)')+path(p,cyan,2.3)
+  }else{
+   const w=Math.max(1,Math.min(18,step*.65));
+   data.forEach((b,k)=>{
+    const xx=x(k+a),c=b.close>b.open?red:b.close<b.open?green:'#a9bfd6';
+    body+=line(xx,y(b.high),xx,y(b.low),c,'',step>10?1.4:1)+rect(xx-w/2,Math.min(y(b.open),y(b.close)),w,Math.max(1.3,Math.abs(y(b.open)-y(b.close))),c)
+   });
+   if(wave)body='<g opacity=".51">'+body+'</g>';
+  }
+  if(!wave){
+   for(const [key,color] of curves)body+=path(pathFor(key,y),color,1.45);
+   for(const high of [true,false]){
+    const key=high?'high':'low',p=high?Math.max(...data.map(b=>b.high)):Math.min(...data.map(b=>b.low)),i=a+data.findIndex(b=>b[key]===p);
+    const xx=x(i),yy=y(p),dir=xx>R*.6?-1:1,ty=yy+(high?-13:13);
+    over+=path('M'+xx+' '+yy+'v'+(ty-yy)+'h'+dir*8,muted,1)+txt(xx+11*dir,ty+4,fmt(p),'#e1eefc',dir===1?'start':'end',11);
+   }
+  }else{
+   const occupied=[];
+   ps.forEach((p,k)=>{
+    const xx=x(p.i),yy=y(p.value),prev=ps[k-1];
+    if(prev)over+=line(x(prev.i),y(prev.value),xx,yy,gold,p.pending?'5 4':'',2.25);
+    const tag=p.label||(p.kind==='H'?'高':'低'), u=Math.max(L+10,Math.min(R-10,xx));
+    let v=yy+(p.kind==='H'?-17:17);
+    if(occupied.some(z=>Math.abs(z[0]-u)<23&&Math.abs(z[1]-v)<22))v+=p.kind==='H'?-19:19;
+    v=Math.min(B+13,Math.max(11,v));
+    const crowd=occupied.some(z=>Math.abs(z[0]-u)<21&&Math.abs(z[1]-v)<20);
+    over+='<circle cx="'+xx+'" cy="'+yy+'" r="4" stroke="'+gold+'" stroke-width="2" fill="'+(p.pending?'#0c1728':gold)+'"/>';
+    if(!crowd){
+     occupied.push([u,v]);
+     over+=rect(u-10,v-10,20,20,p.pending?'#4a3925':gold,10)+txt(u,v+4,tag,p.pending?gold:'#302012','middle',12);
+    }
+   })
+  }
+  over+=line(x(last),currentY,R+3,currentY,cyan,'3 3')+rect(R+2,currentY-10,W-R-2,20,'#17474b',4)+txt(W-3,currentY+4,fmt(lastBar.close,max>9999?0:2),cyan,'end',11);
+  const m=s.metric,keys=m==='k'?['k','d']:m==='osc'?['osc','dif','macd']:m==='upper'?['upper','lower','close']:[m];
+  const vv=data.flatMap(b=>keys.map(k=>b[k])).filter(valid);
+  const isBars=['volume','flow','osc'].includes(m);
+  if(isBars)vv.push(0);
+  if(['rsi','k','mfi','adx'].includes(m))vv.push(0,100);
+  const low=Math.min(...vv),high=Math.max(...vv);
+  const gy=n=>D-(n-low)/(high-low||1)*(D-V);
+  if(vv.length&&data.some(b=>valid(b[m]))){
+   const compact=n=>Math.abs(n)>=1e6?fmt(n/1e6,1)+'M':Math.abs(n)>=1e4?fmt(n/1000,1)+'k':fmt(n,Math.abs(n)>99?0:2);
+   sub+=line(L,V,R,V,'#30425a')+line(L,D,R,D,'#30425a')+txt(W,V+6,compact(high),muted,'end')+txt(W,D,compact(low),muted,'end');
+   if(isBars){
+    sub+=line(L,gy(0),R,gy(0),'#55647a');
+    data.forEach((b,k)=>{const h=b[m],c=(m==='volume'?b.close-b.open:h)>=0?red:green,w=Math.min(17,Math.max(1,step*.64));
+     if(valid(h)&&h!==0)sub+=rect(x(k+a)-w/2,Math.min(gy(h),gy(0)),w,Math.abs(gy(h)-gy(0)),c)
+    });
+   }
+   if(['rsi','k','mfi'].includes(m))for(const v of (m==='rsi'?[30,70]:[20,80]))sub+=line(L,gy(v),R,gy(v),'#526680','5 4');
+   keys.slice(isBars?1:0).forEach((key,k)=>sub+=path(pathFor(key,gy),[cyan,gold,blue][k],1.75));
+  }else sub+=txt(R/2,(V+D)/2,'區間資料不足',muted,'middle',13);
+  plot.innerHTML='<svg viewBox="0 0 '+W+' '+H+'" height="'+H+'" aria-hidden="true">'+grid+'<g class="'+(force?'reveal':'')+'">'+body+over+sub+'</g><g class="cross"></g></svg>';
+  force=false;
+  layout={a,x,y,D,B,V,L,R,T,step,txt,line,rect,W,ps,curves,wave};
+  plot.setAttribute('aria-valuemin',a+1);plot.setAttribute('aria-valuemax',N);
+  host.querySelectorAll('[data-mode],[data-count],[data-metric]').forEach(b=>{
+   const k=Object.keys(b.dataset)[0],active=String(s[k])===b.dataset[k];
+   b.classList.toggle('on',active);b.setAttribute('aria-pressed',String(active))
+  });
+  const more=$('select');more.value=first.includes(m)?'':m;more.classList.toggle('active',!!more.value);
+  $('.waves').innerHTML=wave?(ps.length?'<div class="wave-list" role="group" aria-label="波浪轉折點">'+ps.slice(-8).map((p,j)=>'<button class="'+(p.pending?'pending':'')+'" data-pivot="'+p.i+'" aria-label="'+esc(bars[p.i].date)+' '+(p.kind==='H'?'高點':'低點')+'">'+esc(p.label||barDate(bars[p.i].date))+(p.pending?' ?':'')+'</button>').join('')+'</div>':'<div class="flag">'+esc(d.reason||'這段期間沒有轉折，請切換較長區間。')+'</div>'):'';
+  $('.extra').textContent=wave?'實線為歷史轉折，虛線與 ? 為暫定點，後續資料可能改變。':'紅棒收高於開盤，綠棒收低於開盤。漲跌幅以昨收為準。';
+  inspect(selected);
+ }
+ function inspect(i,mark=false){
+  if(!layout)return;
+  const {a,x,y,D,B,V,L,R,T,step,txt,line,rect,W,ps,curves,wave}=layout;
+  selected=Math.min(last,Math.max(a,i));i=selected;
+  if(mark)s.date=i===last?null:bars[i].date;
+  const b=bars[i],pre=bars[i-1],pivot=wave&&ps.find(p=>p.i===i);
+  const xx=x(i),yy=y(pivot?pivot.value:b.close);
+  plot.setAttribute('aria-valuenow',i+1);
+  plot.setAttribute('aria-valuetext',b.date+' 收盤 '+fmt(b.close));
+  $('.cross').innerHTML=line(xx,T-5,xx,D,'#cae8fa','3 3')+line(L,yy,R,yy,'#afccdf','2 5')+
+   '<circle cx="'+xx+'" cy="'+yy+'" r="8" fill="#69e8d62e"/><circle cx="'+xx+'" cy="'+yy+'" r="4.5" stroke="#112236" stroke-width="2" fill="'+(pivot?gold:cyan)+'"/>'+
+   txt(L,B+28,names[s.metric]+'   '+fmt(b[s.metric],s.metric==='volume'?0:2)+(s.metric==='volume'?' '+d.unit:''),cyan,'start',12);
+  $('.legend').innerHTML=wave?'<b class="warm">'+esc(d.wave||'波浪轉折')+'</b><span>轉折門檻 '+(d.threshold?fmt(d.threshold,1)+'%':'待確認')+'</span>':
+   curves.map(([k,c,t])=>'<b style="color:'+c+'"><i></i>'+t+' '+fmt(b[k])+'</b>').join('');
+  $('.side-head').innerHTML='<span>選點解讀</span><time>'+esc(b.date)+'</time>';
+  $('.ohlc').innerHTML=['開','高','低','收'].map((k,j)=>'<div class="cell"><small>'+k+'</small><b>'+fmt(b[['open','high','low','close'][j]])+'</b></div>').join('');
+  const delta=pct(b.close,pre?.close), bodyDiff=b.close-b.open;
+  let title=bodyDiff>0?'紅 K · 收高於開盤':bodyDiff<0?'綠 K · 收低於開盤':'十字線 · 開收相同';
+  let desc='實體價差 '+fmt(Math.abs(bodyDiff))+'，上影 '+fmt(b.high-Math.max(b.open,b.close))+'、下影 '+fmt(Math.min(b.open,b.close)-b.low)+'。';
+  if(valid(delta))desc+='較前一交易日 '+sign(delta)+'%。';
+  if(s.mode==='line'){title='收盤走勢 · '+fmt(b.close);desc=(valid(delta)?'較前一交易日 '+sign(delta)+'%。':'')+(valid(b.ma20)?'收盤位於 20 日均線'+(b.close>=b.ma20?'上':'下')+'方，相距 '+sign(pct(b.close,b.ma20))+'%。':'20 日均線樣本不足。')}
+  if(wave){
+   if(pivot){
+    const prev=pivots[pivots.indexOf(pivot)-1];
+    const label=pivot.label;
+    title=(label?'浪 '+label+' · ':'')+(pivot.kind==='H'?'高點 ':'低點 ')+fmt(pivot.value);
+    desc=(pivot.pending?'暫定端點，尚未確認。':'已達設定的反向幅度。')+(prev?'距前一轉折 '+sign(pct(pivot.value,prev.value))+'%。':'');
+    desc+=({'0':'此段計數起點。','1':'第一段推進。','2':'第一段後的修正。','3':'第二段推進。','4':'第三浪後的修正。','5':'候選推進段的末端。',A:'修正的起始段。',B:'修正中的反向段。',C:'候選修正段的末端。'})[label]||'依歷史高低點估算。';
+   }else{title='波段內的交易日';desc='這根 K 棒未標為轉折。點金色圓點或下方日期，查看波段起訖與變化。'}
+  }
+  const compact=pivot?title+(pivot.pending?' · 暫定':''):('收 '+fmt(b.close)+'　'+(wave?'波段內':s.mode==='line'?'走勢':bodyDiff>0?'紅 K':bodyDiff<0?'綠 K':'十字線'));
+  $('.point-read').innerHTML='<time>'+esc(barDate(b.date))+'</time><strong>'+esc(compact)+'</strong><b class="'+tone(delta)+'">'+(valid(delta)?'日 '+sign(delta)+'%':'—')+'</b>';
+  $('.interp').innerHTML='<strong>'+esc(title)+'</strong>'+esc(desc);
+  const m=s.metric,h=b[m];
+  const units=d.unit==='張'?' 張':'';
+  const meanings={
+   volume:valid(b.vol20)&&b.vol20>0?'相當於 20 日均量的 '+fmt(h/b.vol20)+' 倍。柱高是交易量，不代表買賣方向。':'柱高代表成交量，20 日均量尚不足。',
+   osc:'DIF '+fmt(b.dif)+'，訊號 '+fmt(b.macd)+'。柱為兩線差值，'+(h>0?'快線在訊號線上方。':h<0?'快線在訊號線下方。':'兩線相等。'),
+   rsi:'14 日相對強弱。'+(h>=70?'達 70 以上，近期上漲力道較強。':h<=30?'落在 30 以下，近期下跌力道較強。':'位在 30 至 70 之間。'),
+   k:'K '+fmt(b.k)+'、D '+fmt(b.d)+'。K 反映收盤在近期區間的位置，D 為平滑值。',
+   atr:'14 日平均真實波幅，相當於收盤的 '+fmt(100*h/b.close)+'%。衡量波動，不判斷方向。',
+   adx:'趨勢強度，數值越高代表方向性越強，本身不區分上漲或下跌。',
+   cci:'典型價格偏離近期平均的程度，正為高於平均、負為低於平均。',
+   mfi:'量價資金流量指標，範圍 0 至 100。反映量價強弱，並非實際資金流入額。',
+   obv:'依收盤漲跌加減成交量的累積值，起點取決於資料窗口，宜看變化。',
+   flow:'按收盤在當日高低區間的位置分配成交量，為估算值，非主力或法人實際買賣。',
+   upper:'上軌 '+fmt(b.upper)+'、下軌 '+fmt(b.lower)+'。藍線為收盤，通道寬度反映波動。'
+  };
+  $('.detail').innerHTML='<b>'+names[m]+'　'+fmt(h,m==='volume'?0:2)+(['volume','flow','obv'].includes(m)&&valid(h)?units:'')+'</b>'+esc(valid(h)?meanings[m]:'這一天沒有足夠資料計算此指標。');
+  host.querySelectorAll('[data-pivot]').forEach(el=>{el.classList.toggle('on',+el.dataset.pivot===i);el.setAttribute('aria-pressed',String(+el.dataset.pivot===i))});
+  for(const dir of [-1,1]){
+    const el=$('[data-step="'+dir+'"]');el.textContent=dir<0?(wave?'‹ 前轉折':'‹ 前一日'):(wave?'後轉折 ›':'後一日 ›');
+    el.disabled=wave?!ps.some(p=>(p.i-i)*dir>0):(dir===1?i>=last:i<=a)
+  }
+ }
+ function pick(ev){
+  if(!layout)return;
+  const r=plot.getBoundingClientRect(),px=ev.clientX-r.left,py=ev.clientY-r.top;
+  const {a,x,y,step,L,ps,wave}=layout;
+  let i=Math.floor((px-L)/step)+a;
+  if(wave){
+   const nearest=ps.map(p=>[Math.hypot(x(p.i)-px,y(p.value)-py),p.i]).sort((p,q)=>p[0]-q[0])[0];
+   if(nearest&&nearest[0]<28)i=nearest[1];
+  }
+  if(i!==selected)inspect(i,true);
+ }
+ plot.onpointerdown=e=>{if(e.isPrimary){plot.setPointerCapture(e.pointerId);pick(e)}};
+ plot.onpointermove=e=>{if(e.isPrimary&&(e.pointerType==='mouse'||plot.hasPointerCapture(e.pointerId)))pick(e)};
+ plot.onkeydown=e=>{
+  if(!layout)return;
+  const pos={ArrowLeft:selected-1,ArrowRight:selected+1,Home:layout.a,End:last}[e.key];
+  if(valid(pos)){e.preventDefault();inspect(pos,true)}
+ };
+ host.onclick=e=>{
+  const el=e.target.closest('button');if(!el||el.disabled||!layout)return;
+  const {step,pivot,mode,count,metric}=el.dataset;
+  if(step!==undefined){
+   let target=+step?selected+(+step):last;
+   if(layout.wave&&+step)target=layout.ps.filter(p=>(p.i-selected)*Number(step)>0).sort((a,b)=>Math.abs(a.i-selected)-Math.abs(b.i-selected))[0]?.i??selected;
+   inspect(target,true);return
+  }
+  if(pivot!==undefined){inspect(+pivot,true);return}
+  if(mode){s.mode=mode;if(mode==='wave'&&pivots.length){s.count=120;selected=pivots[pivots.length-1].i;s.date=bars[selected].date}}
+  if(count)s.count=+count;
+  if(metric)s.metric=metric;
+  force=true;render();
+ };
+ $('select').onchange=e=>{s.metric=e.target.value;render()};
+ const obs=new ResizeObserver(()=>{if(Math.floor(plot.getBoundingClientRect().width)!==width){cancelAnimationFrame(raf);raf=requestAnimationFrame(render)}});
+ obs.observe(plot);render();
+ return ()=>{obs.disconnect();cancelAnimationFrame(raf)};
+}

@@ -876,6 +876,8 @@ def _render_plotly_chart(bars: list[dict[str, Any]], series: dict[str, list[Any]
     if go is None or make_subplots is None:
         st.warning("尚未安裝 Plotly，無法繪製互動 K 線圖。")
         return
+    from desk_ui import technical
+    technical(bars, series, dark)
     dates = [b["date"] for b in bars]
     sub_keys = [k for k in ("VOLUME", "MACD", "RSI", "KD", "ATR") if opts.get(k)]
     n_rows = 1 + len(sub_keys)

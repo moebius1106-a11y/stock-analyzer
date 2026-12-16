@@ -243,7 +243,7 @@ def header_html(snap, tsm="", sox=""):
     dot = "v113-pulse-dot" if active else "v113-pulse-dot v113-idle"
     label = view_meta(idx) if idx else "行情★待核對"
     head = (f'<div class="v113-topbar"><div class="v113-brand">'
-            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.10.0</span>'
+            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.11.0</span>'
             f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div></div>')
     tw = "加權 ★待核對"
     if idx:
@@ -268,57 +268,50 @@ def observe(state, idx, series_key, pct, label):
     if state.get("pulse98_key") != key:
         state["pulse98_key"], state["pulse98_samples"] = key, {}
     samples = state["pulse98_samples"]
+    if samples and idx["stamp"] < max(samples):
+        return []
     samples[idx["stamp"]] = pct
     if len(samples) > 1700:
         del samples[min(samples)]
     return sorted(samples.items())
 
 
-def market_chart(snap, *, label=None, pct=None, series_key=None, key="market", dark=False):
+def market_chart(snap, *, label=None, pct=None, series_key=None, key="market", dark=False, profit=None):
     import plotly.graph_objects as go
     idx, fx = snap["index"], snap["fx"]
     if not idx:
         st.warning("證交所加權行情暫缺，暫停分時圖與相對表現。")
         return
-    points = trend_points(idx, history())
+    from live_visuals import collect, quote_board
+    observed = collect(st.session_state, "index", idx, idx["price"], idx["prev"])
+    points = trend_points(idx, history() + observed)
     samples = observe(st.session_state, idx, series_key, pct, label) if label else []
     bg, ink, sub, line, up, down, accent = (
         ("#101F31", "#EEF6FF", "#B2C5D9", "#304155", "#FF8181", "#47D8A7", "#86BCFF")
         if dark else ("#F8FAFE", "#122540", "#485D75", "#DDE5EF", "#BC2436", "#007657", "#165EC7")
     )
     tone = lambda n: up if n > 0 else down if n < 0 else sub
-    selected = ""
-    if samples:
-        gap = pct - idx["pct"]
-        selected = (f'<div><small>{escape(label)} · 相對加權</small>'
-                    f'<b style="color:{tone(pct)}">{pct:+.2f}%</b>'
-                    f'<span>{gap:+.2f} 個百分點</span></div>')
-    elif fx:
-        selected = (f'<div><small>美元兌台幣 · {fx["status"]}</small>'
-                    f'<b>{fx["price"]:.3f}</b><span>Yahoo · {fx["day"][5:]} {fx["time"]}</span></div>')
-    card = f"""<style>
-.m98{{border:1px solid {line};background:{bg};color:{ink};border-radius:14px;padding:14px 16px;
-font-variant-numeric:tabular-nums;container-type:inline-size}}
-.m98>header{{position:static;display:flex;justify-content:space-between;flex-wrap:wrap;
-color:{sub};font-size:.79rem;margin-bottom:9px;background:transparent;height:auto}}
-.m98 .m98values{{display:flex;justify-content:space-between;gap:10px}}
-.m98 .m98values>div{{flex:1;min-width:0}}
-.m98 .m98values div+div{{border-left:1px solid {line};padding-left:14px}}
-.m98 :is(small,span,b){{display:block;line-height:1.5}}.m98 :is(small,span){{font-size:.79rem;color:{sub}}}
-.m98 b{{font-size:clamp(1.12rem,5.8cqw,1.62rem);font-weight:720}}
-@container(max-width:330px){{.m98 :is(small,span){{font-size:.72rem}}.m98 .m98values div+div{{padding-left:8px}}}}
-</style><div class="m98"><header><strong>加權指數　{idx["status"]}</strong>
-<span>TWSE · {idx['day']} {idx['time']}</span></header><div class="m98values">
-<div><small>昨收 {idx["prev"]:,.2f}</small><b style="color:{tone(idx['pct'])}">{idx['price']:,.2f}</b>
-<span style="color:{tone(idx['pct'])}">{idx['change']:+,.2f}　{idx['pct']:+.2f}%</span></div>
-{selected}</div></div>"""
-    st.markdown(card.replace("\n",""), unsafe_allow_html=True)
+    st.html(quote_board(st.session_state, idx, fx, points, label, pct, series_key, profit, dark))
     if len(points) < 2:
         st.caption("分時序列尚未取得，僅顯示已核對的快照。")
         return
     # Numeric minutes keep the Taipei axis invariant under browser timezone changes.
     def minute(t):
         return (t.hour-9)*60 + t.minute + t.second/60
+    zoom = st.segmented_control("分時圖範圍", ["全日", "近 60 分", "近 15 分"],
+                                default="全日", key="zoom111_"+key, label_visibility="collapsed") or "全日"
+    end = minute(idx["stamp"])
+    width = {"近 60 分":60, "近 15 分":15}.get(zoom)
+    if width:
+        left = max(0, end-width)
+        axis = [left-.15, max(end,width)+.4]
+        ticks = [left+i*width/3 for i in range(4)]
+        points = [(t,p) for t,p in points if minute(t) >= left]
+        samples = [(t,v) for t,v in samples if minute(t) >= left]
+    else:
+        axis = [-2,276]
+        ticks = [0,60,120,180,273 if idx["time"]=="13:33:00" else 270]
+    labels = [(idx["stamp"].replace(hour=9,minute=0,second=0)+timedelta(minutes=x)).strftime("%H:%M") for x in ticks]
     fig = go.Figure()
     full = [(t,(p/idx["prev"]-1)*100) for t,p in points]
     # Separate actual segments and leave missing minutes blank.
@@ -338,24 +331,28 @@ color:{sub};font-size:.79rem;margin-bottom:9px;background:transparent;height:aut
     plot(full, "加權", accent, 2.2, 2.4)
     if samples:
         plot(samples, label, "#E59812" if dark else "#AA5808", 2.5, 6)
-    fig.add_hline(y=0, line_dash="dot", line_width=1.3, line_color=sub)
+    if not width:
+        fig.add_hline(y=0, line_dash="dot", line_width=1.3, line_color=sub)
     fig.add_trace(go.Scatter(x=[minute(idx["stamp"])],y=[idx["pct"]],showlegend=False,
                              mode="markers",marker=dict(size=8,color=tone(idx["pct"])),
                              hovertemplate=f"{idx['time']}　{idx['price']:,.2f} (%{{y:+.2f}}%)<extra>加權</extra>"))
     fig.update_layout(height=245, margin=dict(t=12,l=47,r=20,b=12), paper_bgcolor=bg, plot_bgcolor=bg,
                       font=dict(color=sub,size=11), hovermode="x unified", dragmode=False,
                       legend=dict(orientation="h", y=-.13), hoverlabel=dict(bgcolor=bg,font_color=ink),
-                      xaxis=dict(tickvals=[0,60,120,180,273 if idx["time"]=="13:33:00" else 270],
-                                 ticktext=["09:00","10:00","11:00","12:00","13:33" if idx["time"]=="13:33:00" else "13:30"],
-                                 fixedrange=True,range=[-2,276],gridcolor=line,zeroline=False),
+                      xaxis=dict(tickvals=ticks,ticktext=labels,
+                                 fixedrange=True,range=axis,gridcolor=line,zeroline=False),
                       yaxis=dict(ticksuffix="%",fixedrange=True,gridcolor=line,zeroline=False,
-                                 automargin=True,nticks=6,rangemode="tozero"))
+                                 automargin=True,nticks=6,rangemode="normal" if width else "tozero"))
     _chart_size = ({"width": "stretch"}
                    if "width" in inspect.signature(st.plotly_chart).parameters
                    else {"use_container_width": True})
     st.plotly_chart(fig, key="live98_"+key, theme=None, config={"displayModeBar":False,"scrollZoom":False},
                     **_chart_size)
-    note = f"加權分時 {len(full)} 點，虛線為昨收。"
+    from desk_ui import intraday_readout
+    intraday_readout(key, points, idx["prev"], samples, label, idx["usable"])
+    note = f"加權分時 {len(full)} 點。" + ("局部刻度依區間調整。" if width else "虛線為昨收。")
+    if not idx["usable"]:
+        note += "加權資料未更新，曲線僅供回顧。"
     if label:
         note += (f"{label}從本次開啟後開始記錄，共 {len(samples)} 點。" if samples else
                  "缺少同日有效成交，暫停相對表現比較。")

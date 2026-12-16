@@ -1480,7 +1480,11 @@ def render_elliott_wave_panel(
         return
 
     if include_chart:
-        _render_elliott_wave_chart(ew_res)
+        from desk_ui import synchronized_frame, render
+        frame, note = synchronized_frame(history_df, None, datetime.now(TAIPEI_TZ), "")
+        render(frame, ew_res, note, key_prefix+"_turns", name="波浪結構", symbol="", mode="wave")
+        with st.expander("展開費波測距與原始圖層"):
+            _render_elliott_wave_chart(ew_res)
     _render_elliott_wave_cards(ew_res)
 
 
@@ -2798,6 +2802,7 @@ def _refresh_holdings(fetch_fn, stock_names, market_fn, batch_fn, holdings, focu
     if snap:
         composition = tuple(sorted((r["code"],r["shares"]) for r in holdings))
         market.market_chart(snap, key="portfolio", label="持股", series_key=composition,
+                            profit=pulse["day_pnl"] if matched is not None else None,
                             pct=pulse["day_pct"] if matched is not None else None,
                             dark="深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme","")))
     detail = pd.DataFrame([{
@@ -2836,14 +2841,6 @@ def render_mobile_chip_hub_mode(
     """渲染 V11 行動即時籌碼與波浪三維度決策室（iPhone iOS / Android 雙平台優化）."""
     inject_mobile_v11_css()
 
-    st.markdown(
-        '<div class="v11-disclaimer">'
-        '⚠️ <b>僅供量化研究參考，非投資建議，最終決策由使用者自行負責。</b>'
-        '全面嚴守「不建議做空、不建議放空、不建議當沖、零槓桿」底線，缺失資料一律標註 ★待核對。'
-        '</div>',
-        unsafe_allow_html=True,
-    )
-
     initial_wl = _build_initial_watchlist(tw_favorites or [], stock_names)
     default_code = initial_wl[0]["code"] if initial_wl else "2330"
     _init_mobile_state(default_code=default_code, initial_watchlist=initial_wl)
@@ -2856,7 +2853,9 @@ def render_mobile_chip_hub_mode(
         st.session_state["mc_quick_code_input"] = _pending_code
     elif "mc_quick_code_input" not in st.session_state:
         st.session_state["mc_quick_code_input"] = st.session_state["mc_selected_code"]
-    c_in, c_btn = st.columns([1.4, 1.0])
+    tools = st.container(key="v11_tools")
+    with tools:
+        c_in, c_btn, left, right, r_c1, r_c2 = st.columns([1.1, .8, 1.1, 1.1, 1.05, .8], vertical_alignment="center")
     with c_in:
         custom_in = st.text_input(
             "台股代號",
@@ -2866,7 +2865,7 @@ def render_mobile_chip_hub_mode(
         )
     switch_err: str | None = None
     with c_btn:
-        if st.button("🔎 切換標的", use_container_width=True, key="v11_btn_switch"):
+        if st.button("切換標的", use_container_width=True, key="v11_btn_switch"):
             new_c, switch_err = _validate_switch_code(
                 custom_in, st.session_state["mc_selected_code"]
             )
@@ -2911,10 +2910,14 @@ def render_mobile_chip_hub_mode(
         st.warning(switch_err)
 
     # Keep uploads and daily reports outside the auto-refresh fragment.
-    if st.toggle("💼 庫存動態｜今日損益、下跌比例、比大盤、影響排行", key="pf_open"):
+    with left:
+        portfolio_open = st.toggle("庫存動態", key="pf_open")
+    with right:
+        research_open = st.toggle("籌碼研究", key="c45_open", disabled=portfolio_open)
+    if portfolio_open:
         render_portfolio_page(fetch_twse_realtime_fn, stock_names, market_fn, batch_fn)
         return
-    if st.toggle("籌碼研究｜法人、資券、股權、分點、均線", key="c45_open"):
+    if research_open:
         from chip_views import render
 
         selected = st.session_state["mc_selected_code"]
@@ -2933,11 +2936,10 @@ def render_mobile_chip_hub_mode(
     now_tw = datetime.now(TAIPEI_TZ)
     in_market_hours = (now_tw.weekday() < 5) and ("08:55" <= now_tw.strftime("%H:%M") <= "13:40")
 
-    r_c1, r_c2 = st.columns([1.25, 1.0])
     with r_c1:
-        live_auto = st.toggle("⏱️ 局部即時刷新 (10秒)", value=in_market_hours, key="v11_live_auto")
+        live_auto = st.toggle("自動 10 秒", value=in_market_hours, key="v11_live_auto")
     with r_c2:
-        manual_refresh = st.button("🔄 立即局部刷新", use_container_width=True, key="v11_manual_ref")
+        manual_refresh = st.button("立即刷新", use_container_width=True, key="v11_manual_ref")
 
     t86_map, t86_date = _fetch_twse_t86_latest_map()
 
@@ -2999,9 +3001,16 @@ def render_mobile_chip_hub_mode(
             if row.get("price") and dp:
                 dist = ((float(row["price"]) - float(dp)) / float(dp)) * 100.0
                 tags.append("破防守警戒" if dist < 0 else ("近防守線" if dist <= 1.8 else "站穩防線"))
-            from market_screener_v1110 import compute_ma60_badge
+            from market_screener_v1110 import compute_ma60_badge, quarter_average, quarter_basis
 
-            ma60_val = hp.get("ma60")
+            daily = hp.get("df")
+            ma60_val = None
+            local_now = datetime.now(TAIPEI_TZ)
+            if isinstance(daily, pd.DataFrame) and {"date", "close"} <= set(daily):
+                confirmed = twse_live and regular_trade(twse_live, local_now)
+                if not twse_live or confirmed:
+                    ma60_val = quarter_average(quarter_basis(daily["date"], daily["close"]),
+                                               local_now.date(), row.get("price") if confirmed else None)
             ma60_badge = compute_ma60_badge(row.get("price"), ma60_val)
             row["ma60"] = ma60_val
             row["ma60_badge"] = ma60_badge
@@ -3058,16 +3067,33 @@ def render_mobile_chip_hub_mode(
             _clear_tape(sel_code)
             twse_live = None
 
-        # 1. 首屏一秒定多空防線雷達卡
-        _render_hero_radar_card(
-            symbol_info=cur,
-            defense_price=hp.get("defense_price"),
-            target_price=hp.get("target_price"),
-            updated_at=st.session_state["mc_last_tick_str"],
-            status_label=badge,
-            is_live_auto=bool(live_auto),
-        )
-
+        from desk_ui import synchronized_frame, render as render_desk
+        ew_sens_key = f"v11_ew_sens_{sel_code}"
+        sens_label = st.session_state.get(ew_sens_key, "標準 5.0%")
+        rev_pct = {"短波 3.5%": 3.5, "標準 5.0%": 5.0, "大波 7.5%": 7.5}.get(sens_label, 5.0)
+        frame, note = synchronized_frame(hp.get("df"), twse_live, datetime.now(TAIPEI_TZ), yf_tk)
+        ew_res = analyze_elliott_wave_v11(frame, reversal_pct=rev_pct)
+        restricted = sel_code in RESTRICTED_CODES or sel_code in ISOLATED_CODES
+        if restricted or sel_code == "00631L":
+            st.warning("隔離或風險限制標的，僅供觀察，禁止進場或加碼。")
+        shown = not restricted and render_desk(
+            frame, ew_res, note, "daily_desk_"+yf_tk, name=cur.get("name") or sel_code,
+            symbol=yf_tk, status=badge, price=cur.get("price"), pct=cur.get("pct_change"),
+            defense=hp.get("defense_price"), upper=hp.get("target_price"), tags=cur.get("tags",[]),
+            feed="每 10 秒查詢" if live_auto else "手動刷新")
+        if not shown:
+            st.info(note + "，互動圖暫停。請核對行情來源。")
+        st.caption("僅供研究，非投資建議。盤中日 K 與暫定轉折可能變動，不做空、不當沖、不使用槓桿。")
+        with st.expander("價格位置與防守區間", expanded=not shown):
+            _render_hero_radar_card(
+                symbol_info=cur,
+                defense_price=hp.get("defense_price"),
+                target_price=hp.get("target_price"),
+                updated_at=st.session_state["mc_last_tick_str"],
+                status_label=badge,
+                is_live_auto=bool(live_auto),
+            )
+    
         if market_fn:
             import market_live as market
             with st.expander("與加權同步比較 · 分時漲跌幅", expanded=False):
@@ -3086,35 +3112,16 @@ def render_mobile_chip_hub_mode(
         else:
             st.caption(f"🏦 證交所三大法人（{t86_date}）：★待核對（上櫃／ETF 或非營業日）")
 
-        # 2. 動態互動圖表區（單手切換：K線量價雙層圖 / 波浪費波測距圖）
-        chart_mode = _safe_segmented_control(
-            "圖表模式",
-            options=["📈 K線量價雙層圖", "🌊 波浪費波測距圖"],
-            default="📈 K線量價雙層圖",
-            key=f"v11_chart_mode_{sel_code}",
-        )
-
-        ew_sens_key = f"v11_ew_sens_{sel_code}"
-        sens_label = st.session_state.get(ew_sens_key, "標準 5.0%")
-        rev_pct = {"短波 3.5%": 3.5, "標準 5.0%": 5.0, "大波 7.5%": 7.5}.get(sens_label, 5.0)
-        ew_res = analyze_elliott_wave_v11(hp.get("df"), reversal_pct=rev_pct)
-
-        if chart_mode == "📈 K線量價雙層圖":
-            _render_aligned_chip_chart(
-                history_df=hp.get("df"),
-                defense_price=hp.get("defense_price"),
-                live_price=_live_price_for_last_bar(hp.get("df"), twse_live),
-                key_prefix=f"v11_cc_{sel_code}",
-            )
-        else:
+        with st.expander("進階圖層　費波測距、量價與防線", expanded=False):
+            if frame is not None:
+                _render_aligned_chip_chart(history_df=frame, defense_price=hp.get("defense_price"),
+                                           live_price=None, key_prefix=f"v11_cc_{sel_code}")
             if ew_res.get("has_data"):
                 _render_elliott_wave_chart(ew_res)
-            else:
-                st.info(ew_res.get("reason", "★待核對：歷史日線資料不足。"))
 
         # 3. 四大潔淨行動分頁（手機單手秒切換）
         tab_ew, tab_micro, tab_wl, tab_sec = st.tabs(
-            ["🌊 波浪鐵律×三維度", "📊 盤口五檔與大單", "📱 自選籌碼卡", "🔥 族群熱力"]
+            ["波浪結構", "盤口五檔", "自選籌碼", "族群熱力"]
         )
 
         with tab_ew:
@@ -3126,7 +3133,7 @@ def render_mobile_chip_hub_mode(
             )
             chosen_rev = {"短波 3.5%": 3.5, "標準 5.0%": 5.0, "大波 7.5%": 7.5}.get(chosen_sens, 5.0)
             if chosen_rev != rev_pct:
-                ew_res = analyze_elliott_wave_v11(hp.get("df"), reversal_pct=chosen_rev)
+                ew_res = analyze_elliott_wave_v11(frame, reversal_pct=chosen_rev)
             if ew_res.get("has_data"):
                 _render_elliott_wave_cards(ew_res)
             else:

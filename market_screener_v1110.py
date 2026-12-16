@@ -17,7 +17,7 @@ import pandas as pd
 import requests
 import streamlit as st
 
-from stock_analysis_v117 import TAIPEI_TZ, _is_tw_trading_day
+from stock_analysis_v117 import TAIPEI_TZ, _is_tw_trading_day, missed_trading_days
 
 try:
     from quant_enhancer import RESTRICTED_CODES as _BASE_RESTRICTED
@@ -101,6 +101,38 @@ def parse_roc_date(raw: Any) -> str | None:
 # ==============================================================================
 # 1. MA60 季線狀態標籤與統計（零額外連線）
 # ==============================================================================
+def quarter_basis(dates, closes):
+    """Keep only the inputs needed to replace today's partial bar exactly once."""
+    try:
+        bars = {}
+        for d, c in zip(dates, closes):
+            day = (datetime.strptime(d, "%y/%m/%d").date() if isinstance(d, str)
+                   and re.fullmatch(r"\d{2}/\d{2}/\d{2}", d) else pd.Timestamp(d).date())
+            if not _is_tw_trading_day(day):
+                continue
+            bars[day] = _safe_float(c)
+        return tuple(sorted(bars.items())[-60:])
+    except (ValueError, TypeError, OverflowError):
+        return ()
+
+
+def quarter_average(basis, today, current=None):
+    """Daily close or 59 preceding sessions plus one verified price for today."""
+    bars = [(d, p) for d, p in basis if d <= today and (current is None or d != today)]
+    if current is not None:
+        if not _is_tw_trading_day(today):
+            return None
+        bars.append((today, _safe_float(current)))
+    bars = bars[-60:]
+    if len(bars) < 60 or any(p is None or p <= 0 for _, p in bars):
+        return None
+    if missed_trading_days(bars[-1][0].isoformat(), today) != 0:
+        return None
+    if any(missed_trading_days(a[0].isoformat(), b[0]) != 0 for a, b in zip(bars, bars[1:])):
+        return None
+    return math.fsum(p for _, p in bars) / 60
+
+
 def compute_ma60_badge(close: Any, ma60: Any) -> dict[str, Any]:
     """Compute quarter-line (60MA) standing status and percentage gap."""
     c = _safe_float(close)
@@ -135,7 +167,7 @@ def summarize_ma60_breadth(rows: list[dict[str, Any]]) -> dict[str, int]:
     """Count above/below/unknown MA60 status across watchlist rows."""
     above = below = unknown = 0
     for r in rows or []:
-        if r.get("restricted"):
+        if r.get("restricted") or _clean_code(r.get("code")) in RESTRICTED_CODES:
             continue
         badge = r.get("ma60_badge")
         if not isinstance(badge, dict):
@@ -154,10 +186,12 @@ def summarize_ma60_breadth(rows: list[dict[str, Any]]) -> dict[str, int]:
 def filter_rows_by_ma60(rows: list[dict[str, Any]], mode: str) -> list[dict[str, Any]]:
     """Filter watchlist rows by '站上季線' or '跌破季線'."""
     if mode not in ("站上季線", "跌破季線"):
-        return list(rows or [])
+        return [r for r in rows or [] if not r.get("restricted") and _clean_code(r.get("code")) not in RESTRICTED_CODES]
     target = "above" if mode == "站上季線" else "below"
     out = []
     for r in rows or []:
+        if r.get("restricted") or _clean_code(r.get("code")) in RESTRICTED_CODES:
+            continue
         badge = r.get("ma60_badge")
         if not isinstance(badge, dict):
             px = r.get("price") if r.get("price") is not None else r.get("close")
@@ -231,7 +265,7 @@ def parse_twse_exright_payload(payload: Any) -> list[dict[str, Any]]:
     fields, data, data_date = _extract_table_fields_data(payload)
     if not fields or not data:
         return []
-    i_ex = _find_col(fields, ("除權息日期", "除息日"))
+    i_ex = _find_col(fields, ("除權息日期", "除權除息日期", "除息日"))
     i_code = _find_col(fields, ("股票代號", "證券代號", "代號"))
     i_name = _find_col(fields, ("名稱", "簡稱"))
     i_amt = _find_col(fields, ("現金股利", "息值"))
@@ -301,6 +335,12 @@ def build_etf_dividend_rows(
                 dated = [r for r in cands if r.get("ex_date")]
                 chosen = max(dated, key=lambda r: r["ex_date"]) if dated else cands[0]
 
+        if chosen and chosen.get("ex_date") and chosen.get("cash_div") is None:
+            other = next((r for r in cands if r.get("ex_date") == chosen["ex_date"]
+                          and (r.get("cash_div") or 0) > 0), None)
+            if other:
+                chosen = dict(chosen, cash_div=other["cash_div"],
+                              source=chosen.get("source", "") + " / " + other.get("source", ""))
         display_name = (
             (chosen.get("name") if chosen and chosen.get("name") else None)
             or names.get(f"{code}.TW")
@@ -393,7 +433,7 @@ def fetch_etf_dividend_sources() -> dict[str, Any]:
     return {
         "records": records,
         "sources": sources,
-        "data_date": max(data_dates) if data_dates else datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d"),
+        "data_date": max(data_dates) if data_dates else "來源未註明",
         "fetched_at": now_str,
         "errors": errors,
     }
@@ -438,7 +478,7 @@ def render_etf_dividend_calendar_section(
                 st.rerun()
         for tok in re.split(r"[,\s、;]+", custom_txt.strip()):
             c = _clean_code(tok)
-            if _STOCK_CODE_RE.fullmatch(c) and c not in combined and c not in RESTRICTED_CODES:
+            if c.startswith("00") and _STOCK_CODE_RE.fullmatch(c) and c not in combined and c not in RESTRICTED_CODES:
                 combined.insert(0, c)
 
     pack = fetch_etf_dividend_sources()
@@ -448,8 +488,15 @@ def render_etf_dividend_calendar_section(
     st.caption(
         f"📅 資料日期：{pack['data_date']}｜來源：{src_lbl}｜查詢時間：{pack['fetched_at']}（台北時間）"
     )
-    if pack["errors"] and not pack["records"]:
-        st.warning("暫時無法取得證交所配息清單（" + "；".join(pack["errors"]) + "），未公告或離線項目顯示為「待公告」。")
+    if not pack["records"]:
+        st.warning("配息來源暫時無法核對，請稍後重試。")
+        return
+    if len(pack["sources"]) < 2:
+        st.warning("部分來源缺漏，未查到的配息資料仍待核對。")
+        for row in rows:
+            if row["ex_date"] == "待公告":
+                row.update(ex_date="待核對", cash_div_str="待核對", pay_date="待核對",
+                           status="資料不完整", source="來源缺漏")
 
     df = pd.DataFrame([
         {
@@ -521,14 +568,14 @@ def parse_twse_t86_payload(payload: Any) -> tuple[str, dict[str, dict[str, Any]]
         if not _STOCK_CODE_RE.fullmatch(code) or code in RESTRICTED_CODES:
             continue
         f_sh = _safe_float(row[i_foreign])
-        t_sh = _safe_float(row[i_trust]) if (i_trust is not None and i_trust < len(row)) else 0.0
-        tot_sh = _safe_float(row[i_total]) if (i_total is not None and i_total < len(row)) else f_sh
+        t_sh = _safe_float(row[i_trust]) if (i_trust is not None and i_trust < len(row)) else None
+        tot_sh = _safe_float(row[i_total]) if (i_total is not None and i_total < len(row)) else None
         if f_sh is None:
             continue
         out[code] = {
-            "foreign_lots": round(f_sh / 1000.0, 1),
-            "trust_lots": round((t_sh or 0.0) / 1000.0, 1),
-            "total_lots": round((tot_sh or 0.0) / 1000.0, 1),
+            "foreign_lots": f_sh / 1000.0,
+            "trust_lots": t_sh / 1000.0 if t_sh is not None else None,
+            "total_lots": tot_sh / 1000.0 if tot_sh is not None else None,
         }
     return data_date, out
 
@@ -542,7 +589,16 @@ def compute_foreign_buy_streak(
     """
     if not daily_t86_maps:
         return {}
-    ordered = sorted(daily_t86_maps, key=lambda x: x[0], reverse=True)
+    by_day = {}
+    for raw_day, entries in daily_t86_maps:
+        day = parse_roc_date(raw_day)
+        if day and _is_tw_trading_day(date.fromisoformat(day)):
+            by_day.setdefault(day, entries)
+    ordered = []
+    for day in sorted(by_day, reverse=True)[:5]:
+        if ordered and missed_trading_days(day, date.fromisoformat(ordered[-1][0])) != 0:
+            break
+        ordered.append((day, by_day[day]))
     all_codes: set[str] = set()
     for _, m in ordered:
         all_codes.update(m.keys())
@@ -554,24 +610,28 @@ def compute_foreign_buy_streak(
         streak = 0
         streak_alive = True
         cum_foreign = 0.0
-        latest_foreign = 0.0
-        latest_total = 0.0
+        latest_foreign = latest_total = None
+        available = 0
         for idx, (_, day_map) in enumerate(ordered):
             rec = day_map.get(code)
-            fl = float(rec["foreign_lots"]) if rec else 0.0
+            fl = _safe_float(rec.get("foreign_lots")) if rec else None
+            if fl is None:
+                break
+            available += 1
             if idx == 0:
                 latest_foreign = fl
-                latest_total = float(rec["total_lots"]) if rec else 0.0
+                latest_total = _safe_float(rec.get("total_lots"))
             cum_foreign += fl
             if streak_alive and fl > 0:
                 streak += 1
             else:
                 streak_alive = False
         stats[code] = {
-            "foreign_lots_latest": round(latest_foreign, 1),
-            "foreign_5d_lots": round(cum_foreign, 1),
-            "foreign_buy_streak": streak,
-            "inst_total_lots_latest": round(latest_total, 1),
+            "foreign_lots_latest": latest_foreign,
+            "foreign_5d_lots": round(cum_foreign, 3) if available == 5 else None,
+            "foreign_buy_streak": streak if available else None,
+            "inst_total_lots_latest": latest_total,
+            "available_days": available,
         }
     return stats
 
@@ -608,14 +668,14 @@ def screen_twse_market(
             continue
 
         fst = f_map.get(code, {})
-        streak = int(fst.get("foreign_buy_streak", 0))
-        f5d = float(fst.get("foreign_5d_lots", 0.0))
-        f1d = float(fst.get("foreign_lots_latest", 0.0))
-        inst1d = float(fst.get("inst_total_lots_latest", 0.0))
+        streak = fst.get("foreign_buy_streak")
+        f5d = _safe_float(fst.get("foreign_5d_lots"))
+        f1d = _safe_float(fst.get("foreign_lots_latest"))
+        inst1d = _safe_float(fst.get("inst_total_lots_latest"))
 
-        if int(min_foreign_streak) > 0 and streak < int(min_foreign_streak):
+        if int(min_foreign_streak) > 0 and (streak is None or streak < int(min_foreign_streak)):
             continue
-        if min_foreign_5d_lots is not None and f5d < float(min_foreign_5d_lots):
+        if min_foreign_5d_lots is not None and (f5d is None or f5d < float(min_foreign_5d_lots)):
             continue
 
         warn = (
@@ -630,13 +690,13 @@ def screen_twse_market(
             "pe": round(pe, 2),
             "pbr": round(pbr, 2) if pbr is not None else None,
             "foreign_buy_streak": streak,
-            "foreign_lots_latest": round(f1d, 1),
-            "foreign_5d_lots": round(f5d, 1),
-            "inst_total_lots_latest": round(inst1d, 1),
+            "foreign_lots_latest": f1d,
+            "foreign_5d_lots": f5d,
+            "inst_total_lots_latest": inst1d,
             "yield_alert": warn,
         })
 
-    results.sort(key=lambda r: (-r["yield_pct"], -r["foreign_buy_streak"], r["pe"], r["code"]))
+    results.sort(key=lambda r: (-r["yield_pct"], -(r["foreign_buy_streak"] or 0), r["pe"], r["code"]))
     return results
 
 
@@ -670,7 +730,10 @@ def fetch_twse_screener_data(lookback_days: int = 5) -> dict[str, Any]:
                 r.raise_for_status()
                 dd, parsed = parse_twse_bwibbu_payload(r.json())
                 if parsed:
-                    bwibbu_date = dd or f"{d_str[:4]}-{d_str[4:6]}-{d_str[6:]}"
+                    if dd != date.fromisoformat(d_str).isoformat():
+                        errors.append(f"BWIBBU_d({d_str}) 日期不符")
+                        continue
+                    bwibbu_date = dd
                     bwibbu_map = parsed
                     break
             except Exception as exc:
@@ -684,7 +747,13 @@ def fetch_twse_screener_data(lookback_days: int = 5) -> dict[str, Any]:
                 r.raise_for_status()
                 dd, parsed = parse_twse_t86_payload(r.json())
                 if parsed:
-                    t86_days.append((dd or f"{d_str[:4]}-{d_str[4:6]}-{d_str[6:]}", parsed))
+                    if dd != date.fromisoformat(d_str).isoformat():
+                        errors.append(f"T86({d_str}) 日期不符")
+                        continue
+                    if t86_days and missed_trading_days(dd, date.fromisoformat(t86_days[-1][0])) != 0:
+                        errors.append("T86 交易日不連續")
+                        break
+                    t86_days.append((dd, parsed))
             except Exception as exc:
                 errors.append(f"T86({d_str}): {type(exc).__name__}")
 
@@ -742,6 +811,8 @@ def render_twse_market_screener_mode(
         f"**法人資料**：{t86_span}（TWSE `T86`）｜**查詢時間**：{pack['fetched_at']}"
     )
 
+    if len(pack["t86_dates"]) < 5 or pack["t86_dates"][0] != pack["bwibbu_date"]:
+        st.warning("估值與法人報表日期有差異或未滿五日。連買只計連續可核對日，缺漏的五日合計留白。")
     matched = screen_twse_market(
         pack["bwibbu_map"],
         pack["foreign_stats"],
