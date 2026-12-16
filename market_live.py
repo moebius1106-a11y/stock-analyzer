@@ -1,6 +1,7 @@
 """Shared read-only market clock, valuations and intraday views."""
 from __future__ import annotations
 
+import inspect
 import math
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -242,7 +243,7 @@ def header_html(snap, tsm="", sox=""):
     dot = "v113-pulse-dot" if active else "v113-pulse-dot v113-idle"
     label = view_meta(idx) if idx else "行情★待核對"
     head = (f'<div class="v113-topbar"><div class="v113-brand">'
-            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.9.8</span>'
+            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.10.0</span>'
             f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div></div>')
     tw = "加權 ★待核對"
     if idx:
@@ -349,8 +350,11 @@ color:{sub};font-size:.79rem;margin-bottom:9px;background:transparent;height:aut
                                  fixedrange=True,range=[-2,276],gridcolor=line,zeroline=False),
                       yaxis=dict(ticksuffix="%",fixedrange=True,gridcolor=line,zeroline=False,
                                  automargin=True,nticks=6,rangemode="tozero"))
+    _chart_size = ({"width": "stretch"}
+                   if "width" in inspect.signature(st.plotly_chart).parameters
+                   else {"use_container_width": True})
     st.plotly_chart(fig, key="live98_"+key, theme=None, config={"displayModeBar":False,"scrollZoom":False},
-                    use_container_width=True)
+                    **_chart_size)
     note = f"加權分時 {len(full)} 點，虛線為昨收。"
     if label:
         note += (f"{label}從本次開啟後開始記錄，共 {len(samples)} 點。" if samples else
@@ -388,7 +392,7 @@ font-variant-numeric:tabular-nums;font-size:.84rem}}
 .tiles98>div{{border-radius:7px;padding:8px;min-width:0}}
 .tiles98 :is(b,span,small){{display:block;line-height:1.5;overflow-wrap:anywhere}}
 .tiles98 b{{font-size:1.05rem}}.tiles98 :is(span,small){{color:{neutral};font-size:.73rem}}
-</style><div class="b98" aria-label="自選股漲跌分布"><strong>成交 {total} 檔</strong>　
+</style><div class="b98" role="region" aria-label="自選股漲跌分布"><strong>成交 {total} 檔</strong>　
 <span style="color:{up}">漲 {rise}</span>　平 {flat}　<span style="color:{down}">跌 {fall}</span>{faster}
 <div class="bar98"><i style="flex:{rise};background:{up}"></i><i style="flex:{flat};background:#90A1B5"></i>
 <i style="flex:{fall};background:{down}"></i></div><div class="tiles98">{''.join(tiles)}</div></div>"""

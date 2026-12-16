@@ -17,12 +17,7 @@ import re
 import time
 import uuid
 from ai_research_agents import (
-    AI_RESEARCH_AGENT_SPECS,
-    compute_weekly_technicals,
     compute_enhanced_backtest_metrics,
-    run_portfolio_stress_test,
-    analyze_trading_journal_stats,
-    run_gemini_research_agent,
     render_stock_ai_agents_expander,
     render_ai_research_hub_mode,
 )
@@ -103,7 +98,7 @@ def _run_hidden_script(script_html: str) -> None:
 
 from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+from concurrent.futures import ThreadPoolExecutor
 
 # 頁面配置
 st.set_page_config(
@@ -750,7 +745,6 @@ def validate_and_sanitize_settings(data, default_s=None):
     raw_scale = str(data.get("font_scale", default_s.get("font_scale", "標準字體 (100%)")))
     sanitized["font_scale"] = raw_scale if raw_scale in valid_scales else "標準字體 (100%)"
 
-    valid_themes = ["極淨白・科技終端 (亮白高質感・推薦)", "深空曜石 (機構深色)"]
     raw_theme = str(data.get("ui_theme", default_s.get("ui_theme", "極淨白・科技終端 (亮白高質感・推薦)")))
     if "深空" in raw_theme:
         sanitized["ui_theme"] = "深空曜石 (機構深色)"
@@ -1718,7 +1712,6 @@ def fetch_twse_market_dashboard():
         result["market_phase"] = "🟡 收盤結算中・同步今日證交所收盤數據"
 
     # 3. 連線證交所官方盤後總結算 MI_INDEX (關盤後同步當日含盤後/零股最終成交統計與官方漲跌停家數)
-    mi_matched_today = False
     if not is_intraday_open:
         try:
             mi_url = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?type=MS&response=json"
@@ -1727,7 +1720,6 @@ def fetch_twse_market_dashboard():
                 mi_js = r_mi.json()
                 mi_date = str(mi_js.get("date", "")).strip()
                 if mi_js.get("stat") == "OK" and (not d_str or mi_date == d_str):
-                    mi_matched_today = True
                     result["market_phase"] = f"🟣 已關盤・證交所官方盤後結算 ({mi_date[:4]}-{mi_date[4:6]}-{mi_date[6:]})"
                     for tbl in mi_js.get("tables", []):
                         if not isinstance(tbl, dict):
@@ -4439,6 +4431,7 @@ _NAV_GROUPS = {
     ],
     "🧠 量化": [
         ("⚡ 67檔DCF", "quant_suite"),
+        ("🔎 全市場選股", "twse_screener"),
         ("🏛️ 跨市研究台", "research_desk"),
         ("🧠 AI研究總部", "ai_agents"),
         ("💎 體質雷達", "market"),
@@ -4667,6 +4660,13 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
         st.markdown("""
         > ⚠️ **最高安全與免責宣告**：本系統**純粹提供量化分析與紀律檢核建議，非投資建議**；全面遵守**「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」**原則，僅供現股零股（ROD 限價）波段研究參考，最終決策由使用者自行負責。
 
+        ### V11.10.0 更新
+        - **模組 46｜📅 ETF 配息行事曆**：於「📊 ETF 專區」與「💼 庫存動態」整合證交所 ETF e添富與除權息預告表，顯示除息日、每單位配息、發放日與「待公告」狀態。
+        - **自選股季線（60MA）標籤與篩選**：於「📱 行動籌碼室」與「⚡ 一鍵戰報」零額外連線呈現 `站上季線`／`跌破季線` 標籤與家數統計。
+        - **模組 47｜🔎 全市場上市條件選股器**：於 `🧠 量化 → 🔎 全市場選股` 串接證交所 `BWIBBU_d` 與 `T86`，支援殖利率／本益比／PBR／外資連買天數篩選、高殖利率異常警示、CSV 匯出與一鍵跳轉台股診斷。
+        ### V11.9.9 更新
+        - 無障礙補強：`market_live.py` 自選股漲跌分布區塊加上 `role="region"`，完整配合 `aria-label` 供螢幕閱讀器識別。
+        - 相容性與整潔精修：`market_live.py` Plotly 圖表寬度自動相容新版 `width="stretch"` 與舊版 `use_container_width=True`；清除 `daily_warroom_report.py` 與 `app.py` 未使用匯入與變數。
         ### V11.9.8 更新
         - 頁首、一鍵戰報、庫存與大盤分時採用證交所同筆指數與昨收。美元兌台幣另標 Yahoo 報價時間。
         - 新增加權分時、持股與個股相對表現、自選股漲跌分布。盤中依頁面自動輪詢，斷線留存明確標示。
@@ -4745,11 +4745,11 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
         ### 📝 V11 更新日誌（2026/12/12 單檔扁平架構 × 艾略特波浪三維度）
         - 單檔扁平化 `mobile_chip_hub.py` 根除雲端部署缺檔錯誤，整合 **艾略特波浪三大鐵律 × 費波那契與修正波測距 × 均線／量能／MACD 三維度共振**。
 
-        ### 🌟 系統定位與 V11.9.8 核心架構（17 大主導覽介面・模組編號至 45）
-        - **📡 即時域**：`📱 行動籌碼室`（預設首頁）、`📺 大盤分時`、`📢 外電法說`
-        - **⚡ 置頂直達**：`⚡ 一鍵戰報`（緊鄰即時置頂，1 鍵產出華爾街終盤＋54 時段 5 分鐘表＋2330/★8039 波浪三維度＋全 67 檔 LINE 自動切篇）
-        - **🔍 診斷域**：`🔬 十大指標×葛蘭碧`、`🇹🇼 台股診斷`、`🇺🇸 美股診斷`、`📊 ETF 專區`、`⚡ 台灣期貨`、`📈 美股期貨`
-        - **🧠 量化域**：`⚡ 67檔DCF`（V11.1 強化）、`🏛️ 跨市研究台`（V11.4 升級 10 頁含全球週報雷達）、`🧠 AI研究總部`、`💎 體質雷達`
+        ### 🌟 系統定位與 V11.10.0 核心架構（18 大主導覽介面・模組編號至 47）
+        - **📡 即時域**：`📱 行動籌碼室`（預設首頁・含季線標籤與持股 ETF 配息行事曆）、`📺 大盤分時`、`📢 外電法說`
+        - **⚡ 置頂直達**：`⚡ 一鍵戰報`（緊鄰即時置頂，1 鍵產出華爾街終盤＋54 時段 5 分鐘表＋2330/★8039 波浪三維度＋全自選股季線統計＋LINE 自動切篇）
+        - **🔍 診斷域**：`🔬 十大指標×葛蘭碧`、`🇹🇼 台股診斷`、`🇺🇸 美股診斷`、`📊 ETF 專區`（含模組 46 配息行事曆）、`⚡ 台灣期貨`、`📈 美股期貨`
+        - **🧠 量化域**：`⚡ 67檔DCF`（V11.1 強化）、`🔎 全市場選股`（V11.10 模組 47｜TWSE `BWIBBU_d`＋`T86`）、`🏛️ 跨市研究台`（V11.4 升級 10 頁含全球週報雷達）、`🧠 AI研究總部`、`💎 體質雷達`
         - **🛡️ 風控域**：`🧭 交易員風控`（V10.27）、`💱 外匯與VIX`、`🤖 模擬盤監控`（V11.6 模組 43｜雙軌唯讀）
         - **🔥 全天候保活**：GitHub Actions 雲端喚醒 ＋ `@st.fragment` 無感心跳。
         """)
@@ -5247,6 +5247,17 @@ elif st.session_state.main_mode == "us_futures":
 # ================= 模式 5：📊 ETF 專區 =================
 elif st.session_state.main_mode == "etf":
     st.subheader("📊 ETF 旗艦量化策略雷達")
+    with st.expander("📅 模組 46｜自選／熱門 ETF 配息行事曆（證交所公開資料）", expanded=True):
+        from market_screener_v1110 import render_etf_dividend_calendar_section
+
+        _pf_codes = [str(r.get("code", "")) for r in (st.session_state.get("pf_holdings") or []) if isinstance(r, dict)]
+        render_etf_dividend_calendar_section(
+            watchlist_codes=user_memory.get("tw_favorites", []),
+            portfolio_codes=_pf_codes,
+            stock_names=GLOBAL_STOCK_NAMES,
+            compact=False,
+            key_prefix="etf_zone_div",
+        )
     f_r1_c1, f_r1_c2 = st.columns(2)
     with f_r1_c1:
         if st.button("🔥 全部熱門", type="primary" if st.session_state.etf_category_filter == "全部" else "secondary", use_container_width=True, key="filter_etf_all"):
@@ -5653,6 +5664,20 @@ elif st.session_state.main_mode == "sim_monitor":
 # ================= 模式 16：🔬 V11.7 深度個股技術分析 × 葛蘭碧八大法則 =================
 elif st.session_state.main_mode == "stock_analysis_v117":
     render_stock_analysis_v117_mode(stock_names=GLOBAL_STOCK_NAMES)
+
+# ================= 模式 17：🔎 V11.10 全市場上市條件選股器（TWSE BWIBBU_d ＋ T86） =================
+elif st.session_state.main_mode == "twse_screener":
+    from market_screener_v1110 import render_twse_market_screener_mode
+
+    def _jump_to_tw_diag(code: str) -> None:
+        st.session_state["tw_stock_input_val"] = f"{code}.TW"
+        st.session_state["main_mode"] = "tw_stock"
+        st.rerun()
+
+    render_twse_market_screener_mode(
+        stock_names=GLOBAL_STOCK_NAMES,
+        on_pick_stock_fn=_jump_to_tw_diag,
+    )
 
 # 盤中 30 秒非阻塞式自動刷新控制器 (僅在即時看盤室且勾選時啟動前端計時，不阻塞 Python 執行緒)
 if auto_refresh and st.session_state.get("main_mode") == "live_watch":
