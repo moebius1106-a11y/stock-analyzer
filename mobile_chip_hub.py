@@ -569,9 +569,8 @@ def inject_mobile_v11_css() -> None:
             display: flex; align-items: baseline; gap: 6px;
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
         }}
-        .v11-wl-name {{ font-size: 0.94rem; font-weight: 800; color: {t['txt_pri']}; overflow-wrap: anywhere; min-width: 0; overflow: hidden; text-overflow: ellipsis; }}
-        .v11-wl-code {{ font-size: 0.75rem; color: {t['txt_mut']}; flex-shrink: 0; }}
-        .v11-wl-status {{ font-size: 0.78rem; color: {t['txt_sec']}; overflow-wrap: anywhere; }}
+        .v11-wl-name {{ font-size: 0.94rem; font-weight: 800; color: {t['txt_pri']}; overflow-wrap: anywhere; }}
+        .v11-wl-code {{ font-size: 0.75rem; color: {t['txt_mut']}; }}
         .v11-wl-spark {{ width: 74px; height: 30px; flex-shrink: 0; }}
         .v11-wl-right {{ text-align: right; flex-shrink: 0; min-width: 78px; }}
         .v11-wl-px {{ font-size: 0.96rem; font-weight: 800; color: {t['txt_pri']}; }}
@@ -1609,24 +1608,6 @@ def _live_price_for_last_bar(history_df, twse_live):
         if isinstance(twse_live.get("match_price"), bool):
             return None
         px = float(twse_live.get("match_price") or 0.0)
-        if not np.isfinite(px) or px <= 0:
-            return None
-        hi_raw, lo_raw = twse_live.get("high"), twse_live.get("low")
-        if hi_raw is not None or lo_raw is not None:
-            if isinstance(hi_raw, bool) or isinstance(lo_raw, bool):
-                return None
-            hi = float(hi_raw) if hi_raw is not None else None
-            lo = float(lo_raw) if lo_raw is not None else None
-            if hi is not None and (not np.isfinite(hi) or hi <= 0):
-                return None
-            if lo is not None and (not np.isfinite(lo) or lo <= 0):
-                return None
-            if hi is not None and lo is not None and hi < lo:
-                return None
-            if hi is not None and px > hi:
-                return None
-            if lo is not None and px < lo:
-                return None
         quote_day = datetime.strptime(str(twse_live.get("date_str") or "").strip(), "%Y%m%d").date()
         if quote_day.strftime("%Y%m%d") != twse_live.get("date_str"):
             return None
@@ -1637,7 +1618,7 @@ def _live_price_for_last_bar(history_df, twse_live):
             last_day = pd.Timestamp(raw).date()
     except (TypeError, ValueError, KeyError, IndexError, AttributeError):
         return None
-    return px if quote_day == last_day else None
+    return px if np.isfinite(px) and px > 0 and quote_day == last_day else None
 
 
 def _render_aligned_chip_chart(
@@ -1770,15 +1751,14 @@ def _render_aligned_chip_chart(
         xaxis_rangeslider_visible=False,
         hovermode="x unified",
     )
-    fig.update_xaxes(type="category", nticks=5, showgrid=True, gridcolor=gr_col, tickfont=dict(color=f_col), row=1, col=1)
-    fig.update_xaxes(type="category", nticks=5, showgrid=True, gridcolor=gr_col, tickfont=dict(color=f_col), row=2, col=1)
-    fig.update_yaxes(showgrid=True, gridcolor=gr_col, side="right", tickfont=dict(color=f_col), row=1, col=1)
-    fig.update_yaxes(showgrid=True, gridcolor=gr_col, side="right", tickfont=dict(color=f_col), row=2, col=1)
+    fig.update_xaxes(type="category", nticks=5, showgrid=True, gridcolor=gr_col, row=1, col=1)
+    fig.update_xaxes(type="category", nticks=5, showgrid=True, gridcolor=gr_col, row=2, col=1)
+    fig.update_yaxes(showgrid=True, gridcolor=gr_col, side="right", row=1, col=1)
+    fig.update_yaxes(showgrid=True, gridcolor=gr_col, side="right", row=2, col=1)
 
     st.plotly_chart(
         fig,
         use_container_width=True,
-        theme=None,
         config={"displayModeBar": False, "scrollZoom": False},
     )
 
@@ -1936,8 +1916,8 @@ def _render_watchlist_cards(watchlist: list[dict], selected_code: str, key_prefi
         st.markdown(
             f'<div class="v11-wl-card {"active" if c == selected_code else ""}">'
             f'  <div class="v11-wl-left">'
-            f'    <div class="v11-wl-title" title="{escape(str(nm))} ({c})"><span class="v11-wl-name">{escape(str(nm))}</span><span class="v11-wl-code">{c}</span></div>'
-            f'    <div class="v11-wl-status">{escape(str(r.get("status_label") or "行情待核對"))}</div>'
+            f'    <div class="v11-wl-title"><span class="v11-wl-name">{escape(str(nm))}</span><span class="v11-wl-code">{c}</span></div>'
+            f'    <div style="font-size:.78rem;overflow-wrap:anywhere">{escape(str(r.get("status_label") or "行情待核對"))}</div>'
             f'    <div class="v11-tags" style="margin-top:4px;">{tags_html}</div>'
             f'  </div>'
             f'  {_build_sparkline_svg(r.get("spark_prices", []), pct)}'
@@ -2397,8 +2377,8 @@ def render_mobile_chip_hub_mode(
                 current = next((x for x in watch if x["code"] == new_c), None)
                 yf_tk = _to_yf_ticker(custom_in, stock_names)
                 explicit = custom_in.strip().upper().endswith((".TW", ".TWO"))
-                # v11.9.5：只有新增、同代號改市場或尚未抓過時才強制重抓整份自選（避免取價失敗時重複切換觸發強制重抓）。
-                needs_pull = (current is None or not st.session_state.get("mc_last_tick_pull_ts")
+                # v11.9.4：只有新增、同代號改市場或尚未抓過時才強制重抓整份自選。
+                needs_pull = (current is None or current.get("price") is None
                               or (explicit and current.get("yf_ticker") != yf_tk))
                 if current and explicit:
                     current["market_pinned"] = True
