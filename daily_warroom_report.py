@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from html import escape as escape_txt
 from datetime import datetime, timedelta, timezone
 import math
 import re
@@ -82,8 +83,106 @@ GROUP_DISPLAY_ORDER: list[tuple[str, str]] = [
     ("⚡AI科技供應鏈", "5. ⚡ AI／PCB／光通訊／散熱與設備（24 檔）"),
     ("🚢傳產記憶體ETF", "6. 🚢 傳產／航運／軍工／記憶體／主動 ETF（19 檔）"),
     ("⚠️高波動警戒", "7. ⚠️ 高波動警戒（3 檔）"),
-    ("⛔風險隔離", "8. ⛔ 風險隔離與永久禁區攔截"),
+    ("📌我的自選", "8. 📌 我的自選股（不在內建清單者）"),
+    ("⛔風險隔離", "9. ⛔ 風險隔離與永久禁區攔截"),
 ]
+MY_GROUP = "📌我的自選"
+_CODE_RE = re.compile(r"[0-9]{4,6}[A-Z]?")
+
+
+def build_watchlist_specs(extra_symbols=None) -> list[tuple[str, str, str, str, str]]:
+    """內建清單加上使用者自選股（去重；隔離代號不另加）。extra_symbols 為 [(yf 代號, 名稱), ...]。"""
+    specs = list(FULL_WATCHLIST_67)
+    seen = {s[0] for s in specs}
+    for item in extra_symbols or []:
+        try:
+            sym, name = item
+        except (TypeError, ValueError):
+            continue
+        sym = str(sym or "").strip().upper()
+        code = sym.rsplit(".", 1)[0] if sym.endswith((".TW", ".TWO")) else sym
+        if not _CODE_RE.fullmatch(code) or code in seen:
+            continue
+        if not sym.endswith((".TW", ".TWO")):
+            sym = f"{code}.TW"
+        clean = re.sub(r"[<>\"'`\x00-\x1f]", "", str(name or code))[:16] or code
+        # 隔離代號仍列出（歸入風險隔離組，只顯示攔截說明，不查價）
+        specs.append((code, sym, clean, "⛔風險隔離" if code in RESTRICTED_CODES else MY_GROUP, "個股"))
+        seen.add(code)
+    return specs
+
+
+def collect_extra_symbols(tw_favorites=None, stock_names=None, session=None, typed: str = "") -> list[tuple[str, str]]:
+    """彙整要加進戰報的代號：自選清單、行動籌碼室自選卡、庫存動態持股、手動追加（逗號分隔）。"""
+    names = stock_names or {}
+    pool: list[str] = [str(x) for x in (tw_favorites or []) if isinstance(x, str)]
+    sess = session or {}
+    for row in sess.get("mc_watchlist") or []:
+        if isinstance(row, dict) and row.get("code"):
+            pool.append(str(row.get("yf_ticker") or row["code"]))
+    pf = sess.get("pf_table")
+    if isinstance(pf, pd.DataFrame) and "代號" in pf.columns:
+        pool.extend(str(x) for x in pf["代號"].dropna().tolist())
+    for tok in re.split(r"[,，、\s]+", typed or ""):
+        if tok.strip():
+            pool.append(tok.strip())
+    out: list[tuple[str, str]] = []
+    for raw in pool[:200]:
+        sym = raw.strip().upper()
+        code = sym.rsplit(".", 1)[0] if sym.endswith((".TW", ".TWO")) else sym
+        if not sym.endswith((".TW", ".TWO")):
+            sym = f"{code}.TWO" if f"{code}.TWO" in names else f"{code}.TW"
+        out.append((sym, names.get(sym) or names.get(code) or code))
+    return out
+
+
+def apply_live_quotes(rows: list[dict[str, Any]], quotes: dict[str, dict[str, Any]] | None,
+                      now: datetime | None = None) -> list[dict[str, Any]]:
+    """用證交所當日實際成交價覆蓋日線收盤。參考價（未成交）不覆蓋；每列標示價格來源與時間。"""
+    now = (now or datetime.now(TAIPEI_TZ)).astimezone(TAIPEI_TZ)
+    today = now.strftime("%Y%m%d")
+    out = []
+    for r in rows:
+        row = dict(r)
+        q = (quotes or {}).get(row.get("yf_sym") or "")
+        live_ok = False
+        if not row.get("restricted") and isinstance(q, dict) and q.get("is_trading") is True \
+                and q.get("date_str") == today:
+            try:
+                px, prev = float(q["match_price"]), float(q.get("yesterday_close") or 0)
+                tick = str(q.get("time") or "")
+                live_ok = px > 0 and prev > 0 and math.isfinite(px) and math.isfinite(prev) \
+                    and "09:00:00" <= tick <= "13:30:00" and tick <= now.strftime("%H:%M:%S")
+            except (TypeError, ValueError, KeyError):
+                live_ok = False
+        if live_ok:
+            row["live"] = True
+            row["src"] = f"成交 {tick}"
+            row["close"] = round(px, 2)
+            row["chg_pct"] = round((px / prev - 1.0) * 100.0, 2)
+            try:
+                row["vol_lots"] = int(q.get("lots") or row.get("vol_lots") or 0)
+            except (TypeError, ValueError):
+                pass
+            if row.get("ok") and row.get("ma20"):
+                row["above_ma20"] = px >= float(row["ma20"])
+            elif not row.get("ok"):
+                row.update(ok=True, ma20=None, above_ma20=None, est_lo=None, est_hi=None, up_prob=None,
+                           tag="均線資料不足・僅列即時價")
+        else:
+            row["live"] = False
+            if row.get("ok"):
+                row["src"] = f"日線 {row.get('bar_date', '')}".strip()
+        out.append(row)
+    return out
+
+
+def watchlist_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
+    active = [r for r in rows if not r.get("restricted")]
+    live = sum(1 for r in active if r.get("live"))
+    daily = sum(1 for r in active if r.get("ok") and not r.get("live"))
+    return {"total": len(rows), "live": live, "daily": daily, "pending": len(active) - live - daily,
+            "restricted": len(rows) - len(active)}
 
 
 def _is_dark_mode() -> bool:
@@ -377,9 +476,9 @@ def _fetch_leader_deep_pack(yf_sym: str) -> dict[str, Any]:
         return {"ok": False, "symbol": yf_sym}
 
 
-def _fetch_67_watchlist_metrics(lead_bias_pct: float) -> list[dict[str, Any]]:
-    """高速批次抓取全 67 檔自選股最新收盤、漲跌%、均線位階、量能比與隔日/當日區間預測."""
-    specs = list(FULL_WATCHLIST_67)
+def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None) -> list[dict[str, Any]]:
+    """批次抓取自選清單（內建 67 檔＋使用者自選）日線收盤、漲跌%、均線位階、量能比與區間估算."""
+    specs = list(specs) if specs is not None else list(FULL_WATCHLIST_67)
     if not specs:
         return []
 
@@ -425,7 +524,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float) -> list[dict[str, Any]]:
             cands.append(sym[:-4] + ".TW")
         for cand in cands:
             try:
-                h = yf.Ticker(cand).history(period="3mo", interval="1d")
+                h = yf.Ticker(cand).history(period="3mo", interval="1d", auto_adjust=False)
                 if h is not None and not h.empty:
                     if isinstance(h.columns, pd.MultiIndex):
                         h.columns = h.columns.get_level_values(0)
@@ -448,6 +547,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float) -> list[dict[str, Any]]:
             rows_out.append(
                 {
                     "code": code,
+                    "yf_sym": yf_sym,
                     "name": name,
                     "group": group_lbl,
                     "type": asset_type,
@@ -463,6 +563,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float) -> list[dict[str, Any]]:
             rows_out.append(
                 {
                     "code": code,
+                    "yf_sym": yf_sym,
                     "name": name,
                     "group": group_lbl,
                     "type": asset_type,
@@ -516,9 +617,15 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float) -> list[dict[str, Any]]:
         else:
             tag = "月線下方整理・防禦觀望"
 
+        try:
+            bar_date = pd.Timestamp(closes.index[-1]).strftime("%m/%d")
+        except Exception:
+            bar_date = ""
         rows_out.append(
             {
                 "code": code,
+                "yf_sym": yf_sym,
+                "bar_date": bar_date,
                 "name": name,
                 "group": group_lbl,
                 "type": asset_type,
@@ -540,7 +647,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float) -> list[dict[str, Any]]:
 
 
 @st.cache_data(ttl=300, show_spinner=False)
-def fetch_full_warroom_bundle() -> dict[str, Any]:
+def fetch_full_warroom_bundle(extra_symbols: tuple = ()) -> dict[str, Any]:
     """平行整合華爾街終盤、全球五維度週報、大盤／2330／★8039 深度波浪與全 67 檔即時數據."""
     us_quotes: dict[str, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=8) as ex:
@@ -576,7 +683,8 @@ def fetch_full_warroom_bundle() -> dict[str, Any]:
     if tw_prev_pct <= -3.0 and (sox_pct > 1.0 or tsm_pct > 1.0):
         lead_bias_pct = round(lead_bias_pct + 0.55, 2)
 
-    watchlist_67 = _fetch_67_watchlist_metrics(lead_bias_pct=lead_bias_pct)
+    watchlist_67 = _fetch_67_watchlist_metrics(lead_bias_pct=lead_bias_pct,
+                                               specs=build_watchlist_specs(extra_symbols))
 
     return {
         "generated_at": datetime.now(TAIPEI_TZ).strftime("%Y/%m/%d %H:%M（CST）"),
@@ -675,6 +783,10 @@ def _format_leader_wave_section(
     lines = [
         f"🌊【{title_label}（{pack['last_date']} 收 {c:,.2f} / {pct:+.2f}% / 量 {vol_lots:,} 張）V11.5 結構診斷】",
     ]
+    live = pack.get("live")
+    if isinstance(live, dict) and live.get("close"):
+        lines.append(f"- 盤中即時：現 {live['close']:,.2f} / {live['chg_pct']:+.2f}%（{live['src']}）；"
+                     f"以下結構仍以 {pack['last_date']} 日線計算。")
     if ew.get("has_data"):
         lines.append(f"1. 艾略特波浪三大鐵律（{ew['wave_type']}｜{ew['wave_stage']}）：")
         for r_txt, ok_f in ew.get("cardinal_rules", []):
@@ -967,7 +1079,7 @@ def build_warroom_report_parts(
     wl_header_title = (
         f"📌【五、{target_wd_str} 核心重點股即時連線預測（精簡版）】"
         if compact_mode
-        else f"📌【五、{target_wd_str} 全存檔 67 檔自選股即時連線完整戰報】"
+        else f"📌【五、{target_wd_str} 全 {len(wl67)} 檔自選股即時連線完整戰報】"
     )
     sections.append(wl_header_title)
 
@@ -980,11 +1092,15 @@ def build_warroom_report_parts(
             if it.get("restricted"):
                 grp_lines.append(f"  - {it['code']} {it['name']}：{it['note']}")
             elif not it.get("ok"):
-                grp_lines.append(f"  - {it['code']} {it['name']}：★待核對（查無即時收盤資料）")
+                grp_lines.append(f"  - {it['code']} {it['name']}：★待核對（查無即時成交與日線資料）")
             else:
+                px_lbl = "現" if it.get("live") else "收"
+                src = f"｜{it['src']}" if it.get("src") else ""
+                est = (f"｜估 {it['est_lo']:+.1f}%～{it['est_hi']:+.1f}%（漲{it['up_prob']}%）"
+                       if it.get("est_lo") is not None else "")
                 grp_lines.append(
-                    f"  - {it['code']} {it['name']}（收 {it['close']:,.2f} / {it['chg_pct']:+.2f}%）"
-                    f"｜估 {it['est_lo']:+.1f}%～{it['est_hi']:+.1f}%（漲{it['up_prob']}%）｜{it['tag']}"
+                    f"  - {it['code']} {it['name']}（{px_lbl} {it['close']:,.2f} / {it['chg_pct']:+.2f}%{src}）"
+                    f"{est}｜{it['tag']}"
                 )
         if grp_key == "⛔風險隔離":
             grp_lines.append("  - 永久禁區全面攔截：3443 創意、3037 欣興、3374 精材、5274 信驊、2314 台揚（嚴禁買進）。")
@@ -999,8 +1115,10 @@ def build_warroom_report_parts(
 
     tw_base_str = f"{tw_base:,.2f}（{tw_base_pct:+.2f}%）" if tw_base > 0 else "★待核對"
     wtx_str = _q_str("WTX", ",.0f")
-    meta_line = f"更新：{bundle['generated_at']}｜台股基準：{tw_base_str}｜台指期：{wtx_str}｜台股紅漲綠跌"
-    report_title = f"V11.5 全模組戰報｜跨市五維度 ✕ 54時段預測 ✕ 全67檔（{target_wd_str}）"
+    live_at = bundle.get("live_at") or "★待核對"
+    meta_line = (f"盤勢更新：{bundle['generated_at']}｜個股即時報價：{live_at}｜台股基準：{tw_base_str}"
+                 f"｜台指期：{wtx_str}｜台股紅漲綠跌")
+    report_title = f"V11.5 全模組戰報｜跨市五維度 ✕ 54時段預測 ✕ 全{len(wl67)}檔（{target_wd_str}）"
 
     parts = split_line_memo_parts(
         report_title=report_title,
@@ -1010,6 +1128,7 @@ def build_warroom_report_parts(
     )
 
     ok_67_cnt = sum(1 for r in wl67 if r.get("ok"))
+    counts = watchlist_counts(wl67)
     return {
         "parts": parts,
         "target_wd_str": target_wd_str,
@@ -1024,17 +1143,38 @@ def build_warroom_report_parts(
         "tsm_str": _q_str("TSM", ",.2f", "$"),
         "ok_67_cnt": ok_67_cnt,
         "total_67_cnt": len(wl67),
+        "counts": counts,
     }
 
 
 # ==============================================================================
 # 三、 V11.5 主控渲染介面（一鍵點擊即產出・LINE 記事本自動切篇一鍵複製）
 # ==============================================================================
+@st.cache_data(ttl=20, show_spinner=False)
+def _cached_live_quotes(_fetch_batch_fn, symbols: tuple) -> tuple[dict[str, Any], str, dict[str, Any]]:
+    """個股即時報價只快取 20 秒，與 5 分鐘的盤勢資料分開，畫面才是當下狀態。"""
+    try:
+        quotes = _fetch_batch_fn(list(symbols)) or {}
+    except Exception:
+        quotes = {}
+    status = getattr(_fetch_batch_fn, "last_status", None) or {}
+    return quotes, datetime.now(TAIPEI_TZ).strftime("%H:%M:%S"), dict(status)
+
+
 def render_daily_warroom_report_mode(
     fetch_twse_dashboard_fn: Callable[[], dict[str, Any]] | None = None,
+    fetch_live_batch_fn: Callable[[list[str]], dict[str, Any]] | None = None,
+    extra_symbols: list[tuple[str, str]] | None = None,
+    stock_names: dict[str, str] | None = None,
 ) -> None:
-    """渲染 V11.5 一鍵全 67 檔跨市場即時戰報中心（置頂『⚡ 一鍵戰報』直達）."""
+    """渲染一鍵戰報：內建清單＋自選股＋行動自選卡＋庫存＋手動追加，盤中以證交所成交價覆蓋日線收盤."""
     _inject_warroom_css()
+    typed = st.text_input("追加監控代號（選填，逗號分隔，例如 2881,2882,00878）", key="v115_wr_extra_codes",
+                          max_chars=300)
+    pooled = collect_extra_symbols(stock_names=stock_names, session=st.session_state, typed=typed)
+    extra = tuple((str(a), str(b)) for a, b in list(extra_symbols or []) + pooled)
+    specs = build_watchlist_specs(extra)
+    n_total = len(specs)
 
     c_top1, c_top2 = st.columns([1.45, 1.0])
     with c_top1:
@@ -1044,14 +1184,32 @@ def render_daily_warroom_report_mode(
             key="v115_wr_compact_toggle",
         )
     with c_top2:
-        if st.button("🔄 立即重新連線刷新全 67 檔", type="primary", use_container_width=True, key="v115_wr_force_refresh"):
+        if st.button(f"🔄 立即重新連線刷新全 {n_total} 檔", type="primary", use_container_width=True, key="v115_wr_force_refresh"):
             fetch_full_warroom_bundle.clear()
+            _cached_live_quotes.clear()
+            if fetch_twse_dashboard_fn is not None and hasattr(fetch_twse_dashboard_fn, "clear"):
+                fetch_twse_dashboard_fn.clear()
             if fetch_global_weekly_radar_snapshot is not None:
                 fetch_global_weekly_radar_snapshot.clear()
             st.rerun()
 
-    with st.spinner("⚡ 已啟動 V11.5 全模組連線：正在同步華爾街最新終盤、台股 10 點開盤基準、波浪費波三維度與全 67 檔自選股..."):
-        bundle = fetch_full_warroom_bundle()
+    with st.spinner(f"⚡ 正在同步華爾街終盤、台股基準、波浪三維度與全 {n_total} 檔自選股即時報價..."):
+        bundle = dict(fetch_full_warroom_bundle(extra))
+        if fetch_live_batch_fn is not None:
+            syms = tuple(s[1] for s in specs if s[0] not in RESTRICTED_CODES)
+            quotes, live_at, link = _cached_live_quotes(fetch_live_batch_fn, syms)
+            bundle["watchlist_67"] = apply_live_quotes(bundle["watchlist_67"], quotes)
+            for key, code in (("p2330", "2330"), ("p8039", "8039")):
+                hit = next((r for r in bundle["watchlist_67"] if r.get("code") == code and r.get("live")), None)
+                if hit and isinstance(bundle.get(key), dict):
+                    bundle[key] = {**bundle[key], "live": {k: hit[k] for k in ("close", "chg_pct", "src")}}
+            bundle["live_at"] = f"{live_at} 取得 {len(quotes)} 檔"
+            bundle["link"] = link
+            if link.get("ok") is False:
+                st.warning(f"證交所即時報價未取得（{escape_txt(str(link.get('reason', '')))}），"
+                           "以下價格為日線收盤，請以標示的日期為準。")
+        else:
+            bundle["watchlist_67"] = apply_live_quotes(bundle["watchlist_67"], {})
         twse_dash = None
         if fetch_twse_dashboard_fn is not None:
             try:
@@ -1067,7 +1225,7 @@ def render_daily_warroom_report_mode(
         f"""
         <div class="wr-hero">
             <div class="wr-hero-top">
-                <span class="wr-title">⚡ V11.5 一鍵全 67 檔跨市即時戰報</span>
+                <span class="wr-title">⚡ 一鍵全 {built['total_67_cnt']} 檔跨市即時戰報</span>
                 <span class="wr-badge">已自動切分 {len(parts)} 篇｜每篇 ≤ 5,000 字</span>
             </div>
             <div class="wr-sub">
@@ -1092,9 +1250,9 @@ def render_daily_warroom_report_mode(
                 <div class="wr-kpi-sub">TSM：{built['tsm_str']}</div>
             </div>
             <div class="wr-kpi">
-                <div class="wr-kpi-lbl">全 67 檔連線狀態</div>
-                <div class="wr-kpi-val">{built['ok_67_cnt']} / {built['total_67_cnt']} 檔即時</div>
-                <div class="wr-kpi-sub">總字數 {total_chars:,} 字元</div>
+                <div class="wr-kpi-lbl">全 {built['total_67_cnt']} 檔價格來源</div>
+                <div class="wr-kpi-val">即時 {built['counts']['live']}｜日線 {built['counts']['daily']}</div>
+                <div class="wr-kpi-sub">待核對 {built['counts']['pending']}｜隔離 {built['counts']['restricted']}｜報價 {escape_txt(bundle.get('live_at') or '★待核對')}</div>
             </div>
         </div>
         """,

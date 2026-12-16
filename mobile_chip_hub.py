@@ -2278,6 +2278,16 @@ def _checked_live(fetch, symbol: str) -> dict | None:
     return None
 
 
+def live_link_note(fetch_fn: Callable | None) -> str:
+    """證交所連線失敗時說明原因，讓使用者知道畫面為何是日線而非即時價。"""
+    info = getattr(fetch_fn, "last_status", None)
+    if not isinstance(info, dict) or info.get("ok") is not False:
+        return ""
+    reason = escape(str(info.get("reason") or "證交所即時連線失敗"))[:40]
+    at = escape(str(info.get("at") or ""))[:8]
+    return f"（{reason}{' ' + at if at else ''}）"
+
+
 def _clear_tape(code: str) -> None:
     for key in ("mc_prev_lots", "mc_tick_tape", "mc_tick_source"):
         st.session_state.setdefault(key, {}).pop(code, None)
@@ -2697,6 +2707,7 @@ def render_portfolio_page(fetch_fn: Callable[[str], dict | None], stock_names: d
                     [["2330", 10000.0, 1500.0], ["2317", 10000.0, 180.0], ["0050", 5000.0, 175.0]],
                     columns=PF_COLUMNS,
                 )
+                st.session_state.pop("pf_editor", None)
                 st.rerun()
         with c_clr:
             if st.button("🗑️ 清空持股", use_container_width=True, key="pf_clear_rows"):
@@ -2704,6 +2715,7 @@ def render_portfolio_page(fetch_fn: Callable[[str], dict | None], stock_names: d
                     {"代號": pd.Series(dtype="string"), "股數": pd.Series(dtype="float"),
                      "成本均價": pd.Series(dtype="float")}
                 )
+                st.session_state.pop("pf_editor", None)
                 st.rerun()
         up = st.file_uploader("載入持股 CSV（欄位依序：代號、股數、成本均價）", type=["csv"], key="pf_upload")
         if up is not None:
@@ -2715,6 +2727,9 @@ def render_portfolio_page(fetch_fn: Callable[[str], dict | None], stock_names: d
                     loaded.columns = [str(col).strip() for col in loaded.columns]
                     if list(loaded.columns[:3]) == PF_COLUMNS:
                         base = loaded[PF_COLUMNS]
+                        if st.session_state.get("pf_csv_sig") != (up.name, getattr(up, "size", 0)):
+                            st.session_state["pf_csv_sig"] = (up.name, getattr(up, "size", 0))
+                            st.session_state.pop("pf_editor", None)
                     else:
                         st.warning("CSV 欄位需依序為：代號、股數、成本均價")
                 except Exception:
@@ -2920,6 +2935,7 @@ def render_mobile_chip_hub_mode(
                 daily = hp.get("df")
                 if isinstance(daily, pd.DataFrame) and "date" in daily and len(daily):
                     row["status_label"] += f" · {daily['date'].iloc[-1]}"
+                row["status_label"] += live_link_note(fetch_twse_realtime_fn)
                 row["twse_live"] = None
             else:
                 row.update(price=None, pct_change=None, twse_live=None, status_label="🟡 行情待核對")
