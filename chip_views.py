@@ -313,12 +313,22 @@ def broker_panel(code):
 
 
 def chart_panel(code, hp):
+    if not isinstance(hp, dict):
+        st.info("★待核對　沒有可核對的日 K。")
+        return
+    resolved = hp.get("resolved_ticker")
+    if resolved is not None:
+        ticker = resolved.strip().upper() if isinstance(resolved, str) else ""
+        if ticker not in (code, f"{code}.TW", f"{code}.TWO"):
+            st.warning("★待核對　行情代號與目前標的不符，暫停繪圖與試算。")
+            return
+        resolved = ticker
     try:
         df = cr.price_frame(hp.get("df"))
     except (TypeError, ValueError):
         st.info("★待核對　沒有可核對的完整日 K，暫停均線計算。")
         return
-    resolved = hp.get("resolved_ticker") or code
+    resolved = resolved or code
     mark_date(df.date.iloc[-1].date(), source=f"{resolved} yfinance 日 K", unit="價：元／量：約張")
     st.caption(
         f"{resolved}　·　沿用本站 yfinance 日 K 價格，盤中最後一根可能尚未收盤。"

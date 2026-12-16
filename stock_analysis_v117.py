@@ -74,6 +74,12 @@ INDUSTRY_WEIGHTS = {
 # 1. Pure-Python / List Technical Indicator Core (Zero-Crash, Offline-Testable)
 # ============================================================================
 
+INDICATOR_BASIS_NOTE = (
+    "📐 指標參數：RSI(14，Wilder 平滑)、MACD(12, 26, 9；表內為柱狀 OSC＝DIF－DEA)、KD(9, 3, 3)、"
+    "均線 5／20／60 日、ATR(14，Wilder)｜價格基準：yfinance 未還原權息日 K（不含盤中即時價）"
+)
+
+
 def _sma(vals: list[float], n: int) -> list[float | None]:
     out: list[float | None] = [None] * len(vals)
     if n <= 0 or len(vals) < n:
@@ -133,6 +139,70 @@ def _fmt_num(v: float | None, dec: int = 2) -> str:
     return f"{val:,.{dec}f}"
 
 
+def regular_trade(quote, now: datetime) -> bool:
+    """Allow only a confirmed ordinary-session print to update today's bar."""
+    if not isinstance(quote, dict) or quote.get("is_trading") is not True:
+        return False
+    if now.tzinfo is not None:
+        now = now.astimezone(TAIPEI_TZ)
+    tick = quote.get("time")
+    if not isinstance(tick, str) or quote.get("date_str") != now.strftime("%Y%m%d"):
+        return False
+    try:
+        clock = datetime.strptime(tick, "%H:%M:%S").strftime("%H:%M:%S")
+        raw = quote.get("match_price")
+        return (not isinstance(raw, bool) and 0 < float(raw) < math.inf
+                and now.year in TW_CALENDAR_YEARS and _is_tw_trading_day(now.date())
+                and tick == clock and "09:00:00" <= tick <= "13:30:00"
+                and tick <= now.strftime("%H:%M:%S"))
+    except (ValueError, TypeError, OverflowError):
+        return False
+
+
+def momentum_series(c: list[float]):
+    """Shared close-only indicators, including identical seeds and warm-up gaps."""
+    n = len(c)
+    # MACD (12, 26, 9)
+    ema12 = _ema(c, 12)
+    ema26 = _ema(c, 26)
+    macd_line: list[float | None] = [
+        (ema12[i] - ema26[i]) if (ema12[i] is not None and ema26[i] is not None) else None
+        for i in range(n)
+    ]
+    valid_macd = [x for x in macd_line if x is not None]
+    sig_compact = _ema(valid_macd, 9) if len(valid_macd) >= 9 else [None] * len(valid_macd)
+    macd_sig: list[float | None] = [None] * n
+    macd_hist: list[float | None] = [None] * n
+    idx = 0
+    for i in range(n):
+        if macd_line[i] is not None:
+            macd_sig[i] = sig_compact[idx]
+            if macd_sig[i] is not None:
+                macd_hist[i] = macd_line[i] - macd_sig[i]  # type: ignore[operator]
+            idx += 1
+
+    # RSI(14)
+    gains = [0.0] * n
+    losses = [0.0] * n
+    for i in range(1, n):
+        diff = c[i] - c[i - 1]
+        gains[i] = max(diff, 0.0)
+        losses[i] = max(-diff, 0.0)
+    ag = _wilder(gains, 14, start=1)
+    al = _wilder(losses, 14, start=1)
+    rsi: list[float | None] = [None] * n
+    for i in range(n):
+        if ag[i] is not None and al[i] is not None:
+            if ag[i] <= 1e-12 and al[i] <= 1e-12:
+                rsi[i] = 50.0
+            elif al[i] <= 1e-12:
+                rsi[i] = 100.0
+            else:
+                rsi[i] = 100.0 - 100.0 / (1.0 + ag[i] / al[i])
+
+    return rsi, macd_line, macd_sig, macd_hist
+
+
 def compute_series(bars: list[dict[str, float]]) -> dict[str, list[Any]]:
     """Compute all 10 indicator time series from OHLCV bar dicts."""
     n = len(bars)
@@ -157,24 +227,7 @@ def compute_series(bars: list[dict[str, float]]) -> dict[str, list[Any]]:
             bb_up[i] = m + 2.0 * std
             bb_dn[i] = m - 2.0 * std
 
-    # MACD (12, 26, 9)
-    ema12 = _ema(c, 12)
-    ema26 = _ema(c, 26)
-    macd_line: list[float | None] = [
-        (ema12[i] - ema26[i]) if (ema12[i] is not None and ema26[i] is not None) else None
-        for i in range(n)
-    ]
-    valid_macd = [x for x in macd_line if x is not None]
-    sig_compact = _ema(valid_macd, 9) if len(valid_macd) >= 9 else [None] * len(valid_macd)
-    macd_sig: list[float | None] = [None] * n
-    macd_hist: list[float | None] = [None] * n
-    idx = 0
-    for i in range(n):
-        if macd_line[i] is not None:
-            macd_sig[i] = sig_compact[idx]
-            if macd_sig[i] is not None:
-                macd_hist[i] = macd_line[i] - macd_sig[i]  # type: ignore[operator]
-            idx += 1
+    rsi, macd_line, macd_sig, macd_hist = momentum_series(c)
 
     # TR, ATR(14), ADX/+DI/-DI(14)
     tr = [0.0] * n
@@ -208,25 +261,6 @@ def compute_series(bars: list[dict[str, float]]) -> dict[str, list[Any]]:
     adx_sm = _wilder(dx_vals, 14)
     for j, i in enumerate(dx_idx):
         adx[i] = adx_sm[j]
-
-    # RSI(14)
-    gains = [0.0] * n
-    losses = [0.0] * n
-    for i in range(1, n):
-        diff = c[i] - c[i - 1]
-        gains[i] = max(diff, 0.0)
-        losses[i] = max(-diff, 0.0)
-    ag = _wilder(gains, 14, start=1)
-    al = _wilder(losses, 14, start=1)
-    rsi: list[float | None] = [None] * n
-    for i in range(n):
-        if ag[i] is not None and al[i] is not None:
-            if ag[i] <= 1e-12 and al[i] <= 1e-12:
-                rsi[i] = 50.0
-            elif al[i] <= 1e-12:
-                rsi[i] = 100.0
-            else:
-                rsi[i] = 100.0 - 100.0 / (1.0 + ag[i] / al[i])
 
     # KD (9, 3, 3)
     k_val: list[float | None] = [None] * n
@@ -660,6 +694,24 @@ def valid_daily_bars(bars):
     return previous is not None
 
 
+def checked_daily_frame(frame):
+    """Use the same missing-row limit and OHLC checks as module 44."""
+    keys = ["Open", "High", "Low", "Close", "Volume"]
+    try:
+        if frame is None or frame.empty or not frame.columns.is_unique:
+            return None
+        if not frame.index.is_unique or not frame.index.is_monotonic_increasing:
+            return None
+        data = frame[keys].astype("float64").dropna()
+        if len(data) < 5 or len(frame) - len(data) > 0.05 * len(frame):
+            return None
+        bars = (dict(date=str(idx.date()), open=o, high=h, low=l, close=c, volume=v)
+                for idx, o, h, l, c, v in data.itertuples(name=None))
+        return data.copy() if valid_daily_bars(bars) else None
+    except (AttributeError, ValueError, TypeError, KeyError, OverflowError):
+        return None
+
+
 def _recent_closes(frame, n):
     if frame is None or len(frame) < n:
         return None
@@ -989,6 +1041,7 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
         # V11.8：手機只看得到前兩三欄，把「方向／分數」放在指標名稱之後
         _cols = ["指標", "方向", "分數", "目前數值", "前一日數值", "交叉", "與多數衝突"]
         st.dataframe(pd.DataFrame(ind_rows)[_cols], use_container_width=True, hide_index=True)
+    st.caption(INDICATOR_BASIS_NOTE + f"｜計算基準日：{bars[-1]['date']}")
 
     # 估值指標 5 卡
     st.markdown("#### 💰 估值指標")
@@ -1026,6 +1079,9 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     rc[0].metric("固定停損 (-8%)", f"{rp['fixed_stop_8']:,.2f}")
     rc[1].metric("固定停利 (+16%)", f"{rp['fixed_tp_16']:,.2f}")
     rc[2].metric("ATR 停損 (2×ATR)", _fmt_num(rp["atr_stop_2x"], 2))
+    if rp.get("atr_stop_2x") and close_now and (close_now - rp["atr_stop_2x"]) / close_now > 0.10:
+        st.caption(f"⚠️ ATR 停損距離 {(close_now - rp['atr_stop_2x']) / close_now * 100:.1f}%，超過 10%（台股單日漲跌幅），"
+                   "波動過大時以固定 8% 停損為準，新進場部位宜縮小。")
     rc[3].metric("移動停損規則", "高點回落 10%")
     rc[4].metric("建議部位金額", "暫停（★待核對）" if stale else f"約 {rp['suggested_amount']:,} 元")
 
