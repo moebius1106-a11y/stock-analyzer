@@ -1,11 +1,15 @@
 [server]
 headless = true
-enableCORS = false
-enableXsrfProtection = false
+# V11.7：恢復 Streamlit 預設的 CORS 與 XSRF 防護（模擬盤監控面板含檔案上傳）
+enableCORS = true
+enableXsrfProtection = true
 
 [browser]
 gatherUsageStats = false
 
 [theme]
 base = "light"
-primaryColor = "#0f52ba"
+primaryColor = "#0284C7"
+backgroundColor = "#F4F7FB"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#0F172A"

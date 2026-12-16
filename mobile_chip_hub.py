@@ -2280,7 +2280,8 @@ def _checked_live(fetch, symbol: str) -> dict | None:
 
 def live_link_note(fetch_fn: Callable | None) -> str:
     """證交所連線失敗時說明原因，讓使用者知道畫面為何是日線而非即時價。"""
-    info = getattr(fetch_fn, "last_status", None)
+    info = (getattr(getattr(fetch_fn, "worker", None), "status", None)
+            or getattr(fetch_fn, "last_status", None))
     if not isinstance(info, dict) or info.get("ok") is not False:
         return ""
     reason = escape(str(info.get("reason") or "證交所即時連線失敗"))[:40]
@@ -2419,14 +2420,19 @@ def portfolio_quote(code: str, fetch_fn: Callable[[str], dict | None], stock_nam
     sym = _to_yf_ticker(code, stock_names)
     name = stock_names.get(sym) or stock_names.get(code) or code
     live = _checked_live(fetch_fn, sym)
+    from market_live import delayed_close
+    if live:
+        from daily_warroom_report import _quote_time
+        now = _quote_time(live, now)
     if (live and live.get("is_trading") is True and live.get("date_str") == now.strftime("%Y%m%d")
-            and regular_trade(live, now)):
+            and (regular_trade(live, now) or delayed_close(live, now))):
         try:
             prev = float(live.get("yesterday_close") or 0)
             px = float(live["match_price"])
             if prev > 0 and np.isfinite(prev) and px > 0:
                 return {"name": live.get("name") or name, "price": px, "prev": prev,
-                        "source": f"成交 {live.get('time', '')}", "day": now.strftime("%Y-%m-%d")}
+                        "source": ("延後收盤 " if delayed_close(live, now) else "成交 ") + live["time"],
+                        "day": now.strftime("%Y-%m-%d")}
         except (TypeError, ValueError, KeyError):
             pass
     hp = _checked_history(sym, sym.upper().endswith(".TWO"))
@@ -2438,21 +2444,10 @@ def portfolio_quote(code: str, fetch_fn: Callable[[str], dict | None], stock_nam
     return {"name": name, "price": None, "prev": None, "source": "★待核對", "day": None}
 
 
-@st.cache_data(ttl=120, show_spinner=False)
 def _fetch_benchmark() -> dict[str, Any]:
-    """加權指數最近兩個交易日收盤（Yahoo，可能延遲）。取不到時回傳空值，畫面標待核對。"""
-    try:
-        h = yf.Ticker("^TWII").history(period="7d", auto_adjust=False)
-        closes = h["Close"].astype(float)
-        closes = closes[np.isfinite(closes) & (closes > 0)]
-        if len(closes) < 2:
-            return {"pct": None, "day": None}
-        idx = closes.index[-1]
-        if getattr(idx, "tzinfo", None) is not None:
-            idx = idx.tz_convert(TAIPEI_TZ)
-        return {"pct": (closes.iloc[-1] / closes.iloc[-2] - 1.0) * 100.0, "day": idx.strftime("%Y-%m-%d")}
-    except Exception:
-        return {"pct": None, "day": None}
+    from market_live import snapshot
+    idx = snapshot(st.session_state)["index"]
+    return idx if idx and idx["usable"] else {"pct": None, "day": None}
 
 
 def compute_portfolio_pulse(rows: list[dict[str, Any]], bench_pct: float | None = None) -> dict[str, Any]:
@@ -2510,13 +2505,14 @@ def portfolio_summary_text(pulse: dict[str, Any]) -> list[str]:
     if not pulse["count"]:
         return ["尚未取得任何持股的有效價格，暫無法彙總（★待核對）。"]
     out = []
+    period = "歷史" if pulse.get("historical") else "今日"
     pnl, pct = pulse["day_pnl"], pulse["day_pct"]
     verb = "增加" if pnl > 0 else ("減少" if pnl < 0 else "持平")
     pct_s = f"（{pct:+.2f}%）" if pct is not None else ""
     out.append(f"持股市值較前一交易日{verb} {abs(pnl):,.0f} 元{pct_s}。" if pnl else "持股市值與前一交易日持平。")
     top = pulse["rows"][0]
     if abs(top["day_pnl"]) > 0:
-        out.append(f"變動最大的是 {top['name']}（{top['day_pnl']:+,.0f} 元），占今日變動的 {top['share']:.0f}%。")
+        out.append(f"變動最大的是 {top['name']}（{top['day_pnl']:+,.0f} 元），占{period}變動的 {top['share']:.0f}%。")
     tw = pulse["top_weight"]
     if tw and tw["weight"] >= 50 and pulse["count"] > 1:
         out.append(f"{tw['name']} 占持股市值 {tw['weight']:.0f}%，部位集中，整體損益主要隨它變動。")
@@ -2564,13 +2560,14 @@ def _pf_ring(pulse: dict[str, Any], c: dict[str, str]) -> str:
 
 
 def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any], focus: str = "全部總覽") -> None:
+    period = "歷史" if pulse.get("historical") else "今日"
     c = _pf_palette()
     sign = lambda v: c["up"] if v > 0 else (c["down"] if v < 0 else c["sub"])  # noqa: E731
     pnl, pct = pulse["day_pnl"], pulse["day_pct"]
     pct_s = f"{pct:+.2f}%" if pct is not None else "★待核對"
     if pulse["vs_bench"] is not None:
         rel = "領先" if pulse["vs_bench"] > 0 else ("落後" if pulse["vs_bench"] < 0 else "持平")
-        bench_big = f"{rel} {abs(pulse['vs_bench']):.2f}%"
+        bench_big = f"{rel} {abs(pulse['vs_bench']):.2f} 個百分點"
     else:
         bench_big = "★待核對"
     unreal = pulse["unreal"]
@@ -2590,14 +2587,14 @@ def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any], focus:
         f'<div style="min-width:0;"><div style="font-size:0.72rem;color:{c["sub"]};white-space:nowrap;'
         f'overflow:hidden;text-overflow:ellipsis;">{label}</div>'
         f'<div style="font-size:0.94rem;font-weight:800;color:{col};font-variant-numeric:tabular-nums;'
-        f'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="{escape(str(val))}">{val}</div></div>')
+        f'white-space:normal;text-wrap:balance;overflow-wrap:anywhere;" title="{escape(str(val))}">{val}</div></div>')
     unreal_col = sign(unreal) if unreal is not None else c["sub"]
     bench_col = c["txt"] if pulse["vs_bench"] is not None else c["sub"]
     st.markdown(
         f'<div class="v11-card" role="region" aria-label="今日損益總覽">'
         f'<div style="display:flex;gap:10px;align-items:center;">'
         f'<div style="flex:1 1 auto;min-width:0;">'
-        f'<div style="font-size:0.8rem;color:{c["sub"]};">今日損益（{pulse["count"]} 檔）</div>'
+        f'<div style="font-size:0.8rem;color:{c["sub"]};">{period}損益（{pulse["count"]} 檔）</div>'
         f'<div style="font-size:clamp(1.7rem,8vw,2.4rem);line-height:1.15;font-weight:800;color:{sign(pnl)};'
         f'font-variant-numeric:tabular-nums;letter-spacing:-0.02em;">{pnl:+,.0f}</div>'
         f'<div style="font-size:0.95rem;font-weight:700;color:{sign(pnl)};font-variant-numeric:tabular-nums;">{pct_s}</div>'
@@ -2622,7 +2619,7 @@ def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any], focus:
         lines = "".join(f"<li>{escape(s)}</li>" for s in portfolio_summary_text(pulse))
         st.markdown(
             f'<div class="v11-card" role="region" aria-label="今天帳上發生了什麼" aria-live="polite">'
-            f'<div class="v11-card-hdr"><span>📝 今天帳上發生了什麼</span></div>'
+            f'<div class="v11-card-hdr"><span>📝 {"歷史收盤摘要" if pulse.get("historical") else "今天帳上發生了什麼"}</span></div>'
             f'<ul style="margin:0;padding-left:1.05rem;font-size:0.88rem;line-height:1.55;color:{c["txt"]};">{lines}</ul></div>',
             unsafe_allow_html=True,
         )
@@ -2634,7 +2631,7 @@ def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any], focus:
         for r in rows:
             w = abs(r["day_pnl"]) / peak * 50.0
             left = 50.0 - w if r["day_pnl"] < 0 else 50.0
-            tip = escape(f"{r['name']} {r['code']}｜今日 {r['day_pct']:+.2f}%｜損益 {r['day_pnl']:+,.0f}｜占變動 {r['share']:.0f}%｜{r.get('source', '')}")
+            tip = escape(f"{r['name']} {r['code']}｜{period} {r['day_pct']:+.2f}%｜損益 {r['day_pnl']:+,.0f}｜占變動 {r['share']:.0f}%｜{r.get('source', '')}")
             bars.append(
                 f'<div title="{tip}" aria-label="{tip}" style="display:grid;grid-template-columns:minmax(0,5.5em) 1fr auto;gap:8px;align-items:center;padding:5px 0;">'
                 f'<span style="font-size:0.84rem;font-weight:700;color:{c["txt"]};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{escape(r["name"])}</span>'
@@ -2645,7 +2642,7 @@ def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any], focus:
                 f'<span style="font-size:0.82rem;font-weight:700;color:{c["txt"]};font-variant-numeric:tabular-nums;">{r["day_pnl"]:+,.0f}</span></div>')
         st.markdown(
             f'<div class="v11-card" role="region" aria-label="今日影響排行">'
-            f'<div class="v11-card-hdr"><span>⚖️ 今日影響排行（左跌右漲）</span>'
+            f'<div class="v11-card-hdr"><span>⚖️ {period}影響排行（左跌右漲）</span>'
             f'<span class="v11-sub-badge">依金額</span></div>{"".join(bars)}</div>',
             unsafe_allow_html=True,
         )
@@ -2691,7 +2688,8 @@ def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any], focus:
             st.info("目前尚未填入「成本均價」，請於下方「編輯持股」補填成本均價後檢視未實現賺賠。")
 
 
-def render_portfolio_page(fetch_fn: Callable[[str], dict | None], stock_names: dict[str, str]) -> None:
+def render_portfolio_page(fetch_fn: Callable[[str], dict | None], stock_names: dict[str, str],
+                          market_fn=None, batch_fn=None) -> None:
     top = st.container()  # 總覽放第一屏；輸入表格在下方折疊區，先讀表再回填總覽
     base = st.session_state.get("pf_table")
     if not isinstance(base, pd.DataFrame):
@@ -2755,27 +2753,60 @@ def render_portfolio_page(fetch_fn: Callable[[str], dict | None], stock_names: d
         focus = _safe_segmented_control(
             "檢視焦點", ["全部總覽", "影響排行", "集中度", "未實現賺賠"], default="全部總覽", key="pf_view_tab"
         )
-        now = datetime.now(TAIPEI_TZ)
-        with ThreadPoolExecutor(max_workers=5) as ex:
-            quotes = list(ex.map(lambda h: portfolio_quote(h["code"], fetch_fn, stock_names, now), holdings))
-        rows = [{**h, **q} for h, q in zip(holdings, quotes)]
-        bench = _fetch_benchmark()
-        pulse = compute_portfolio_pulse(rows, bench.get("pct"))
+        import market_live as market
+        auto = st.toggle("庫存與加權同步更新（10 秒）", value=market.is_open(market.clock()), key="pf_auto98")
+        @st.fragment(run_every=10 if auto else None)
+        def _pulse():
+            _refresh_holdings(fetch_fn, stock_names, market_fn, batch_fn, holdings, focus)
+        _pulse()
+
+
+def _refresh_holdings(fetch_fn, stock_names, market_fn, batch_fn, holdings, focus):
+    import market_live as market
+    if batch_fn:
+        symbols = [_to_yf_ticker(h["code"], stock_names) for h in holdings]
+        batch = batch_fn(symbols)
+        fetch_fn = batch.get
+    now = datetime.now(TAIPEI_TZ)
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        quotes = list(ex.map(lambda h: portfolio_quote(h["code"], fetch_fn, stock_names, now), holdings))
+    rows = [{**h, **q} for h, q in zip(holdings, quotes)]
+    snap = market_fn() if market_fn else None
+    bench = (snap["index"] or {}) if snap else _fetch_benchmark()
+    matched = market.matched_benchmark(bench, rows)
+    days = {r.get("day") for r in rows if r.get("price")}
+    if len(days)>1:
+        for row in rows:
+            if row.get("day") != now.date().isoformat():
+                row.update(price=None,prev=None)
+        st.warning("持股報價日期不同，僅以今日可核對的持股彙總。")
+    pulse = compute_portfolio_pulse(rows, matched)
+    pulse["historical"] = bool(days and now.date().isoformat() not in days)
+    if pulse["historical"]:
+        st.warning("目前僅有歷史收盤，下列為歷史變化，暫停與今日加權比較。")
+    if pulse["pending"]:
+        st.caption(f"尚有 {len(pulse['pending'])} 檔無同日價格，市值與損益僅包含可估值持股。")
+    if pulse["count"]:
         _render_portfolio_pulse(pulse, bench, focus=focus)
-        detail = pd.DataFrame([{
-            "代號": r["code"], "名稱": r["name"], "股數": r["shares"], "現價": r["price"], "前一收": r["prev"],
-            "今日%": round(r["day_pct"], 2), "今日損益": round(r["day_pnl"]), "市值": round(r["value"]),
-            "占比%": round(r["weight"], 1), "成本均價": r.get("cost"),
-            "未實現損益": round(r["unreal"]) if r.get("unreal") is not None else None,
-            "報酬率%": round(r["ret_pct"], 2) if r.get("ret_pct") is not None else None,
-            "價格來源": r.get("source", ""),
-        } for r in pulse["rows"]] + [{"代號": r["code"], "名稱": r["name"], "股數": r["shares"], "價格來源": "★待核對"}
-                                       for r in pulse["pending"]])
-        with st.expander("📋 逐檔明細", expanded=False):
-            st.dataframe(detail, hide_index=True, use_container_width=True)
-        st.caption("損益只用實際成交價或日線收盤，買一、賣一等參考價不計入。未實現損益未計稅費與股利。僅供研究，非投資建議。")
-
-
+    else:
+        st.info("暫無可計價持股，損益待核對。")
+    if snap:
+        composition = tuple(sorted((r["code"],r["shares"]) for r in holdings))
+        market.market_chart(snap, key="portfolio", label="持股", series_key=composition,
+                            pct=pulse["day_pct"] if matched is not None else None,
+                            dark="深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme","")))
+    detail = pd.DataFrame([{
+        "代號": r["code"], "名稱": r["name"], "股數": r["shares"], "現價": r["price"], "前一收": r["prev"],
+        "單日%": round(r["day_pct"], 2), "單日損益": round(r["day_pnl"]), "市值": round(r["value"]),
+        "占比%": round(r["weight"], 1), "成本均價": r.get("cost"),
+        "未實現損益": round(r["unreal"]) if r.get("unreal") is not None else None,
+        "報酬率%": round(r["ret_pct"], 2) if r.get("ret_pct") is not None else None,
+        "價格來源": r.get("source", ""),
+    } for r in pulse["rows"]] + [{"代號": r["code"], "名稱": r["name"], "股數": r["shares"], "價格來源": "★待核對"}
+                                   for r in pulse["pending"]])
+    with st.expander("📋 逐檔明細", expanded=False):
+        st.dataframe(detail, hide_index=True, use_container_width=True)
+    st.caption("損益只用實際成交價或日線收盤，買一、賣一等參考價不計入。未實現損益未計稅費與股利。僅供研究，非投資建議。")
 # ==============================================================================
 # 五、 V11 主控介面：第 14 大主導覽模式（手機潔淨版面・波浪三大鐵律×費波測距×三維度）
 # ==============================================================================
@@ -2784,6 +2815,7 @@ def render_mobile_chip_hub_mode(
     stock_names: dict[str, str],
     tw_favorites: list[str] | None = None,
     quote_status_fn: Callable[[dict], str] | None = None,
+    market_fn=None, batch_fn=None,
 ) -> None:
     """渲染 V11 行動即時籌碼與波浪三維度決策室（iPhone iOS / Android 雙平台優化）."""
     inject_mobile_v11_css()
@@ -2864,7 +2896,7 @@ def render_mobile_chip_hub_mode(
 
     # Keep uploads and daily reports outside the auto-refresh fragment.
     if st.toggle("💼 庫存動態｜今日損益、下跌比例、比大盤、影響排行", key="pf_open"):
-        render_portfolio_page(fetch_twse_realtime_fn, stock_names)
+        render_portfolio_page(fetch_twse_realtime_fn, stock_names, market_fn, batch_fn)
         return
     if st.toggle("籌碼研究｜法人、資券、股權、分點、均線", key="c45_open"):
         from chip_views import render
@@ -3012,6 +3044,14 @@ def render_mobile_chip_hub_mode(
             is_live_auto=bool(live_auto),
         )
 
+        if market_fn:
+            import market_live as market
+            with st.expander("與加權同步比較 · 分時漲跌幅", expanded=False):
+                prev = float((twse_live or {}).get("yesterday_close") or 0)
+                change = (float(twse_live["match_price"])/prev-1)*100 if prev > 0 else None
+                market.market_chart(market_fn(), key="stock", label=sel_code,
+                                    pct=change, series_key=yf_tk,
+                                    dark="深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme","")))
         # 官方三大法人簡潔列
         inst_rec = t86_map.get(sel_code)
         if inst_rec:

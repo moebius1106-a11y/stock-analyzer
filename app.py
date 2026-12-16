@@ -251,6 +251,10 @@ st.markdown("""
         font-variant-numeric: tabular-nums;
         box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
     }
+    .v113-topbar {flex-wrap:wrap;gap:4px;height:auto;}
+    .v113-topbar .v113-live-tag {font-size:.72rem;white-space:normal;}
+    .v113-ticker-item small {font-size:0.68rem;}
+    .v113-ticker-pill .v113-ticker-item {flex-wrap:wrap;white-space:normal;max-width:100%;}
     .v113-ticker-item {
         display: inline-flex;
         align-items: center;
@@ -1000,7 +1004,7 @@ def render_news_hub_widget(show_pin_btn: bool = False, key_prefix: str = "hub"):
     else:
         st.info("⚪ 目前暫無該關鍵字或頻道之即時外電，請稍候再試或點擊「🔄 刷新外電」。")
 
-def get_auto_market_briefing(df_market_obj, df_sox_obj, forex_obj):
+def get_auto_market_briefing(df_market_obj, df_sox_obj, forex_obj, snapshot=None):
     cur_saved = load_market_briefing()
     if cur_saved.get("is_manual", False):
         try:
@@ -1028,6 +1032,11 @@ def get_auto_market_briefing(df_market_obj, df_sox_obj, forex_obj):
         sox_chg = ((df_sox_obj['Close'].iloc[-1] - df_sox_obj['Close'].iloc[-2]) / (df_sox_obj['Close'].iloc[-2] + 1e-9)) * 100.0
         sox_txt = f"{sox_chg:+.2f}%"
 
+    if snapshot is not None:
+        index = snapshot.get("index")
+        tw_txt = tw_short = "★待核對"
+        if index and index["usable"]:
+            tw_txt = tw_short = f"{index['price']:,.2f}（{index['time']}）"
     twd_r = forex_obj.get('twd_rate') if isinstance(forex_obj, dict) else None
     twd_txt = f"{twd_r:.2f}" if twd_r else "★待核對"
 
@@ -1218,6 +1227,10 @@ def twse_display_status(quote, now=None):
         return f"🟡 {kind}（{reported.isoformat()}）"
     if now.hour < 9:
         return twse_quote_status(day, tick, now)
+    if quote.get("_close_proof") and trade:
+        from market_live import delayed_close
+        if delayed_close(quote, now):
+            return "⚪ 延後收盤 · 報價 13:33:00"
     if not trade:
         return "⚪ 參考價（未取得成交價）"
     try:
@@ -1240,20 +1253,20 @@ _TWSE_MIS_WARMED_TS = 0.0
 
 
 def _get_twse_mis_session():
-    """共用並預熱證交所 mis 連線（先取首頁 cookie），10 分鐘重新預熱；測試替身沒有 Session 時回傳 None。"""
-    global _TWSE_MIS_SESSION, _TWSE_MIS_WARMED_TS
+    """每個工作執行緒使用自己的 MIS 連線，每 10 分鐘重建。"""
+    from threading import local
+    state = globals().setdefault("_mis_local98", local())
     if not hasattr(requests, "Session"):
         return None
     now_m = time.monotonic()
-    if _TWSE_MIS_SESSION is None or (now_m - _TWSE_MIS_WARMED_TS) > 600.0:
+    if not hasattr(state, "session") or (now_m - state.warmed) > 600.0:
         sess = requests.Session()
         try:
             sess.get("https://mis.twse.com.tw/stock/index.jsp", headers=TWSE_MIS_HEADERS, timeout=(2.5, 4.0))
         except Exception:
             pass
-        _TWSE_MIS_SESSION = sess
-        _TWSE_MIS_WARMED_TS = now_m
-    return _TWSE_MIS_SESSION
+        state.session, state.warmed = sess, now_m
+    return state.session
 
 
 def _twse_getter():
@@ -1275,9 +1288,13 @@ def fetch_twse_realtime(ticker: str, payload=None):
     from decimal import Decimal
     import unicodedata
 
+    from threading import local
+    state = globals().setdefault("_mis_local98", local())
+    fetch_twse_realtime.worker = state
+    state.status = {"ok": False, "reason": "未通過報價核對", "at": ""}
     def _status(ok, reason):
         try:
-            fetch_twse_realtime.last_status = {
+            state.status = fetch_twse_realtime.last_status = {
                 "ok": ok, "reason": reason, "at": datetime.now(TAIPEI_TZ).strftime("%H:%M:%S")}
         except Exception:
             pass
@@ -1333,88 +1350,94 @@ def fetch_twse_realtime(ticker: str, payload=None):
             data = resp.json()
         else:
             data = payload
-        if True:
-            msg_arr = data.get("msgArray") if isinstance(data, dict) else None
-            if not isinstance(msg_arr, list) or not msg_arr:
-                _status(False, "證交所查無此代號報價")
-            if isinstance(msg_arr, list):
-                # 支援混合清單，只接受唯一一筆符合請求代碼和交易市場的報價。
-                matches = [row for row in msg_arr if isinstance(row, dict)
-                           and isinstance(row.get("c"), str) and row["c"].strip().upper() == code
-                           and ("ex" not in row or (isinstance(row["ex"], str)
-                                and row["ex"].strip().lower() == market))]
-                if len(matches) != 1:
-                    if msg_arr:
-                        _status(False, "證交所回應代號或市場不符")
+        msg_arr = data.get("msgArray") if isinstance(data, dict) else None
+        if not isinstance(msg_arr, list) or not msg_arr:
+            _status(False, "證交所查無此代號報價")
+        if isinstance(msg_arr, list):
+            # 支援混合清單，只接受唯一一筆符合請求代碼和交易市場的報價。
+            matches = [row for row in msg_arr if isinstance(row, dict)
+                       and isinstance(row.get("c"), str) and row["c"].strip().upper() == code
+                       and ("ex" not in row or (isinstance(row["ex"], str)
+                            and row["ex"].strip().lower() == market))]
+            if len(matches) != 1:
+                if msg_arr:
+                    _status(False, "證交所回應代號或市場不符")
+                return None
+            item = matches[0]
+            y_close = number(item.get("y"))
+            b_prices, a_prices = levels("b"), levels("a")
+            b_vols, a_vols = levels("g", units=True), levels("f", units=True)
+            actual = number(item.get("z"))
+            trade_time = None
+            trade = item.get("trade")
+            if not actual and isinstance(trade, dict):
+                t_price = number(trade.get("z"))
+                t_tick = trade.get("t")
+                try:
+                    t_ok = (isinstance(t_tick, str)
+                            and datetime.strptime(t_tick, "%H:%M:%S").strftime("%H:%M:%S") == t_tick
+                            and "09:00:00" <= t_tick <= "13:30:00")
+                except ValueError:
+                    t_ok = False
+                if t_price > 0 and t_ok:
+                    actual, trade_time = t_price, t_tick
+            z_price = actual or (b_prices or [0])[0] or (a_prices or [0])[0] or y_close
+            if z_price <= 0:
+                return None
+            is_trading = actual > 0
+            # v11.9.4：明確給出的最高、最低須成立；實際成交價須落在當日區間內。
+            day_high, day_low = number(item.get("h")), number(item.get("l"))
+            if day_high > 0 and day_low > 0:
+                if day_high < day_low or (actual > 0 and not day_low <= actual <= day_high):
                     return None
-                item = matches[0]
-                y_close = number(item.get("y"))
-                b_prices, a_prices = levels("b"), levels("a")
-                b_vols, a_vols = levels("g", units=True), levels("f", units=True)
-                actual = number(item.get("z"))
-                trade_time = None
-                trade = item.get("trade")
-                if not actual and isinstance(trade, dict):
-                    t_price = number(trade.get("z"))
-                    t_tick = trade.get("t")
-                    try:
-                        t_ok = (isinstance(t_tick, str)
-                                and datetime.strptime(t_tick, "%H:%M:%S").strftime("%H:%M:%S") == t_tick
-                                and "09:00:00" <= t_tick <= "13:30:00")
-                    except ValueError:
-                        t_ok = False
-                    if t_price > 0 and t_ok:
-                        actual, trade_time = t_price, t_tick
-                z_price = actual or (b_prices or [0])[0] or (a_prices or [0])[0] or y_close
-                if z_price <= 0:
-                    return None
-                is_trading = actual > 0
-                # v11.9.4：明確給出的最高、最低須成立；實際成交價須落在當日區間內。
-                day_high, day_low = number(item.get("h")), number(item.get("l"))
-                if day_high > 0 and day_low > 0:
-                    if day_high < day_low or (actual > 0 and not day_low <= actual <= day_high):
-                        return None
-                raw_lots = number(item.get("v"), units=True, missing=0)
-                raw = item.get("n")
-                stock_name = raw.strip() if isinstance(raw, str) else ""
-                if (not stock_name or len(stock_name) > 64 or
-                        any(unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
-                            or ch in "<>\"'`" for ch in raw)):
-                    stock_name = ""
-                date_str = item.get("d", "")
-                quote_time = item.get("t", "")
-                time_str = trade_time or quote_time
-                status_label = twse_quote_status(date_str, time_str)
+            raw_lots = number(item.get("v"), units=True, missing=0)
+            raw = item.get("n")
+            stock_name = raw.strip() if isinstance(raw, str) else ""
+            if (not stock_name or len(stock_name) > 64 or
+                    any(unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
+                        or ch in "<>\"'`" for ch in raw)):
+                stock_name = ""
+            date_str = item.get("d", "")
+            quote_time = item.get("t", "")
+            time_str = trade_time or quote_time
+            status_label = twse_quote_status(date_str, time_str)
 
-                result = {
-                    "code": code,
-                    "market": market,
-                    "name": stock_name or GLOBAL_STOCK_NAMES.get(code) or code,
-                    "match_price": z_price,
-                    "open": number(item.get("o"), missing=z_price),
-                    "high": number(item.get("h"), missing=z_price),
-                    "low": number(item.get("l"), missing=z_price),
-                    "volume": raw_lots * 1000,
-                    "lots": raw_lots,
-                    "yesterday_close": y_close,
-                    "date_str": date_str,
-                    "time": time_str,
-                    "status_label": status_label,
-                    "is_live": True,
-                    "is_trading": is_trading,
-                    "bid_prices": b_prices,
-                    "bid_vols": b_vols,
-                    "ask_prices": a_prices,
-                    "ask_vols": a_vols
-                }
-                if trade_time:
-                    result["quote_time"] = quote_time
-                if stock_name and stock_name != code:
-                    suffix = "TWO" if market == "otc" else "TW"
-                    GLOBAL_STOCK_NAMES[f"{code}.{suffix}"] = stock_name
-                    GLOBAL_STOCK_NAMES[code] = stock_name
-                _status(True, "證交所即時連線正常")
-                return result
+            result = {
+                "code": code,
+                "market": market,
+                "name": stock_name or GLOBAL_STOCK_NAMES.get(code) or code,
+                "match_price": z_price,
+                "open": number(item.get("o"), missing=z_price),
+                "high": number(item.get("h"), missing=z_price),
+                "low": number(item.get("l"), missing=z_price),
+                "volume": raw_lots * 1000,
+                "lots": raw_lots,
+                "yesterday_close": y_close,
+                "date_str": date_str,
+                "time": time_str,
+                "status_label": status_label,
+                "is_live": True,
+                "is_trading": is_trading,
+                "bid_prices": b_prices,
+                "bid_vols": b_vols,
+                "ask_prices": a_prices,
+                "ask_vols": a_vols
+            }
+            if trade_time:
+                result["quote_time"] = quote_time
+            if (market == "tse" and item.get("ex") == "tse" and item.get("ch") == code + ".tw"
+                    and quote_time == "13:33:00" and isinstance(trade, dict)
+                    and trade.get("t") == quote_time and raw_lots > 0
+                    and 0 < day_low <= actual <= day_high and actual == number(item.get("z"))
+                    and number(trade.get("z")) == actual and number(trade.get("v"), units=True) > 0
+                    and re.fullmatch(r"[0-9]{13}",str(item.get("tlong","")))):
+                result["_close_proof"] = (code, int(item["tlong"]), actual)
+            if stock_name and stock_name != code:
+                suffix = "TWO" if market == "otc" else "TW"
+                GLOBAL_STOCK_NAMES[f"{code}.{suffix}"] = stock_name
+                GLOBAL_STOCK_NAMES[code] = stock_name
+            _status(True, "證交所即時連線正常")
+            return result
     except Exception:
         _status(False, "證交所回應格式不符")
     return None
@@ -1451,18 +1474,30 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
             failed += 1
             continue
         rows = data.get("msgArray")
+        if not isinstance(rows, list) or not rows or data.get("rtcode","0000") != "0000":
+            failed += 1
+            continue
+        from market_live import source_clock
+        local_time = datetime.now(TAIPEI_TZ)
+        remote = source_clock(getattr(resp, "headers", {}).get("Date"), local_time)
         for t in part:
             code = normalize_ticker(t)[0]
             sub = [r for r in rows if isinstance(r, dict) and str(r.get("c", "")).strip().upper() == code] \
                 if isinstance(rows, list) else []
             q = fetch_twse_realtime(t, payload={"msgArray": sub})
             if q:
+                # Use only this batch's HTTPS clock. No general future tolerance.
+                if remote != local_time:
+                    q["_source_now"] = remote
                 out[t] = q
     batches = -(-len(ordered) // chunk) if ordered else 0
-    fetch_twse_realtime_batch.last_status = {
-        "ok": bool(out) or (batches > 0 and failed < batches),
+    from threading import local
+    worker = globals().setdefault("_batch_local98", local())
+    fetch_twse_realtime_batch.worker = worker
+    worker.status = fetch_twse_realtime_batch.last_status = {
+        "ok": bool(out), "failed_batches": failed,
         "reason": ("證交所連線逾時或失敗" if batches and failed == batches
-                   else f"取得 {len(out)} / {len(ordered)} 檔"),
+                   else f"取得 {len(out)} / {len(ordered)} 檔，{failed} 批異常"),
         "at": datetime.now(TAIPEI_TZ).strftime("%H:%M:%S"),
     }
     return out
@@ -2059,7 +2094,7 @@ def fetch_bot_forex():
             buy_idx = header.index("本行即期買入") if "本行即期買入" in header else None
             sell_idx = header.index("本行即期賣出") if "本行即期賣出" in header else None
             if buy_idx is None or sell_idx is None:
-                logging.warning("臺銀匯率 CSV 表頭找不到即期買賣欄位: %s", header)
+                logging.warning("臺銀未提供可解析的即期買賣欄位，改查外匯報價。")
                 return None
             for row in rows[1:]:
                 if row and row[0].strip().upper() == "USD":
@@ -4129,13 +4164,20 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         st.line_chart(chart_data)
 
 # ----------------- 全域頂層初始化與數據載入 (順序嚴格位於定義後) -----------------
+import market_live as market98
 bench_dict = preload_global_benchmarks()
 df_market = bench_dict.get("^TWII")
 df_futures_bench = bench_dict.get("WTX=F")
 df_tsm = bench_dict.get("TSM")
 df_sox = bench_dict.get("^SOX")
 df_spx = bench_dict.get("^GSPC")
-global_forex = analyze_forex_data()
+global_forex = dict(analyze_forex_data())
+_first_market = market98.snapshot(st.session_state)
+if _first_market["fx"]:
+    _f = _first_market["fx"]
+    global_forex.update(twd_rate=_f["price"], source=market98.view_meta(_f),
+                        has_real_twd=_f["usable"], twd_status=_f["status"],
+                        twd_change=_f["price"]-_f["prev"] if _f["prev"] else None)
 
 if "main_mode" not in st.session_state:
     st.session_state.main_mode = "mobile_chip_live"
@@ -4332,46 +4374,17 @@ if "深空曜石" in curr_ui_theme:
     """, unsafe_allow_html=True)
 
 # ★ 自動更新置頂戰情焦點（免手動釘選）
-current_briefing = get_auto_market_briefing(df_market, df_sox, global_forex)
+current_briefing = get_auto_market_briefing(df_market, df_sox, global_forex, _first_market)
 
 # ----------------- V11.3 零捲動極簡頂欄・脈動條・兩層單手導航與系統中心 -----------------
-_now_hdr_str = datetime.now(TAIPEI_TZ).strftime("%H:%M")
-# V11.7：只有加權指數確實取得時才顯示閃爍 Live 燈，否則改為靜止灰點並標示待核對
-_hdr_live = df_market is not None and len(df_market) >= 2
-_hdr_dot_cls = "v113-pulse-dot" if _hdr_live else "v113-pulse-dot v113-idle"
-_hdr_status = _now_hdr_str if _hdr_live else f"{_now_hdr_str} · 行情★待核對"
-st.markdown(
-    f"""
-    <div class="v113-topbar">
-        <div class="v113-brand">
-            <span class="v113-brand-title">📊 股期決策站</span>
-            <span class="v113-ver-pill">V11.9.7</span>
-        </div>
-        <div class="v113-live-tag">
-            <span class="{_hdr_dot_cls}"></span>
-            <span>亮白科技終端 · {_hdr_status}</span>
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-
-# 單行跨市脈動條（零捲動一眼掃描大盤／TSM／費半／匯率）
-_tw_pill = "加權 ★待核對"
-if df_market is not None and len(df_market) >= 2:
-    _m1 = safe_float(df_market["Close"].iloc[-1])
-    _m0 = safe_float(df_market["Close"].iloc[-2])
-    _mp = ((_m1 - _m0) / (_m0 + 1e-9)) * 100.0
-    _mc = "tw-up" if _mp > 0 else ("tw-down" if _mp < 0 else "tw-flat")
-    _tw_pill = f"加權 <span class='{_mc}'>{_m1:,.0f} ({_mp:+.2f}%)</span>"
-
+# USD ADR 與費半為日線背景，與台股盤中分開。
 _us_pill = "費半 ★待核對"
 if df_sox is not None and len(df_sox) >= 2:
     _s1 = safe_float(df_sox["Close"].iloc[-1])
     _s0 = safe_float(df_sox["Close"].iloc[-2])
     _sp = ((_s1 - _s0) / (_s0 + 1e-9)) * 100.0
     _sc = "tw-up" if _sp > 0 else ("tw-down" if _sp < 0 else "tw-flat")
-    _us_pill = f"費半 <span class='{_sc}'>{_sp:+.2f}%</span>"
+    _us_pill = f"費半日線 <span class='{_sc}'>{_sp:+.2f}%</span>"
 
 _tsm_pill = ""
 if df_tsm is not None and len(df_tsm) >= 2:
@@ -4379,17 +4392,32 @@ if df_tsm is not None and len(df_tsm) >= 2:
     _t0 = safe_float(df_tsm["Close"].iloc[-2])
     _tp = ((_t1 - _t0) / (_t0 + 1e-9)) * 100.0
     _tc = "tw-up" if _tp > 0 else ("tw-down" if _tp < 0 else "tw-flat")
-    _tsm_pill = f"<span class='v113-ticker-item'>TSM <span class='{_tc}'>{_tp:+.2f}%</span></span>"
+    _tsm_pill = f"<span class='v113-ticker-item'>TSM 日線 <span class='{_tc}'>{_tp:+.2f}%</span></span>"
 
-_fx_val = global_forex.get("twd_rate") if isinstance(global_forex, dict) else None
-_fx_pill = f"台幣 <b>{_fx_val:.2f}</b>" if _fx_val else "台幣 ★待核對"
+_market_top = st.empty()
+_market_strip = st.empty()
 
-# V11.7：組成單行 HTML。舊版在 TSM 缺資料時留下空白縮排行，被 Markdown 誤判為程式碼區塊而把 HTML 原始碼印在首頁。
-_ticker_items = [f'<span class="v113-ticker-item">{_tw_pill}</span>']
-if _tsm_pill:
-    _ticker_items.append(_tsm_pill)
-_ticker_items += [f'<span class="v113-ticker-item">{_us_pill}</span>', f'<span class="v113-ticker-item">{_fx_pill}</span>']
-st.markdown('<div class="v113-ticker-pill">' + "".join(_ticker_items) + "</div>", unsafe_allow_html=True)
+
+def _refresh_market(force=False, initial=None):
+    data = initial or market98.snapshot(st.session_state, refresh=force)
+    head, strip = market98.header_html(data, _tsm_pill, _us_pill)
+    _market_top.markdown(head, unsafe_allow_html=True)
+    _market_strip.markdown(strip, unsafe_allow_html=True)
+    return data
+
+
+# These screens refresh their header and content in the same fragment.
+_owns_market = (st.session_state.main_mode in ("daily_warroom_report", "live_watch") or
+                (st.session_state.main_mode == "mobile_chip_live" and
+                 st.session_state.get("pf_open") and st.session_state.get("pf_table") is not None))
+if _owns_market:
+    _refresh_market(initial=_first_market)
+else:
+    @st.fragment(run_every=10)
+    def _header_quote():
+        _refresh_market()
+    _header_quote()
+
 
 # === V11.5 置頂單手直達導航列（『⚡ 一鍵戰報』緊鄰『📡 即時』置頂，按下去立即產出全 67 檔戰報） ===
 _NAV_GROUPS = {
@@ -4639,6 +4667,9 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
         st.markdown("""
         > ⚠️ **最高安全與免責宣告**：本系統**純粹提供量化分析與紀律檢核建議，非投資建議**；全面遵守**「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」**原則，僅供現股零股（ROD 限價）波段研究參考，最終決策由使用者自行負責。
 
+        ### V11.9.8 更新
+        - 頁首、一鍵戰報、庫存與大盤分時採用證交所同筆指數與昨收。美元兌台幣另標 Yahoo 報價時間。
+        - 新增加權分時、持股與個股相對表現、自選股漲跌分布。盤中依頁面自動輪詢，斷線留存明確標示。
         ### V11.9.7 更新
 
         - 整合 Antigravity 修正：證交所連線先預熱並帶瀏覽器標頭；一鍵戰報可併入行動自選卡、庫存持股與手動追加代號；戰報日線改用未還原價，與即時價口徑一致。
@@ -4714,7 +4745,7 @@ with st.expander("⚙️ 系統中心（主題字體・本金備份・LINE風控
         ### 📝 V11 更新日誌（2026/12/12 單檔扁平架構 × 艾略特波浪三維度）
         - 單檔扁平化 `mobile_chip_hub.py` 根除雲端部署缺檔錯誤，整合 **艾略特波浪三大鐵律 × 費波那契與修正波測距 × 均線／量能／MACD 三維度共振**。
 
-        ### 🌟 系統定位與 V11.9.7 核心架構（17 大主導覽介面・模組編號至 45）
+        ### 🌟 系統定位與 V11.9.8 核心架構（17 大主導覽介面・模組編號至 45）
         - **📡 即時域**：`📱 行動籌碼室`（預設首頁）、`📺 大盤分時`、`📢 外電法說`
         - **⚡ 置頂直達**：`⚡ 一鍵戰報`（緊鄰即時置頂，1 鍵產出華爾街終盤＋54 時段 5 分鐘表＋2330/★8039 波浪三維度＋全 67 檔 LINE 自動切篇）
         - **🔍 診斷域**：`🔬 十大指標×葛蘭碧`、`🇹🇼 台股診斷`、`🇺🇸 美股診斷`、`📊 ETF 專區`、`⚡ 台灣期貨`、`📈 美股期貨`
@@ -4745,26 +4776,20 @@ st.caption("⚠️ 本系統純粹提供量化分析建議，非投資建議；�
 if st.session_state.main_mode == "live_watch":
     dash = fetch_twse_market_dashboard()
 
-    if dash["twii_price"] <= 0 and df_market is not None and len(df_market) >= 2:
-        last_m = df_market.iloc[-1]
-        prev_m = df_market.iloc[-2]
-        dash["twii_price"] = safe_float(last_m["Close"])
-        dash["twii_yclose"] = safe_float(prev_m["Close"])
-        dash["twii_chg"] = dash["twii_price"] - dash["twii_yclose"]
-        dash["twii_pct"] = (dash["twii_chg"] / (dash["twii_yclose"] + 1e-9)) * 100.0
-        dash["twii_high"] = safe_float(last_m["High"])
-        dash["twii_low"] = safe_float(last_m["Low"])
-
     st.subheader("📺 台股加權指數・即時分時走勢與大盤統計看盤室")
-    st.caption(f"資料時間：{dash['data_time']} ｜ 點選下方「🔄 立即刷新報價」或勾選上方「30秒自動刷新」可即時追蹤盤勢")
+    st.caption("指數與昨收取自同一筆證交所資料，每 10 秒檢查更新。下方委買賣統計另行更新。")
 
     if st.button("🔄 立即刷新即時走勢與大盤統計", use_container_width=True, key="btn_refresh_live_watch"):
         fetch_twse_market_dashboard.clear()
+        _refresh_market(force=True)
         fetch_intraday_series.clear()
         fetch_live_macro_rss.clear()
         st.rerun()
 
-    render_intraday_chart_widget("^TWII", title_name="加權指數 (^TWII)")
+    @st.fragment(run_every=10)
+    def _live_chart():
+        market98.market_chart(_refresh_market(), dark="深空曜石" in str(user_memory.get("ui_theme","")))
+    _live_chart()
 
     st.markdown("### 📊 大盤即時委買委賣與漲跌家數統計")
     st.caption(f"📡 證交所數據同步狀態：**{dash.get('market_phase', '即時同步')}** ｜ 資料時間：`{dash['data_time']}`")
@@ -4823,10 +4848,6 @@ if st.session_state.main_mode == "live_watch":
 
     st.markdown(f"""
     <div class="yahoo-stat-box">
-        <div class="yahoo-stat-row">
-            <span class="yahoo-stat-label">加權 (含金融)</span>
-            <span class="yahoo-stat-val {tw_cls}">{dash['twii_price']:,.2f} ({tw_sign}{dash['twii_chg']:,.2f} / {tw_sign}{dash['twii_pct']:.2f}%)</span>
-        </div>
         <div class="yahoo-stat-row">
             <span class="yahoo-stat-label">加權 (未含金融)</span>
             <span class="yahoo-stat-val">{ex_fin_str}</span>
@@ -5542,12 +5563,12 @@ elif st.session_state.main_mode == "events":
 # ================= 模式 8：💱 全球外匯大盤 =================
 elif st.session_state.main_mode == "forex":
     st.subheader("💱 全球外匯與熱錢資金即時儀表板")
-    st.caption("直連臺灣銀行官方牌告與全球匯率主機")
+    st.caption("美元兌台幣採用標示來源的參考價，與銀行牌告可能不同。")
 
     fx_info = global_forex
 
     col_f1, col_f2, col_f3 = st.columns(3)
-    col_f1.metric("USD/TWD", f"{fx_info['twd_rate']:.2f}" if fx_info['twd_rate'] else "檢索中", f"{fx_info['twd_change']:+.2f}")
+    col_f1.metric("USD/TWD", f"{fx_info['twd_rate']:.3f}" if fx_info['twd_rate'] else "檢索中", f"{fx_info['twd_change']:+.3f}" if fx_info.get("twd_change") is not None else None)
     col_f2.metric("美元 (DXY)", f"{fx_info['dxy_rate']:.2f}" if fx_info['dxy_rate'] else "檢索中")
     col_f3.metric("日圓 (JPY)", f"{fx_info['jpy_rate']:.2f}" if fx_info['jpy_rate'] else "檢索中")
 
@@ -5607,6 +5628,8 @@ elif st.session_state.main_mode == "tradermonty_suite":
 # ================= 模式 13：📱 V11 行動即時籌碼決策室 (即時量價×盤口五檔×艾略特波浪三維度) =================
 elif st.session_state.main_mode == "mobile_chip_live":
     render_mobile_chip_hub_mode(
+        market_fn=_refresh_market,
+        batch_fn=fetch_twse_realtime_batch,
         fetch_twse_realtime_fn=fetch_twse_realtime,
         quote_status_fn=twse_display_status,
         stock_names=GLOBAL_STOCK_NAMES,
@@ -5616,7 +5639,7 @@ elif st.session_state.main_mode == "mobile_chip_live":
 # ================= 模式 14：⚡ V11.5 一鍵全 67 檔跨市即時戰報 (54時段預測×LINE自動切篇) =================
 elif st.session_state.main_mode == "daily_warroom_report":
     render_daily_warroom_report_mode(
-        fetch_twse_dashboard_fn=fetch_twse_market_dashboard,
+        market_fn=_refresh_market,
         fetch_live_batch_fn=fetch_twse_realtime_batch,
         extra_symbols=[(s, GLOBAL_STOCK_NAMES.get(s, s.split(".")[0]))
                        for s in user_memory.get("tw_favorites", []) if isinstance(s, str)],
