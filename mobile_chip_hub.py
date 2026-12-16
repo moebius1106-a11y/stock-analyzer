@@ -1900,12 +1900,16 @@ def _build_sparkline_svg(prices: list[float], pct_change: float | None) -> str:
 
 
 def _render_watchlist_cards(watchlist: list[dict], selected_code: str, key_prefix: str = "v11_wl") -> str | None:
-    flt = _safe_segmented_control("篩選", ["全部", "偏多結構", "防守警戒"], "全部", f"{key_prefix}_flt")
+    from market_screener_v1110 import filter_rows_by_ma60
+
+    flt = _safe_segmented_control("篩選", ["全部", "偏多結構", "防守警戒", "站上季線", "跌破季線"], "全部", f"{key_prefix}_flt")
     rows = list(watchlist)
     if flt == "偏多結構":
         rows = [r for r in rows if any(k in t for t in r.get("tags", []) for k in ("站穩", "偏多", "多頭", "+"))]
     elif flt == "防守警戒":
         rows = [r for r in rows if any(k in t for t in r.get("tags", []) for k in ("防守", "警戒", "破"))]
+    elif flt in ("站上季線", "跌破季線"):
+        rows = filter_rows_by_ma60(rows, flt)
 
     if not rows:
         st.caption("目前篩選條件下無符合之標的。")
@@ -1929,8 +1933,8 @@ def _render_watchlist_cards(watchlist: list[dict], selected_code: str, key_prefi
                 pc_s = f"+{pf:.2f}%" if pf > 0 else f"{pf:.2f}%"
 
         tags_html = ""
-        for tg in r.get("tags", [])[:2]:
-            tcls = "warn" if any(k in tg for k in ("防守", "警戒", "禁加碼")) else ("bull" if any(k in tg for k in ("站穩", "多頭", "+")) else "")
+        for tg in r.get("tags", [])[:3]:
+            tcls = "warn" if any(k in tg for k in ("防守", "警戒", "禁加碼", "跌破季線")) else ("bull" if any(k in tg for k in ("站穩", "多頭", "站上季線", "+")) else "")
             tags_html += f'<span class="v11-tag {tcls}">{escape(str(tg))}</span>'
 
         st.markdown(
@@ -2144,6 +2148,7 @@ def _load_symbol_history_pack(yf_ticker: str) -> dict[str, Any]:
             "last_close": last_close,
             "ma5": float(df["ma5"].iloc[-1]) if pd.notna(df["ma5"].iloc[-1]) else None,
             "ma20": ma20_val,
+            "ma60": float(df["ma60"].iloc[-1]) if ("ma60" in df.columns and pd.notna(df["ma60"].iloc[-1])) else None,
             "resolved_ticker": resolved,
         }
     except Exception:
@@ -2806,6 +2811,17 @@ def _refresh_holdings(fetch_fn, stock_names, market_fn, batch_fn, holdings, focu
                                    for r in pulse["pending"]])
     with st.expander("📋 逐檔明細", expanded=False):
         st.dataframe(detail, hide_index=True, use_container_width=True)
+    etf_codes = [str(h["code"]) for h in holdings if str(h.get("code", "")).startswith("00")]
+    if etf_codes:
+        with st.expander(f"📅 持股 ETF 配息行事曆（{len(etf_codes)} 檔）", expanded=False):
+            from market_screener_v1110 import render_etf_dividend_calendar_section
+
+            render_etf_dividend_calendar_section(
+                portfolio_codes=etf_codes,
+                stock_names=stock_names,
+                compact=True,
+                key_prefix="pf_etf_div",
+            )
     st.caption("損益只用實際成交價或日線收盤，買一、賣一等參考價不計入。未實現損益未計稅費與股利。僅供研究，非投資建議。")
 # ==============================================================================
 # 五、 V11 主控介面：第 14 大主導覽模式（手機潔淨版面・波浪三大鐵律×費波測距×三維度）
@@ -2983,13 +2999,21 @@ def render_mobile_chip_hub_mode(
             if row.get("price") and dp:
                 dist = ((float(row["price"]) - float(dp)) / float(dp)) * 100.0
                 tags.append("破防守警戒" if dist < 0 else ("近防守線" if dist <= 1.8 else "站穩防線"))
+            from market_screener_v1110 import compute_ma60_badge
+
+            ma60_val = hp.get("ma60")
+            ma60_badge = compute_ma60_badge(row.get("price"), ma60_val)
+            row["ma60"] = ma60_val
+            row["ma60_badge"] = ma60_badge
+            if ma60_badge["status"] in ("above", "below"):
+                tags.append(ma60_badge["label"])
             inst_rec = t86_map.get(c)
             if inst_rec and inst_rec["total_lots"] != 0:
                 tags.append(f"法人{inst_rec['total_lots']:+,.3f}張")
             elif hp.get("ma5") and hp.get("ma20"):
                 tags.append("多頭排列" if hp["ma5"] >= hp["ma20"] else "整理偏弱")
 
-            row["tags"] = tags[:2] if tags else ["資料待核對"]
+            row["tags"] = tags[:3] if tags else ["資料待核對"]
             return row, twse_live
 
         with ThreadPoolExecutor(max_workers=5) as ex:

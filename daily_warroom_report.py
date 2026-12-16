@@ -18,7 +18,6 @@ import math
 import re
 from typing import Any, Callable
 
-import numpy as np
 import pandas as pd
 import streamlit as st
 import yfinance as yf
@@ -1155,7 +1154,7 @@ def build_warroom_report_parts(
                  f"｜台指期：{wtx_str}｜台股紅漲綠跌")
     if direct:
         meta_line = (f"{context98}｜個股查詢 {live_at}｜背景資料 {bundle['generated_at']}｜台股紅漲綠跌")
-    report_title = f"V11.9.8 全模組戰報｜跨市五維度 ✕ 54時段預測 ✕ 全{len(wl67)}檔（{target_wd_str}）"
+    report_title = f"V11.10.0 全模組戰報｜跨市五維度 ✕ 54時段預測 ✕ 全{len(wl67)}檔（{target_wd_str}）"
 
     parts = split_line_memo_parts(
         report_title=report_title,
@@ -1278,7 +1277,16 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
         built = build_warroom_report_parts(bundle=bundle, twse_dash=twse_dash, compact_mode=compact_opt)
 
     if market_fn:
+        from market_screener_v1110 import summarize_ma60_breadth
+
         market.market_chart(snap, key="report", dark=_is_dark_mode())
+        ma60_stat = summarize_ma60_breadth(bundle["watchlist_67"])
+        if ma60_stat["above"] + ma60_stat["below"] > 0:
+            st.caption(
+                f"🧭 自選股季線（60MA）結構：🟢 站上季線 {ma60_stat['above']} 檔 · "
+                f"🔴 跌破季線 {ma60_stat['below']} 檔"
+                + (f" · ⚪ 待核對 {ma60_stat['unknown']} 檔" if ma60_stat["unknown"] else "")
+            )
         tiles = market.breadth_html(bundle["watchlist_67"], snap["index"], _is_dark_mode())
         if tiles:
             with st.expander(f"自選股漲跌分布　{built['counts']['live']} 檔當日成交", expanded=False):
@@ -1289,7 +1297,6 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
                   if built["model_ready"] else "資料不足，暫停估算")
     momentum = (f"跨市動能 {bundle['lead_bias_pct']:+.2f}% · 非大盤漲跌"
                 if built["model_ready"] else "需核對費半、TSM 與那指期")
-    total_chars = sum(len(p) for p in parts)
 
     st.markdown(
         f"""
@@ -1345,9 +1352,9 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
 
     full_blob = ("\n\n" + "=" * 32 + "\n\n").join(parts)
     st.download_button(
-        label="💾 下載完整 V11.9.8 戰報純文字檔 (.txt)",
+        label="💾 下載完整 V11.10.0 戰報純文字檔 (.txt)",
         data=full_blob.encode("utf-8"),
-        file_name=f"V11_9_8_Warroom_Report_{datetime.now(TAIPEI_TZ).strftime('%Y%m%d_%H%M')}.txt",
+        file_name=f"V11_10_0_Warroom_Report_{datetime.now(TAIPEI_TZ).strftime('%Y%m%d_%H%M')}.txt",
         mime="text/plain",
         use_container_width=True,
         key="v115_wr_dl_txt",
