@@ -20,7 +20,7 @@ INDEX = MIS + "getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0"
 TREND = MIS + "getChartOhlcStatis.jsp?ex=tse&ch=t00.tw&it=t"
 YAHOO = "https://{}/v8/finance/chart/TWD=X?range=1d&interval=5m"
 FX_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
-REFRESH_REVISION = "11120-r1"
+REFRESH_REVISION = "11120-r2"
 mis_sessions = local()
 
 
@@ -145,6 +145,108 @@ def _read(url, decoder):
         return None
 
 
+_INDEX_NAME = "發行量加權股價指數"
+_DAILY = "https://www.twse.com.tw/rwd/zh/"
+
+
+def after_close(now):
+    return now.hour >= 14 and now.year in TW_CALENDAR_YEARS and _is_tw_trading_day(now.date())
+
+
+def _positive(x):
+    return _number(str(x).replace(",", ""))
+
+
+def _close_pair(price, sign, magnitude):
+    z = _positive(price)
+    direction = re.sub(r"<[^>]*>", "", str(sign)).strip()
+    change = str(magnitude).replace(",", "")
+    if not re.fullmatch(r"\d{1,9}(?:\.\d{1,6})?", change):
+        raise ValueError("missing change")
+    if direction not in ("+", "-") and not (direction == "" and float(change) == 0):
+        raise ValueError("unmatched reference")
+    return z, _number(round(z - (-1 if direction == "-" else 1) * float(change), 6))
+
+
+def decode_sheet(raw, now):
+    """After-hours comparison only. No order book or fabricated trade times."""
+    if not after_close(now) or raw.get("stat") != "OK" or raw.get("date") != now.strftime("%Y%m%d"):
+        return {}
+    indices, stocks, seen = [], {}, set()
+    for t in raw["tables"]:
+        fields = t.get("fields") or []
+        if fields[:4] == ["指數", "收盤指數", "漲跌(+/-)", "漲跌點數"]:
+            indices.extend(r for r in t["data"] if r and r[0] == _INDEX_NAME)
+        if fields[:11] != ["證券代號", "證券名稱", "成交股數", "成交筆數", "成交金額",
+                          "開盤價", "最高價", "最低價", "收盤價", "漲跌(+/-)", "漲跌價差"]:
+            continue
+        for r in t["data"]:
+            try:
+                if not re.fullmatch(r"[0-9A-Z]{4,8}", r[0]):
+                    continue
+                key = r[0] + ".TW"
+                if key in seen:
+                    stocks.pop(key, None)
+                    continue
+                seen.add(key)
+                z, y = _close_pair(*r[8:11])
+                o, hi, lo = map(_positive, r[5:8])
+                if int(str(r[2]).replace(",", "")) > 0 and lo <= min(o,z) <= max(o,z) <= hi:
+                    stocks[key] = (z, y)
+            except (TypeError, ValueError, IndexError):
+                continue
+    if len(indices) != 1:
+        return {}
+    z, y = _close_pair(*indices[0][1:4])
+    stamp = now.replace(hour=13, minute=30, second=0, microsecond=0)
+    return dict(index=dict(price=z, prev=y, change=z-y, pct=(z-y)*100/y, stamp=stamp,
+                           day=now.date().isoformat(), time="13:30:00", source="證交所收盤日報"),
+                stocks=stocks, day=now.date().isoformat())
+
+
+@st.cache_data(ttl=120, show_spinner=False, max_entries=2)
+def _closing_sheet(day):
+    now = clock()
+    if not after_close(now) or now.date() != day:
+        return {}
+    raw, _, _ = _get(_DAILY + f"afterTrading/MI_INDEX?response=json&date={day:%Y%m%d}&type=ALLBUT0999")
+    return decode_sheet(raw, now)
+
+
+def sheet_job(now):
+    if after_close(now):
+        return background_jobs().submit(("eod", now.date()), _closing_sheet, now.date())
+
+
+def verified_close(sheet, symbol, day, price, prev):
+    pair = sheet.get("stocks", {}).get(symbol)
+    return bool(pair and sheet.get("day") == day and price and prev
+                and abs(price-pair[0]) < .001 and abs(prev-pair[1]) < .001)
+
+
+@st.cache_data(ttl=600, show_spinner=False, max_entries=3)
+def closing_series(day, close):
+    now = clock()
+    if day != now.date() or not after_close(now):
+        return []
+    raw, _, _ = _get(_DAILY + f"TAIEX/MI_5MINS_INDEX?response=json&date={day:%Y%m%d}")
+    if (raw.get("stat") != "OK" or raw.get("date") != day.strftime("%Y%m%d")
+            or raw.get("fields", [])[:2] != ["時間", _INDEX_NAME]):
+        return []
+    points = []
+    for row in raw["data"]:
+        if not re.fullmatch(r"\d\d:\d\d:00", row[0]):
+            continue
+        stamp = datetime.combine(day, datetime.strptime(row[0], "%H:%M:%S").time(), tzinfo=TAIPEI_TZ)
+        if is_open(stamp):
+            if points and points[-1][0] >= stamp:
+                return []
+            points.append((stamp, _positive(row[1])))
+    if not points or points[-1][0].strftime("%H:%M") != "13:30" or points[-1][1] != close:
+        return []
+    return points
+
+
 @st.cache_data(ttl=8, show_spinner=False)
 def index_tick():
     return _read(INDEX, decode_index)
@@ -248,20 +350,28 @@ def _ready(job, default=None):
 
 
 def snapshot(session, refresh=False, *, budget=2.5):
+    from time import monotonic
+    deadline = monotonic() + budget
     if refresh:
         index_tick.clear()
         fx_tick.clear()
     # A slow FX server must not block a verified MIS tick. Do not shut down
     # a per-run executor here: it would wait for every timed-out request.
     pool = public_jobs()
+    sheet = sheet_job(clock())
     jobs = [pool.submit("index", index_tick), pool.submit("fx", fx_tick)]
     wait(jobs, timeout=budget)
     quotes = tuple(_ready(j) for j in jobs)
+    if sheet and not quotes[0]:
+        wait([sheet], timeout=max(0, deadline-monotonic()))
     now = clock()
     out = {}
     for k, raw in zip(("index", "fx"), quotes):
         key = "market98_" + k
         old = session.get(key)
+        if k == "index" and sheet and not raw and (not old or old["time"] != "13:33:00"
+                                                  or old["day"] != now.date().isoformat()):
+            raw = _ready(sheet, {}).get("index")
         if old and raw and old["stamp"] > raw["stamp"]:
             raw = None
         if raw:
@@ -285,9 +395,13 @@ def trend_points(idx, points):
 
 
 def matched_benchmark(idx, rows):
+    def eligible(r):
+        if str(r.get("source", "")).startswith(("成交 ", "延後收盤 ")):
+            return True
+        return r.get("verified_eod") is True and idx.get("time") in ("13:30:00", "13:33:00")
     if (not idx or not idx.get("usable") or not rows
             or any(r.get("day") != idx["day"] or not r.get("price")
-                   or not str(r.get("source", "")).startswith(("成交 ", "延後收盤 ")) for r in rows)):
+                   or not eligible(r) for r in rows)):
         return None
     return idx["pct"]
 
@@ -302,7 +416,7 @@ def header_html(snap, tsm="", sox=""):
     dot = "v113-pulse-dot" if active else "v113-pulse-dot v113-idle"
     label = view_meta(idx) if idx else "行情★待核對"
     head = (f'<div class="v113-topbar"><div class="v113-brand">'
-            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R1</span>'
+            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R2</span>'
             f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div>'
             '<a class="rd-link" href="https://stocks-two-omega.vercel.app/?openExternalBrowser=1" '
             'target="_blank" rel="noopener noreferrer" aria-label="外部風險站，另開分頁">外部風險站 '
@@ -347,7 +461,10 @@ def market_chart(snap, *, label=None, pct=None, series_key=None, key="market", d
     from live_visuals import collect, quote_board
     observed = collect(st.session_state, "index", idx, idx["price"], idx["prev"])
     day = idx["stamp"].date()
-    history_job = public_jobs().submit(("series", day), history, day)
+    if idx.get("source") == "證交所收盤日報":
+        history_job = background_jobs().submit(("close_series", day, idx["price"]), closing_series, day, idx["price"])
+    else:
+        history_job = public_jobs().submit(("series", day), history, day)
     wait([history_job], timeout=1.8)
     points = trend_points(idx, _ready(history_job, []) + observed)
     samples = observe(st.session_state, idx, series_key, pct, label) if label else []

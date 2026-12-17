@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r1"
+REFRESH_REVISION = "11120-r2"
 
 
 def _refresh_ticks_if_due(
@@ -2805,6 +2805,7 @@ def _align_portfolio_dates(rows, days, today):
 
 def _refresh_holdings(fetch_fn, stock_names, market_fn, batch_fn, holdings, focus):
     import market_live as market
+    sheet_job = market.sheet_job(market.clock())
     if batch_fn:
         symbols = [_to_yf_ticker(h["code"], stock_names) for h in holdings]
         batch = market.timed_batch(batch_fn, symbols)
@@ -2815,6 +2816,15 @@ def _refresh_holdings(fetch_fn, stock_names, market_fn, batch_fn, holdings, focu
     rows = [{**h, **q} for h, q in zip(holdings, quotes)]
     snap = market_fn() if market_fn else None
     bench = (snap["index"] or {}) if snap else _fetch_benchmark()
+    sheet = market._ready(sheet_job, {}) if sheet_job else {}
+    for r in rows:
+        symbol = _to_yf_ticker(r["code"], stock_names)
+        if (r["code"] not in RESTRICTED_CODES and r["code"] not in ISOLATED_CODES
+                and r["source"].startswith(("日線 ", "證交所日報 "))
+                and market.verified_close(sheet, symbol, r["day"], r["price"], r["prev"])):
+            r.update(source="證交所日報核對 " + r["day"], verified_eod=True)
+    if any(r.get("verified_eod") for r in rows):
+        st.caption("部分持股採用日線，已向證交所日報核對收盤價與比較基準。僅供盤後比較。")
     matched = market.matched_benchmark(bench, rows)
     days = {r.get("day") for r in rows if r.get("price")}
     _align_portfolio_dates(rows, days, now.date().isoformat())
@@ -3020,6 +3030,13 @@ def render_mobile_chip_hub_mode(
             return item.get("yf_ticker") or _to_yf_ticker(item["code"], stock_names)
 
         jobs = {}
+        started = time.monotonic()
+        symbols = [symbol(r) for r in wl]
+        for item, sym in zip(wl, tuple(symbols)):
+            if not item.get("market_pinned") and sym.upper().endswith(".TW"):
+                symbols.append(sym[:-3] + ".TWO")
+        pending = feeds.batch_pool().submit(batch_fn, symbols) if batch_fn and symbols else None
+        sheet_job = feeds.sheet_job(feeds.clock())
         for item in wl:
             sym, pin = symbol(item), bool(item.get("market_pinned"))
             jobs[item["code"]] = feeds.background_jobs().submit(
@@ -3027,20 +3044,13 @@ def render_mobile_chip_hub_mode(
         if jobs:
             wait(jobs.values(), timeout=3.2)
         packs.update({c: feeds._ready(job, {}) for c, job in jobs.items()})
-        symbols = [packs[r["code"]].get("resolved_ticker") or symbol(r) for r in wl]
-        # Preserve OTC discovery for unpinned codes without a second round trip.
-        for item, sym in zip(wl, tuple(symbols)):
-            hp = packs[item["code"]]
-            if (not item.get("market_pinned") and sym.upper().endswith(".TW")
-                    and hp.get("df") is None and not hp.get("last_close")):
-                symbols.append(sym[:-3] + ".TWO")
         fetch = fetch_twse_realtime_fn
-        if batch_fn and symbols:
-            try:
-                batch = feeds.timed_batch(batch_fn, symbols, seconds=4.0)
-            except (ValueError, OSError, TimeoutError):
-                batch = {}
-            fetch = batch.get
+        if pending:
+            wait([pending], timeout=max(0, 4.0 - (time.monotonic()-started)))
+            if not pending.done():
+                pending.cancel()
+            fetch = (feeds._ready(pending, {}) or {}).get
+        sheet = feeds._ready(sheet_job, {}) if sheet_job else {}
 
         def _fetch_one(item: dict) -> tuple[dict, dict | None]:
             row = dict(item)
@@ -3048,6 +3058,7 @@ def render_mobile_chip_hub_mode(
             hp = packs.get(c, {})
             yf_tk = hp.get("resolved_ticker") or row.get("yf_ticker") or _to_yf_ticker(c, stock_names)
             row["yf_ticker"] = yf_tk
+            row.pop("confirmed_day", None)
 
             twse_live = _checked_live(fetch, yf_tk)
             if (not twse_live and not row.get("market_pinned") and yf_tk.upper().endswith(".TW")
@@ -3077,6 +3088,11 @@ def render_mobile_chip_hub_mode(
                 daily = hp.get("df")
                 if isinstance(daily, pd.DataFrame) and "date" in daily and len(daily):
                     row["status_label"] += f" · {daily['date'].iloc[-1]}"
+                    day = "20" + str(daily["date"].iloc[-1]).replace("/", "-")
+                    if (c not in ISOLATED_CODES and c not in RESTRICTED_CODES and hp.get("prev_close")
+                            and feeds.verified_close(sheet, yf_tk, day, px, yc)):
+                        row["confirmed_day"] = day
+                        row["status_label"] = f"證交所日報核對 · {day} 收盤"
                 row["status_label"] += live_link_note(batch_fn or fetch_twse_realtime_fn)
                 row["twse_live"] = None
             else:
@@ -3257,7 +3273,12 @@ def render_mobile_chip_hub_mode(
             with st.expander("與加權同步比較 · 分時漲跌幅", expanded=False):
                 prev = float((twse_live or {}).get("yesterday_close") or 0)
                 change = (float(twse_live["match_price"])/prev-1)*100 if prev > 0 else None
-                market.market_chart(market_fn(), key="stock", label=sel_code,
+                snap = market_fn()
+                if (cur.get("confirmed_day") and snap["index"] and snap["index"]["usable"]
+                        and snap["index"]["day"] == cur["confirmed_day"]
+                        and snap["index"]["time"] in ("13:30:00", "13:33:00")):
+                    change = cur["pct_change"]
+                market.market_chart(snap, key="stock", label=sel_code,
                                     pct=change, series_key=yf_tk,
                                     dark="深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme","")))
         # 官方三大法人簡潔列
