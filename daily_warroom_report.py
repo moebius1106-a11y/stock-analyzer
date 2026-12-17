@@ -421,11 +421,13 @@ def _build_wave_df_from_hist(hist: pd.DataFrame | None) -> pd.DataFrame | None:
 def _fetch_leader_deep_pack(yf_sym: str) -> dict[str, Any]:
     """抓取核心個股（^TWII / 2330.TW / 8039.TW）近 1 年日線並計算波浪、費波與三維度指標."""
     try:
-        hist = yf.Ticker(yf_sym).history(period="1y", interval="1d", timeout=4)
+        hist = yf.Ticker(yf_sym).history(period="1y", interval="1d", auto_adjust=False, timeout=4)
         if hist is None or hist.empty:
             return {"ok": False, "symbol": yf_sym}
         if isinstance(hist.columns, pd.MultiIndex):
             hist.columns = hist.columns.get_level_values(0)
+        from market_live import repair_daily
+        hist = repair_daily(hist, yf_sym)
         df = hist[["Open", "High", "Low", "Close", "Volume"]].dropna().copy()
         df = df[df["Close"] > 0]
         if len(df) < 20:
@@ -502,6 +504,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None) -> list[dict[s
 
     symbols = [s[1] for s in specs if s[0] not in RESTRICTED_CODES]
     hist_map: dict[str, pd.DataFrame] = {}
+    from market_live import repair_daily
 
     for chunk_i in range(0, len(symbols), 35):
         chunk = symbols[chunk_i : chunk_i + 35]
@@ -522,11 +525,11 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None) -> list[dict[s
                 lvl0 = set(raw.columns.get_level_values(0))
                 for sym in chunk:
                     if sym in lvl0:
-                        sub = raw[sym].dropna(subset=["Close"])
+                        sub = repair_daily(raw[sym], sym).dropna(subset=["Close"])
                         if not sub.empty:
                             hist_map[sym] = sub
             elif len(chunk) == 1:
-                sub = raw.dropna(subset=["Close"])
+                sub = repair_daily(raw, chunk[0]).dropna(subset=["Close"])
                 if not sub.empty:
                     hist_map[chunk[0]] = sub
         except Exception:
@@ -547,7 +550,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None) -> list[dict[s
                 if h is not None and not h.empty:
                     if isinstance(h.columns, pd.MultiIndex):
                         h.columns = h.columns.get_level_values(0)
-                    h = h.dropna(subset=["Close"])
+                    h = repair_daily(h, cand).dropna(subset=["Close"])
                     if len(h) >= 2:
                         return sym, h
             except Exception:
@@ -670,6 +673,9 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None) -> list[dict[s
 def fetch_full_warroom_bundle(extra_symbols: tuple = ()) -> dict[str, Any]:
     """平行整合華爾街終盤、全球五維度週報、大盤／2330／★8039 深度波浪與全 67 檔即時數據."""
     us_quotes: dict[str, dict[str, Any]] = {}
+    from market_live import background_jobs, _ready
+    macro_job = (background_jobs().submit("weekly_macro", fetch_global_weekly_radar_snapshot)
+                 if fetch_global_weekly_radar_snapshot is not None else None)
     with ThreadPoolExecutor(max_workers=8) as ex:
         fut_us = {k: ex.submit(_fetch_single_quote_raw, sym) for k, sym, _ in WALL_STREET_TARGETS}
         fut_tw = ex.submit(_fetch_leader_deep_pack, "^TWII")
@@ -685,8 +691,6 @@ def fetch_full_warroom_bundle(extra_symbols: tuple = ()) -> dict[str, Any]:
         tw_pack = fut_tw.result(timeout=12)
         p2330 = fut_2330.result(timeout=12)
         p8039 = fut_8039.result(timeout=12)
-
-    macro_snap = fetch_global_weekly_radar_snapshot() if fetch_global_weekly_radar_snapshot is not None else None
 
     sox_pct = us_quotes.get("SOX", {}).get("pct", 0.0) if us_quotes.get("SOX", {}).get("ok") else 0.0
     tsm_pct = us_quotes.get("TSM", {}).get("pct", 0.0) if us_quotes.get("TSM", {}).get("ok") else 0.0
@@ -705,6 +709,11 @@ def fetch_full_warroom_bundle(extra_symbols: tuple = ()) -> dict[str, Any]:
 
     watchlist_67 = _fetch_67_watchlist_metrics(lead_bias_pct=lead_bias_pct,
                                                specs=build_watchlist_specs(extra_symbols))
+    macro_snap = None
+    if macro_job is not None:
+        from concurrent.futures import wait
+        wait([macro_job], timeout=1)
+        macro_snap = _ready(macro_job)
 
     return {
         "generated_at": datetime.now(TAIPEI_TZ).strftime("%Y/%m/%d %H:%M（CST）"),
@@ -1260,7 +1269,7 @@ def render_daily_warroom_report_mode(
         _finish_report()
 
 
-REFRESH_REVISION = "11120-r2"
+REFRESH_REVISION = "11120-r3"
 
 
 @st.cache_resource(show_spinner=False)
@@ -1313,6 +1322,11 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
                     bundle[key] = {**bundle[key], "live": {k: hit[k] for k in ("close", "chg_pct", "src")}}
             valid = watchlist_counts(bundle["watchlist_67"])["live"]
             bundle["live_at"] = f"{live_at} 收到 {len(quotes)} 檔，採用 {valid} 檔"
+            if quotes and not valid:
+                today = datetime.now(TAIPEI_TZ).strftime("%Y%m%d")
+                if all(isinstance(q, dict) and re.fullmatch(r"\d{8}", str(q.get("date_str","")))
+                       and str(q["date_str"]) < today for q in quotes.values()):
+                    bundle["live_at"] = f"{live_at} 收到 {len(quotes)} 檔歷史報價，尚無今日成交"
             if link.get("failed_batches"):
                 st.warning(f"證交所 {link['failed_batches']} 批未完整取得。只列已核對成交，其餘分開標示。")
             bundle["link"] = link

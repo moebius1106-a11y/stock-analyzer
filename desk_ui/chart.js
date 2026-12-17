@@ -1,7 +1,12 @@
 export default function({parentElement:root,data:d}){
  const bars=d.bars,N=bars.length,last=N-1, pivots=d.pivots;
  const esc=x=>String(x??'').replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]));
- const valid=Number.isFinite, fmt=(v,n=2)=>valid(v)?v.toLocaleString('en-US',{minimumFractionDigits:n,maximumFractionDigits:n}):'—';
+ const formatters=new Map();
+ const valid=Number.isFinite, fmt=(v,n=2)=>{
+   if(!valid(v))return '—';
+   if(!formatters.has(n))formatters.set(n,new Intl.NumberFormat('en-US',{minimumFractionDigits:n,maximumFractionDigits:n}));
+   return formatters.get(n).format(v);
+ };
  const sign=(x,n=2)=>valid(x)?(x>0?'+':'')+fmt(x,n):'—';
  const pct=(a,b)=>valid(a)&&b>0?100*(a-b)/b:null;
  const tone=x=>x>0?'rise':x<0?'fall':'';
@@ -11,6 +16,12 @@ export default function({parentElement:root,data:d}){
    ['#ff7c83','#42dca0','#69e8d6','#ffcb6b','#77b5ff','#9db3ca'];
  const old=root.__desk;
  const same=old?.symbol===d.symbol&&old.init===d.mode;
+ const previous=root.querySelector('section.tw');
+ const signature=JSON.stringify(d);
+ // Reattach observers without replacing live controls or redrawing identical bars.
+ if(same&&previous===old.host&&old.signature===signature&&old.attach)return old.attach();
+ const focused=previous?.querySelector(':focus');
+ const focusKey=focused&&[...previous.querySelectorAll('button,select,.plot')].indexOf(focused);
  const s=same?old:{symbol:d.symbol,init:d.mode,mode:d.mode==='technical'?'candle':d.mode,count:d.mode==='wave'?120:60,metric:'volume',date:null};
  root.__desk=s;
  const choice=bars.findIndex(b=>b.date===s.date);
@@ -23,6 +34,8 @@ export default function({parentElement:root,data:d}){
  const lastBar=bars[last], q=valid(d.price)?d.price:lastBar.close;
  const change=valid(d.price)?d.pct:pct(q,bars[last-1]?.close);
  const prevPrice=s.prev;s.prev=q;
+ const changed=valid(prevPrice)&&prevPrice!==q&&valid(d.price)&&s.lastDate===lastBar.date;
+ s.lastDate=lastBar.date;
  const code=d.symbol.replace(/\.TWO?$/,'');
  const fact=(a,b)=>'<div class="fact"><span>'+a+'</span><b>'+b+'</b></div>';
  function recentTrend(){
@@ -37,27 +50,45 @@ export default function({parentElement:root,data:d}){
     '<circle cx="124" cy="'+y(prices.at(-1))+'" r="3.1" fill="'+color+'"/></svg><span>看大圖 ↓</span></button>';
  }
  const host=document.createElement('section');
- host.className=day?'tw day':'tw';host.setAttribute('aria-label','技術圖表與逐點解讀');
+ host.className=(day?'tw day':'tw')+(same?'':' first-view');host.setAttribute('aria-label','技術圖表與逐點解讀');
  host.innerHTML='<div class="top"><div><div class="brand">'+esc(d.name)+(code?'<span class="code">'+esc(code)+'</span>':'')+'</div><div class="feed"><i class="'+(d.note.includes('盤中')?'hot':'')+'"></i>'+esc(d.status||d.note)+'</div></div>'+
- recentTrend()+'<div class="quote '+(valid(prevPrice)&&prevPrice!==q?'changed':'')+'"><b>'+fmt(q)+'</b><span class="'+tone(change)+'">'+(valid(change)?(change>0?'▲ ':change<0?'▼ ':'＝ ')+sign(change)+'%':'待核對')+'</span></div>'+
+ recentTrend()+'<div class="quote '+(changed?'changed '+tone(q-prevPrice):'')+'"><b>'+fmt(q)+'</b><span class="'+tone(change)+'">'+(valid(change)?(change>0?'▲ ':change<0?'▼ ':'＝ ')+sign(change)+'%':'待核對')+'</span></div>'+
  '<div class="facts">'+fact('日 K',esc(lastBar.date).slice(-5))+fact('最高',fmt(lastBar.high))+fact('最低',fmt(lastBar.low))+fact('成交'+d.unit,fmt(lastBar.volume,0))+'</div></div>'+
  '<div class="reader"><div class="brief"></div><div class="choices" role="group" aria-label="新手導讀">'+
  btn('guide','compare','多空對照')+(d.mode==='technical'?'':btn('guide','flow','三大法人'))+btn('guide','help','怎麼看圖')+'</div></div><div class="explainer" hidden></div>'+
  '<div class="grid"><div class="art"><div class="tools"><div class="tabset" role="group" aria-label="圖形">'+
  btn('mode','candle',icon('candle')+'日 K')+btn('mode','line',icon('line')+'收盤線')+(d.mode==='technical'?'':btn('mode','wave',icon('wave')+'波浪'))+
  '</div><div class="period" role="group" aria-label="顯示交易日">'+[20,60,120].map(c=>btn('count',c,c+'日')).join('')+'</div></div>'+
- '<div class="legend"></div><div class="point-read"></div><div class="plot" tabindex="0" role="slider" aria-label="逐日檢視，左右鍵切換，End 回最新"></div>'+
+ '<div class="legend"></div><div class="point-read"></div>'+
+ '<div class="session-range"><div class="range-title"><b></b><span></span></div>'+
+ '<div class="range-row"><span class="low"></span><div class="track" aria-hidden="true"><i class="range-fill"></i><i class="range-open"></i><i class="range-close"></i></div><span class="high"></span></div></div>'+
+ '<div class="plot" tabindex="0" role="slider" aria-label="逐日檢視，左右鍵切換，End 回最新"></div>'+
  '<div class="chart-info"><div class="picks" role="group" aria-label="副圖技術指標">'+first.map(m=>btn('metric',m,names[m])).join('')+
  '<select aria-label="更多技術指標"><option value="" disabled>更多指標</option>'+metrics.slice(4).map(m=>'<option value="'+m+'">'+names[m]+'</option>').join('')+'</select></div><span class="guide">點圖或左右滑動查看</span></div>'+
  '<div class="waves"></div></div><div class="side"><div class="side-head"></div><div class="ohlc"></div><div class="interp" aria-live="polite"></div><div class="detail"></div>'+
  '<div class="step">'+btn('step',-1,'‹ 前一筆')+'<button type="button" class="reset" data-step="0">回到最新</button>'+btn('step',1,'後一筆 ›')+'</div></div></div>'+
  '<div class="below"><span>'+esc(d.note)+'　·　'+esc(d.feed||'點選圖中任一交易日')+'</span><span class="extra"></span></div>';
- const previous=root.querySelector('section.tw');
  if(previous)previous.replaceWith(host);else root.appendChild(host);
  const $=q=>host.querySelector(q), plot=$('.plot');
  const points=()=>pivots.filter(p=>p.i>=Math.max(0,N-s.count));
  let width=0,layout,raf=0,force=!same;
  const barDate=t=>String(t).replaceAll('-','/').slice(-5);
+ const range=$('.session-range'), track=$('.track');
+ function readRange(b,i){
+  const gap=b.high-b.low, flat=gap<=0, provisional=i===last&&d.note.startsWith('盤中暫估');
+  const ratio=v=>flat?.5:Math.min(1,Math.max(0,(v-b.low)/gap));
+  const pos=ratio(b.close);
+  range.querySelector('b').textContent=(i===last?'最新':'選取')+' '+barDate(b.date)+' · 日內位置';
+  range.querySelector('.range-title span').textContent=flat?'全日同價':('│ 開盤　● '+(provisional?'現價':'收盤')+' '+Math.round(pos*100)+'%');
+  range.querySelector('.low').textContent='低 '+fmt(b.low);
+  range.querySelector('.high').textContent=fmt(b.high)+' 高';
+  range.title='從最低價到最高價的位置，0% 是最低，100% 是最高。';
+  track.style.setProperty('--pos',(pos*100)+'%');
+  track.style.setProperty('--base',(ratio(b.open)*100)+'%');
+  track.style.setProperty('--fraction',flat?0:pos);
+  track.style.setProperty('--signal',b.close>b.open?red:b.close<b.open?green:blue);
+  track.classList.toggle('flat',flat);
+ }
  function guide(i) {
   const b=bars[i], oldBar=bars[i-1], diff=pct(b.close,oldBar?.close), position=pct(b.close,b.ma20);
   const when=i===last?'最新日 K':'選取日 K';
@@ -211,6 +242,7 @@ export default function({parentElement:root,data:d}){
   if(mark)s.date=i===last?null:bars[i].date;
   guide(i);
   const b=bars[i],pre=bars[i-1],pivot=wave&&ps.find(p=>p.i===i);
+  readRange(b,i);
   const xx=x(i),yy=y(pivot?pivot.value:b.close);
   plot.setAttribute('aria-valuenow',i+1);
   plot.setAttribute('aria-valuetext',b.date+' 收盤 '+fmt(b.close));
@@ -271,23 +303,30 @@ export default function({parentElement:root,data:d}){
   }
   if(i!==selected)inspect(i,true);
  }
- plot.onpointerdown=e=>{if(e.isPrimary){plot.setPointerCapture(e.pointerId);pick(e)}};
+ let moveFrame=0;
+ function stopMove(){if(moveFrame)cancelAnimationFrame(moveFrame);moveFrame=0}
+ plot.onpointerdown=e=>{if(e.isPrimary){stopMove();plot.setPointerCapture(e.pointerId);pick(e)}};
+ plot.onpointercancel=stopMove;
  // Mobile WebKit can synthesize a mouse move at the last tap on resize.
  // Only true hover devices or a captured drag should change the inspected bar.
  plot.onpointermove=e=>{
   const hover=e.pointerType==='mouse'&&window.matchMedia('(hover: hover)').matches;
-  if(e.isPrimary&&(hover||plot.hasPointerCapture(e.pointerId)))pick(e);
+  if(e.isPrimary&&(hover||plot.hasPointerCapture(e.pointerId))){
+   stopMove();moveFrame=requestAnimationFrame(()=>{moveFrame=0;pick(e)});
+  }
  };
  plot.onkeydown=e=>{
+  stopMove();
   if(!layout)return;
   const pos={ArrowLeft:selected-1,ArrowRight:selected+1,Home:layout.a,End:last}[e.key];
   if(valid(pos)){e.preventDefault();inspect(pos,true)}
  };
  host.onclick=e=>{
+  stopMove();
   const el=e.target.closest('button');if(!el||el.disabled||!layout)return;
   if(el.dataset.jump){
    plot.focus({preventScroll:true});
-   host.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+   plot.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
    return
   }
   if(el.dataset.guide){
@@ -304,10 +343,17 @@ export default function({parentElement:root,data:d}){
   if(mode){s.mode=mode;if(mode==='wave'&&pivots.length){s.count=120;selected=pivots[pivots.length-1].i;s.date=bars[selected].date}}
   if(count)s.count=+count;
   if(metric)s.metric=metric;
-  force=true;render();
+  force=!!mode||!!count;render();
  };
  $('select').onchange=e=>{s.metric=e.target.value;render()};
- const obs=new ResizeObserver(()=>{if(Math.floor(plot.getBoundingClientRect().width)!==width){cancelAnimationFrame(raf);raf=requestAnimationFrame(render)}});
- obs.observe(plot);render();
- return ()=>{obs.disconnect();cancelAnimationFrame(raf)};
+ function attach(){
+  const obs=new ResizeObserver(()=>{if(Math.floor(plot.getBoundingClientRect().width)!==width){cancelAnimationFrame(raf);raf=requestAnimationFrame(render)}});
+  obs.observe(plot);
+  return ()=>{obs.disconnect();stopMove();cancelAnimationFrame(raf)};
+ }
+ Object.assign(s,{host,signature,attach});
+ render();
+ if(same&&Number.isInteger(focusKey)&&focusKey>=0)
+  host.querySelectorAll('button,select,.plot')[focusKey]?.focus({preventScroll:true});
+ return attach();
 }

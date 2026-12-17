@@ -20,7 +20,7 @@ INDEX = MIS + "getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0"
 TREND = MIS + "getChartOhlcStatis.jsp?ex=tse&ch=t00.tw&it=t"
 YAHOO = "https://{}/v8/finance/chart/TWD=X?range=1d&interval=5m"
 FX_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
-REFRESH_REVISION = "11120-r2"
+REFRESH_REVISION = "11120-r3"
 mis_sessions = local()
 
 
@@ -153,6 +153,20 @@ def after_close(now):
     return now.hour >= 14 and now.year in TW_CALENDAR_YEARS and _is_tw_trading_day(now.date())
 
 
+def completed_day(now):
+    """Most recent completed session, including holidays and pre-open."""
+    day = now.date()
+    if now.hour < 14:
+        day -= timedelta(days=1)
+    for _ in range(15):
+        if day.year not in TW_CALENDAR_YEARS:
+            return None
+        if _is_tw_trading_day(day):
+            return day
+        day -= timedelta(days=1)
+    return None
+
+
 def _positive(x):
     return _number(str(x).replace(",", ""))
 
@@ -170,9 +184,10 @@ def _close_pair(price, sign, magnitude):
 
 def decode_sheet(raw, now):
     """After-hours comparison only. No order book or fabricated trade times."""
-    if not after_close(now) or raw.get("stat") != "OK" or raw.get("date") != now.strftime("%Y%m%d"):
+    day = completed_day(now)
+    if day is None or raw.get("stat") != "OK" or raw.get("date") != day.strftime("%Y%m%d"):
         return {}
-    indices, stocks, seen = [], {}, set()
+    indices, stocks, bars, seen = [], {}, {}, set()
     for t in raw["tables"]:
         fields = t.get("fields") or []
         if fields[:4] == ["指數", "收盤指數", "漲跌(+/-)", "漲跌點數"]:
@@ -187,35 +202,71 @@ def decode_sheet(raw, now):
                 key = r[0] + ".TW"
                 if key in seen:
                     stocks.pop(key, None)
+                    bars.pop(key, None)
                     continue
                 seen.add(key)
                 z, y = _close_pair(*r[8:11])
                 o, hi, lo = map(_positive, r[5:8])
-                if int(str(r[2]).replace(",", "")) > 0 and lo <= min(o,z) <= max(o,z) <= hi:
+                volume = int(str(r[2]).replace(",", ""))
+                if 0 < volume < 10**12 and lo <= min(o,z) <= max(o,z) <= hi:
                     stocks[key] = (z, y)
+                    bars[key] = dict(Open=o, High=hi, Low=lo, Close=z, Volume=volume)
             except (TypeError, ValueError, IndexError):
                 continue
     if len(indices) != 1:
         return {}
     z, y = _close_pair(*indices[0][1:4])
-    stamp = now.replace(hour=13, minute=30, second=0, microsecond=0)
+    stamp = datetime.combine(day, datetime.min.time(), tzinfo=TAIPEI_TZ).replace(hour=13, minute=30)
     return dict(index=dict(price=z, prev=y, change=z-y, pct=(z-y)*100/y, stamp=stamp,
-                           day=now.date().isoformat(), time="13:30:00", source="證交所收盤日報"),
-                stocks=stocks, day=now.date().isoformat())
+                           day=day.isoformat(), time="13:30:00", source="證交所收盤日報"),
+                stocks=stocks, bars=bars, day=day.isoformat())
 
 
-@st.cache_data(ttl=120, show_spinner=False, max_entries=2)
+@st.cache_resource(ttl=120, show_spinner=False, max_entries=2)
 def _closing_sheet(day):
     now = clock()
-    if not after_close(now) or now.date() != day:
+    if not day or completed_day(now) != day:
         return {}
-    raw, _, _ = _get(_DAILY + f"afterTrading/MI_INDEX?response=json&date={day:%Y%m%d}&type=ALLBUT0999")
-    return decode_sheet(raw, now)
+    try:
+        raw, _, _ = _get(_DAILY + f"afterTrading/MI_INDEX?response=json&date={day:%Y%m%d}&type=ALLBUT0999")
+        return decode_sheet(raw, now)
+    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError, IndexError, OSError):
+        # A single unavailable sheet must not cause one network retry per symbol.
+        return {}
 
 
 def sheet_job(now):
-    if after_close(now):
-        return background_jobs().submit(("eod", now.date()), _closing_sheet, now.date())
+    day = completed_day(now)
+    if day and (after_close(now) or now.hour < 9 or not _is_tw_trading_day(now.date())):
+        return background_jobs().submit(("eod", day), _closing_sheet, day)
+
+
+def repair_daily(frame, symbol, *, sheet=None):
+    """Only replace a missing close after matching venue, date, prior close and OHLC."""
+    import pandas as pd
+    try:
+        if (not symbol.endswith(".TW") or len(frame) < 2 or not isinstance(frame.index, pd.DatetimeIndex)
+                or not frame.index.is_monotonic_increasing or not frame.index.is_unique
+                or not pd.isna(frame["Close"].iloc[-1])):
+            return frame
+        dates = frame.index.tz_convert(TAIPEI_TZ) if frame.index.tz else frame.index
+        day = dates[-1].date()
+        if day != completed_day(clock()) or dates[-2].date() != completed_day(
+                datetime.combine(day, datetime.min.time(), tzinfo=TAIPEI_TZ)):
+            return frame
+        sheet = _closing_sheet(day) if sheet is None else sheet
+        bar = sheet.get("bars", {}).get(symbol)
+        if not bar or not verified_close(sheet, symbol, day.isoformat(), bar["Close"], float(frame.Close.iloc[-2])):
+            return frame
+        for k in ("Open", "High", "Low"):
+            if not math.isclose(float(frame[k].iloc[-1]), bar[k], abs_tol=.0001, rel_tol=1e-6):
+                return frame
+        fixed = frame.copy()
+        for k,v in bar.items():
+            fixed.loc[fixed.index[-1], k] = v
+        return fixed
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, OverflowError):
+        return frame
 
 
 def verified_close(sheet, symbol, day, price, prev):
@@ -227,7 +278,7 @@ def verified_close(sheet, symbol, day, price, prev):
 @st.cache_data(ttl=600, show_spinner=False, max_entries=3)
 def closing_series(day, close):
     now = clock()
-    if day != now.date() or not after_close(now):
+    if day != completed_day(now):
         return []
     raw, _, _ = _get(_DAILY + f"TAIEX/MI_5MINS_INDEX?response=json&date={day:%Y%m%d}")
     if (raw.get("stat") != "OK" or raw.get("date") != day.strftime("%Y%m%d")
@@ -416,7 +467,7 @@ def header_html(snap, tsm="", sox=""):
     dot = "v113-pulse-dot" if active else "v113-pulse-dot v113-idle"
     label = view_meta(idx) if idx else "行情★待核對"
     head = (f'<div class="v113-topbar"><div class="v113-brand">'
-            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R2</span>'
+            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R3</span>'
             f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div>'
             '<a class="rd-link" href="https://stocks-two-omega.vercel.app/?openExternalBrowser=1" '
             'target="_blank" rel="noopener noreferrer" aria-label="外部風險站，另開分頁">外部風險站 '

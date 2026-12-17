@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r2"
+REFRESH_REVISION = "11120-r3"
 
 
 def _refresh_ticks_if_due(
@@ -2103,15 +2103,20 @@ def _load_symbol_history_pack(yf_ticker: str) -> dict[str, Any]:
                 and h.index.is_monotonic_increasing and h.index.is_unique
                 and "Close" in h and pd.isna(h["Close"].iloc[-1])):
             from desk_ui.reader import verified_bar
+            from market_live import repair_daily
             now_tw = datetime.now(TAIPEI_TZ)
             stamp = h.index[-1]
             day = (stamp.tz_convert(TAIPEI_TZ) if stamp.tzinfo else stamp).date()
             if day < now_tw.date() or (day == now_tw.date() and now_tw.hour >= 14):
-                bar = verified_bar(_clean_code(resolved), day, h.iloc[-1])
-                if bar:
-                    for field, value in bar.items():
-                        h.loc[stamp, field] = value
-                    official = True
+                fixed = repair_daily(h, resolved)
+                if fixed is not h:
+                    h, official = fixed, True
+                else:
+                    bar = verified_bar(_clean_code(resolved), day, h.iloc[-1])
+                    if bar:
+                        for field, value in bar.items():
+                            h.loc[stamp, field] = value
+                        official = True
         df = checked_daily_frame(h)
         if df is None or len(df) < 10:
             return empty
@@ -2601,7 +2606,7 @@ def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any], focus:
         rel = "領先" if pulse["vs_bench"] > 0 else ("落後" if pulse["vs_bench"] < 0 else "持平")
         bench_big = f"{rel} {abs(pulse['vs_bench']):.2f} 個百分點"
     else:
-        bench_big = "★待核對"
+        bench_big = "歷史資料，暫停比較" if pulse.get("historical") else "★待核對"
     unreal = pulse["unreal"]
     unreal_pct = pulse.get("unreal_pct")
     if unreal is not None and unreal_pct is not None:
@@ -2623,7 +2628,7 @@ def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any], focus:
     unreal_col = sign(unreal) if unreal is not None else c["sub"]
     bench_col = c["txt"] if pulse["vs_bench"] is not None else c["sub"]
     st.markdown(
-        f'<div class="v11-card rd-pulse" role="region" aria-label="今日損益總覽">'
+        f'<div class="v11-card rd-pulse" role="region" aria-label="{period}損益總覽">'
         f'<div style="display:flex;gap:10px;align-items:center;">'
         f'<div style="flex:1 1 auto;min-width:0;">'
         f'<div style="font-size:0.8rem;color:{c["sub"]};">{period}損益（{pulse["count"]} 檔）</div>'
@@ -2642,7 +2647,7 @@ def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any], focus:
         f'</div>'
         f'<div style="font-size:0.7rem;color:{c["sub"]};margin-top:6px;overflow-wrap:anywhere;">'
         f'價格：{escape(stamp) or "★待核對"}'
-        f'{"｜加權 " + format(pulse["bench_pct"], "+.2f") + "%（" + escape(str(bench.get("day"))) + "）" if bench.get("day") and pulse["bench_pct"] is not None else "｜加權指數★待核對"}'
+        f'{"｜加權 " + format(pulse["bench_pct"], "+.2f") + "%（" + escape(str(bench.get("day"))) + "）" if bench.get("day") and pulse["bench_pct"] is not None else ("" if pulse.get("historical") else "｜加權指數★待核對")}'
         f'{"｜價格來源混合" if len(srcs) > 1 else ""}</div>'
         f'</div>',
         unsafe_allow_html=True,
@@ -2824,14 +2829,15 @@ def _refresh_holdings(fetch_fn, stock_names, market_fn, batch_fn, holdings, focu
                 and market.verified_close(sheet, symbol, r["day"], r["price"], r["prev"])):
             r.update(source="證交所日報核對 " + r["day"], verified_eod=True)
     if any(r.get("verified_eod") for r in rows):
-        st.caption("部分持股採用日線，已向證交所日報核對收盤價與比較基準。僅供盤後比較。")
+        st.caption("部分持股採用日線，已向證交所日報核對收盤價與比較基準。")
     matched = market.matched_benchmark(bench, rows)
     days = {r.get("day") for r in rows if r.get("price")}
     _align_portfolio_dates(rows, days, now.date().isoformat())
     pulse = compute_portfolio_pulse(rows, matched)
     pulse["historical"] = bool(days and now.date().isoformat() not in days)
     if pulse["historical"]:
-        st.warning("目前僅有歷史收盤，下列為歷史變化，暫停與今日加權比較。")
+        session_day = max(r["day"] for r in pulse["rows"] if r.get("day"))
+        st.caption(f"資料日 {session_day} · 以下為該日收盤變化，暫停與今日加權比較。")
     if pulse["pending"]:
         st.caption(f"尚有 {len(pulse['pending'])} 檔無同日價格，市值與損益僅包含可估值持股。")
     if pulse["count"]:
@@ -3237,6 +3243,13 @@ def render_mobile_chip_hub_mode(
         sens_label = st.session_state.get(ew_sens_key, "標準 5.0%")
         rev_pct = {"短波 3.5%": 3.5, "標準 5.0%": 5.0, "大波 7.5%": 7.5}.get(sens_label, 5.0)
         frame, note = synchronized_frame(hp.get("df"), twse_live, datetime.now(TAIPEI_TZ), yf_tk)
+        if frame is not None and not frame.empty:
+            source_day = str((cur.get("twse_live") or {}).get("date_str", ""))
+            bar_day = str(frame.iloc[-1]["date"])
+            if source_day and source_day != "20" + bar_day.replace("/", ""):
+                badge += f" · K 線僅至 {bar_day}"
+            elif hp.get("official_close") and not cur.get("twse_live") and not cur.get("status_label"):
+                badge = f"證交所日報 · {bar_day} 收盤"
         if hp.get("official_close") and not note.startswith(("盤中", "收盤 ")):
             note += " · 末筆取自證交所日報"
         ew_res = analyze_elliott_wave_v11(frame, reversal_pct=rev_pct)

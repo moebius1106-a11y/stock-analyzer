@@ -47,7 +47,7 @@ body .block-container .rd-pulse{padding:20px!important}
 @keyframes rd-in{from{opacity:.55;transform:translateY(4px)}to{opacity:1;transform:none}}
 @keyframes rd-grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 @media(prefers-reduced-motion:no-preference){
-.rd-panel,.rd-pulse,.v11-wl-card{animation:rd-in .22s ease-out}
+.rd-panel{animation:rd-in .18s ease-out}
 .rd-bar i{animation:rd-grow .42s ease-out}
 }
 @media(max-width:760px){

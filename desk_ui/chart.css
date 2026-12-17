@@ -86,10 +86,10 @@ button,select,.step button{min-height:44px}.picks{gap:1px}.picks button,.picks s
 .picks button,.picks select{padding:6px 5px;font-size:12px}.facts{gap:4px 8px}.brand{font-size:16px}.quote b{font-size:21px}
 }
 @media(prefers-reduced-motion:no-preference){
-@keyframes sweep{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}
-@keyframes quote-in{from{background:#69e8d640}to{background:transparent}}
-.reveal{animation:sweep .38s cubic-bezier(.2,.68,.32,1)}
-.changed{animation:quote-in .65s ease-out}
+@keyframes new-view{from{opacity:.6;transform:translateY(2px)}to{opacity:1;transform:none}}
+@keyframes quote-in{from{opacity:.48;transform:translateY(2px)}to{opacity:1;transform:none}}
+.reveal{animation:new-view .17s ease-out}
+.changed b{animation:quote-in .32s ease-out}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 .tw.day{--paper:#fff;--edge:#d8e4f2;--ink:#102b49;--hint:#506783;--cyan:#1060bf;--red:#be243f;--green:#027252;--gold:#975100;--blue:#215cce;border-color:var(--edge);box-shadow:0 5px 18px #1c50920a;color-scheme:light}
@@ -119,7 +119,7 @@ button,select,.step button{min-height:44px}.picks{gap:1px}.picks button,.picks s
 .score,.balance{display:flex;justify-content:space-between;align-items:center;gap:4px}
 .score span,.ex-note,.evidence small{font-size:13px;color:var(--hint)}
 .balance,.flowbar{border-radius:6px;height:9px;background:var(--edge);overflow:hidden;gap:0;margin:6px 0}
-.balance i,.flowbar i{height:100%;display:block;background:var(--red);transition:width .2s ease-out}
+.balance i,.flowbar i{height:100%;display:block;background:var(--red)}
 .balance i+i{background:var(--green)}
 .evidence,.learn{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:10px 0}
 .learn{grid-template-columns:repeat(3,minmax(0,1fr));line-height:1.65}
@@ -167,8 +167,30 @@ button,select,.step button{min-height:44px}.picks{gap:1px}.picks button,.picks s
 .spark{display:none}
 }
 @media(prefers-reduced-motion:no-preference){
-@keyframes draw-price{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
-.spark-ink{stroke-dasharray:1;animation:draw-price .65s ease-out}
+.first-view .spark-ink{animation:new-view .2s ease-out}
+.track i{transition:transform .16s cubic-bezier(.2,.8,.3,1)}
+.plot:active .cross{opacity:.94}
+}
+.session-range{margin:7px 0 2px;padding:4px 4px 0;font-size:12px;font-variant-numeric:tabular-nums;color:var(--hint)}
+.range-title,.range-row{display:flex;align-items:center;justify-content:space-between;gap:4px 10px}
+.range-title{flex-wrap:wrap}
+.range-title b{color:var(--ink);font-size:12px}
+.range-row{min-height:24px;font-weight:600}
+.track{position:relative;flex:1;min-width:26px;height:21px;overflow:hidden}
+.track:before,.track i{position:absolute;inset:8px;display:block;transform-origin:left center}
+.track:before{content:"";background:var(--edge);border-radius:3px}
+.range-fill{border-radius:4px;transform:scaleX(var(--fraction));background:var(--signal);opacity:.76}
+.range-open{transform:translateX(var(--base))}
+.range-close{transform:translateX(var(--pos))}
+.range-open:after,.range-close:after{content:"";position:absolute;top:50%;transform:translate(-50%,-50%)}
+.range-open:after{width:2px;height:15px;background:var(--ink)}
+.range-close:after{width:9px;height:9px;border:2px solid var(--paper);border-radius:50%;background:var(--signal);box-shadow:0 0 0 1px var(--signal)}
+.flat i{display:none}
+.tw .feed{line-height:1.5}
+.plot{scroll-margin:70px 0 45px}
+@container terminal (max-width:370px){
+ .range-title,.range-row{gap:3px 6px}
+ .range-title b,.range-title span{font-size:11.5px}
 }
 .tw{scroll-margin-top:68px}
 .tw .spark-jump{padding:1px 5px;display:grid;gap:1px;background:transparent;align-items:center;justify-items:center;min-width:0;color:var(--cyan);font-size:12px}
@@ -176,4 +198,8 @@ button,select,.step button{min-height:44px}.picks{gap:1px}.picks button,.picks s
 .tw .spark-jump .spark{width:116px;height:33px}
 @container terminal (max-width:900px){.tw .spark-jump .spark{width:78px;height:26px}}
 @container terminal (max-width:670px){.tw .spark-jump .spark{width:100%;height:auto}.tw .spark-jump{padding:0}}
-@container terminal (max-width:340px){.tw .spark-jump{display:none}}
+@container terminal (max-width:340px){
+ .tw .top:has(.spark){grid-template-columns:minmax(0,1fr) auto}
+ .tw .spark-jump{grid-column:1/-1;grid-row:3;display:flex;min-height:44px;justify-content:center;gap:12px;background:var(--paper)}
+ .tw .spark-jump .spark{display:block;width:100px;height:34px}
+}

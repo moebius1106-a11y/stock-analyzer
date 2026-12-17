@@ -24,7 +24,16 @@ export default function(){
   });
  }
  function request(){cancelAnimationFrame(frame);frame=requestAnimationFrame(update)}
- const resize=new ResizeObserver(request),change=new MutationObserver(request);
+ const resize=new ResizeObserver(request),change=new MutationObserver(records=>{
+  // An inspect gesture changes text and SVG paths. Neither adds scroll containers.
+  for(const r of records){
+   for(const nodes of [r.addedNodes,r.removedNodes]){
+    for(const el of nodes){
+     if(el.nodeType===1&&(el.matches(selector)||el.querySelector(selector))){request();return}
+    }
+   }
+  }
+ });
  change.observe(page,{childList:true,subtree:true});
  page.addEventListener('scroll',scroll,true);window.addEventListener('resize',request);
  function scroll(e){if(seen.has(e.target))mark(e.target)}

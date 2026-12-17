@@ -45,7 +45,7 @@ def _align_release():
     with _release_lock():
         for name in ("market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r2":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r3":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -1483,6 +1483,7 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
         keys = "|".join(f"{normalize_ticker(t)[1]}_{normalize_ticker(t)[0]}.tw" for t in part)
         url = f"https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch={keys}&json=1&delay=0"
         data = None
+        transport_errors = 0
         for _ in range(2):
             try:
                 remaining = deadline - monotonic()
@@ -1499,7 +1500,8 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
                 issue = {"ReadTimeout": "讀取逾時", "ConnectTimeout": "連線逾時",
                          "SSLError": "TLS 憑證驗證失敗", "ConnectionError": "連線中斷",
                          "JSONDecodeError": "來源未回傳 JSON"}.get(type(exc).__name__, "來源暫時無法連線")
-                if type(exc).__name__ == "ConnectionError":
+                if type(exc).__name__ in ("ConnectionError", "ConnectTimeout", "SSLError"):
+                    transport_errors += 1
                     reason = str(exc).lower()
                     if "nameresolutionerror" in reason or "name resolution" in reason:
                         issue = "主機名稱解析失敗"
@@ -1507,7 +1509,13 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
                         issue = "遠端中止連線"
                     elif "connection refused" in reason:
                         issue = "遠端拒絕連線"
+                    elif "remote end closed" in reason:
+                        issue = "來源提前關閉連線"
                 data = None
+        if transport_errors == 2:
+            # The same host failed twice. Retry on the next refresh, not for every chunk.
+            failed += -(-(len(ordered) - i) // chunk)
+            break
         if not isinstance(data, dict):
             failed += 1
             continue
