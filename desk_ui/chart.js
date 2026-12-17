@@ -272,7 +272,12 @@ export default function({parentElement:root,data:d}){
   if(i!==selected)inspect(i,true);
  }
  plot.onpointerdown=e=>{if(e.isPrimary){plot.setPointerCapture(e.pointerId);pick(e)}};
- plot.onpointermove=e=>{if(e.isPrimary&&(e.pointerType==='mouse'||plot.hasPointerCapture(e.pointerId)))pick(e)};
+ // Mobile WebKit can synthesize a mouse move at the last tap on resize.
+ // Only true hover devices or a captured drag should change the inspected bar.
+ plot.onpointermove=e=>{
+  const hover=e.pointerType==='mouse'&&window.matchMedia('(hover: hover)').matches;
+  if(e.isPrimary&&(hover||plot.hasPointerCapture(e.pointerId)))pick(e);
+ };
  plot.onkeydown=e=>{
   if(!layout)return;
   const pos={ArrowLeft:selected-1,ArrowRight:selected+1,Home:layout.a,End:last}[e.key];

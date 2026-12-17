@@ -1257,7 +1257,7 @@ def _get_twse_mis_session():
     if not hasattr(state, "session") or (now_m - state.warmed) > 600.0:
         sess = requests.Session()
         try:
-            sess.get("https://mis.twse.com.tw/stock/index.jsp", headers=TWSE_MIS_HEADERS, timeout=(2.5, 4.0))
+            sess.get("https://mis.twse.com.tw/stock/index.jsp", headers=TWSE_MIS_HEADERS, timeout=(1.0, 1.4))
         except Exception:
             pass
         state.session, state.warmed = sess, now_m
@@ -1331,7 +1331,7 @@ def fetch_twse_realtime(ticker: str, payload=None):
             getter = globals()["_twse_getter"]() if "_twse_getter" in globals() else requests.get
             for _ in range(2):  # 雲端主機到證交所偶有逾時，重試一次
                 try:
-                    resp = getter(url, headers=headers, timeout=(3.0, 4.0))
+                    resp = getter(url, headers=headers, timeout=(1.2, 2.0))
                     break
                 except Exception as exc:
                     err = exc
@@ -1445,6 +1445,8 @@ fetch_twse_realtime.last_status = {"ok": None, "reason": "尚未連線", "at": "
 
 def fetch_twse_realtime_batch(tickers, chunk=30):
     """一次查多檔（每批最多 30 檔，一個請求），回傳 {ticker: quote}；逐檔解析沿用 fetch_twse_realtime。"""
+    from time import monotonic
+    deadline = monotonic() + 6.0
     ordered = []
     for t in tickers or []:
         code, market = normalize_ticker(str(t))
@@ -1458,11 +1460,14 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
         part = ordered[i:i + chunk]
         # 代號保留大寫：00631L、00981A 若轉小寫，證交所會回傳空資料
         keys = "|".join(f"{normalize_ticker(t)[1]}_{normalize_ticker(t)[0]}.tw" for t in part)
-        url = f"https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch={keys}&json=1&delay=0"
+        url = f"https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch={keys}&json=1&delay=0&_={int(datetime.now(TAIPEI_TZ).timestamp()*1000)}"
         data = None
         for _ in range(2):
             try:
-                resp = getter(url, headers=headers, timeout=(3.0, 6.0))
+                remaining = deadline - monotonic()
+                if remaining < 0.3:
+                    break
+                resp = getter(url, headers=headers, timeout=(min(1.3, remaining*.4), min(2.2, remaining*.6)))
                 data = resp.json() if resp.status_code == 200 else None
                 break
             except Exception:
@@ -2427,7 +2432,7 @@ def fetch_and_calc(ticker: str, period: str = "1y"):
         obj = yf.Ticker(ticker)
         # 未還原權息日 K：與證交所即時成交價、模組 44（十大指標）同一價格基準。
         # 還原權息價再接上未還原的即時價，會在最後一根造成假跳空，RSI/MACD/均線因此與其他模組不一致。
-        df = obj.history(period=period, auto_adjust=False)
+        df = obj.history(period=period, auto_adjust=False, timeout=4)
         if df.empty or len(df) < 15:
             return None
 
@@ -2923,14 +2928,16 @@ def render_us_live_dashboard(use_expander: bool = True):
         # [FIX] 預測模組獨立掛載於外層，無論 Yahoo 是否限流，預測面板都不會消失
         next_day_forecast_fragment(us_data=us_data, tw_base_index=live_tw_base)
 def preload_global_benchmarks():
+    from concurrent.futures import wait
     tickers = ["^TWII", "WTX=F", "TSM", "^SOX", "^GSPC"]
     results = {}
     ex = ThreadPoolExecutor(max_workers=5)
     try:
         futs = {t: ex.submit(fetch_and_calc, t) for t in tickers}
+        wait(futs.values(), timeout=5)
         for t, f in futs.items():
             try:
-                results[t] = f.result(timeout=5.0)
+                results[t] = f.result(timeout=0)
             except Exception:
                 results[t] = None
     finally:
@@ -4164,14 +4171,29 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
 
 # ----------------- 全域頂層初始化與數據載入 (順序嚴格位於定義後) -----------------
 import market_live as market98
-bench_dict = preload_global_benchmarks()
+from market_live import mis_sessions as _mis_local98
+from concurrent.futures import wait as _wait_daily
+
+_fast_screen = st.session_state.get("main_mode", "mobile_chip_live") in (
+    "mobile_chip_live", "live_watch", "daily_warroom_report")
+_manual_tick = bool(st.session_state.get("v11_manual_ref"))
+if _fast_screen:
+    # Non-blocking daily context. Keep the live feed on its own worker pool.
+    _daily_jobs = {s: market98.background_jobs().submit(("bench", s), fetch_and_calc, s)
+                   for s in ("^TWII", "TSM", "^SOX")}
+    _first_market = market98.snapshot(st.session_state, refresh=_manual_tick)
+    _wait_daily(_daily_jobs.values(), timeout=0.45)
+    bench_dict = {s: market98._ready(job) for s, job in _daily_jobs.items()}
+    global_forex = {}
+else:
+    bench_dict = preload_global_benchmarks()
+    global_forex = dict(analyze_forex_data())
+    _first_market = market98.snapshot(st.session_state)
 df_market = bench_dict.get("^TWII")
 df_futures_bench = bench_dict.get("WTX=F")
 df_tsm = bench_dict.get("TSM")
 df_sox = bench_dict.get("^SOX")
 df_spx = bench_dict.get("^GSPC")
-global_forex = dict(analyze_forex_data())
-_first_market = market98.snapshot(st.session_state)
 if _first_market["fx"]:
     _f = _first_market["fx"]
     global_forex.update(twd_rate=_f["price"], source=market98.view_meta(_f),
@@ -4373,7 +4395,9 @@ if "深空曜石" in curr_ui_theme:
     """, unsafe_allow_html=True)
 
 # ★ 自動更新置頂戰情焦點（免手動釘選）
-current_briefing = get_auto_market_briefing(df_market, df_sox, global_forex, _first_market)
+current_briefing = None
+if st.session_state.main_mode == "events":
+    current_briefing = get_auto_market_briefing(df_market, df_sox, global_forex, _first_market)
 
 # ----------------- V11.3 零捲動極簡頂欄・脈動條・兩層單手導航與系統中心 -----------------
 # USD ADR 與費半為日線背景，與台股盤中分開。
@@ -4411,7 +4435,8 @@ def _refresh_market(force=False, initial=None):
 _owns_market = (st.session_state.main_mode in ("daily_warroom_report", "live_watch") or
                 (st.session_state.main_mode == "mobile_chip_live" and
                  ((st.session_state.get("pf_open") and st.session_state.get("pf_table") is not None)
-                  or (not st.session_state.get("pf_open") and not st.session_state.get("c45_open")))))
+                  or (not st.session_state.get("pf_open") and not st.session_state.get("c45_open")
+                      and st.session_state.get("reader_view", "個股") in ("個股", "分時五檔", "自選股")))))
 if _owns_market:
     _refresh_market(initial=_first_market)
 else:
@@ -4535,29 +4560,32 @@ else:
 _primary_workspace = st.container(key="desk_workspace")
 # 單一美股與焦點外電抽屜（預設收合，釋放首屏空間且絕不巢狀 Expander）
 with st.expander("全球市場　美股夜盤與次日預測", expanded=False, key="market_panel_111", on_change="rerun") as market_panel:
-    # V11.7：外電標題等外來文字一律先跳脫，再套用 **粗體**，避免外部 HTML 混入頁面
-    _brief_html_body = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", _html.escape(str(current_briefing['content']))).replace(chr(10), "<br>")
-    _brief_title_safe = _html.escape(str(current_briefing['title']))
-    _brief_author_safe = _html.escape(str(current_briefing.get('author', '')))
-    _brief_time_safe = _html.escape(str(current_briefing.get('updated_at', '')))
-    st.markdown(
-        f"""
-        <div class="macro-alert-card">
-            <div style="margin-bottom:0.28rem;">
-                <b style="color:#FF4D4F; font-size:0.95rem;">{_brief_title_safe}</b>
+    if market_panel.open or not _fast_screen:
+        if current_briefing is None:
+            current_briefing = get_auto_market_briefing(df_market, df_sox, global_forex, _first_market)
+        # V11.7：外電標題等外來文字一律先跳脫，再套用 **粗體**，避免外部 HTML 混入頁面
+        _brief_html_body = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", _html.escape(str(current_briefing['content']))).replace(chr(10), "<br>")
+        _brief_title_safe = _html.escape(str(current_briefing['title']))
+        _brief_author_safe = _html.escape(str(current_briefing.get('author', '')))
+        _brief_time_safe = _html.escape(str(current_briefing.get('updated_at', '')))
+        st.markdown(
+            f"""
+            <div class="macro-alert-card">
+                <div style="margin-bottom:0.28rem;">
+                    <b style="color:#FF4D4F; font-size:0.95rem;">{_brief_title_safe}</b>
+                </div>
+                <div style="font-size:0.86rem; opacity:0.95;">{_brief_html_body}</div>
+                <div style="font-size:0.74rem; opacity:0.72; margin-top:0.35rem; text-align:right;">
+                    {_brief_author_safe} ｜ {_brief_time_safe}
+                </div>
             </div>
-            <div style="font-size:0.86rem; opacity:0.95;">{_brief_html_body}</div>
-            <div style="font-size:0.74rem; opacity:0.72; margin-top:0.35rem; text-align:right;">
-                {_brief_author_safe} ｜ {_brief_time_safe}
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-    if render_compact_weekly_radar_strip is not None:
-        render_compact_weekly_radar_strip()
-    if market_panel.open:
-        render_us_live_dashboard(use_expander=False)
+            """,
+            unsafe_allow_html=True,
+        )
+        if render_compact_weekly_radar_strip is not None:
+            render_compact_weekly_radar_strip()
+        if market_panel.open:
+            render_us_live_dashboard(use_expander=False)
 
 # 單一系統中心抽屜（整併原本 5 個獨立折疊盒，首屏潔淨如原生 App）
 with st.expander("系統設定　主題、備份與風控", expanded=False):

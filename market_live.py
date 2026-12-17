@@ -4,7 +4,8 @@ from __future__ import annotations
 import inspect
 import math
 import re
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
+from threading import Lock, local
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 from html import escape
@@ -19,6 +20,7 @@ INDEX = MIS + "getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0"
 TREND = MIS + "getChartOhlcStatis.jsp?ex=tse&ch=t00.tw&it=t"
 YAHOO = "https://{}/v8/finance/chart/TWD=X?range=1d&interval=5m"
 FX_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
+mis_sessions = local()
 
 
 def clock():
@@ -195,14 +197,65 @@ def classify(raw, now, fx=False, disconnected=False):
     return dict(raw, status=status, usable=status in ("盤中", "收盤", "盤後更新", "近期報價"))
 
 
-def snapshot(session, refresh=False):
+class _PublicJobs:
+    """Coalesce identical, public requests while they are in flight. No session data."""
+    def __init__(self, workers):
+        self.pool = ThreadPoolExecutor(workers, thread_name_prefix="market")
+        self.lock = Lock()
+        self.jobs = {}
+
+    def submit(self, name, fn, *args):
+        with self.lock:
+            job = self.jobs.get(name)
+            if job is None or job.done():
+                self.jobs = {k: v for k, v in self.jobs.items() if not v.done()}
+                job = self.jobs[name] = self.pool.submit(fn, *args)
+            return job
+
+
+@st.cache_resource(show_spinner=False)
+def public_jobs():
+    return _PublicJobs(5)
+
+
+@st.cache_resource(show_spinner=False)
+def background_jobs():
+    # Daily context has a separate queue from quotes.
+    return _PublicJobs(5)
+
+
+@st.cache_resource(show_spinner=False)
+def batch_pool():
+    # Only public symbols, no credentials or portfolio data. Each worker
+    # has its own MIS session so the warm-up survives Streamlit reruns.
+    return ThreadPoolExecutor(max_workers=4, thread_name_prefix="mis")
+
+
+def timed_batch(fetch, symbols, seconds=6.3):
+    job = batch_pool().submit(fetch, list(symbols))
+    wait([job], timeout=seconds)
+    if not job.done():
+        job.cancel()
+        return {}
+    return _ready(job, {}) or {}
+
+
+def _ready(job, default=None):
+    if job.done() and not job.cancelled() and job.exception() is None:
+        return job.result()
+    return default
+
+
+def snapshot(session, refresh=False, *, budget=2.5):
     if refresh:
         index_tick.clear()
         fx_tick.clear()
-        history.clear()
-    with ThreadPoolExecutor(2) as pool:
-        a, b = pool.submit(index_tick), pool.submit(fx_tick)
-        quotes = (a.result(), b.result())
+    # A slow FX server must not block a verified MIS tick. Do not shut down
+    # a per-run executor here: it would wait for every timed-out request.
+    pool = public_jobs()
+    jobs = [pool.submit("index", index_tick), pool.submit("fx", fx_tick)]
+    wait(jobs, timeout=budget)
+    quotes = tuple(_ready(j) for j in jobs)
     now = clock()
     out = {}
     for k, raw in zip(("index", "fx"), quotes):
@@ -248,7 +301,7 @@ def header_html(snap, tsm="", sox=""):
     dot = "v113-pulse-dot" if active else "v113-pulse-dot v113-idle"
     label = view_meta(idx) if idx else "行情★待核對"
     head = (f'<div class="v113-topbar"><div class="v113-brand">'
-            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0</span>'
+            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R1</span>'
             f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div>'
             '<a class="rd-link" href="https://stocks-two-omega.vercel.app/?openExternalBrowser=1" '
             'target="_blank" rel="noopener noreferrer" aria-label="外部風險站，另開分頁">外部風險站 '
@@ -292,7 +345,10 @@ def market_chart(snap, *, label=None, pct=None, series_key=None, key="market", d
         return
     from live_visuals import collect, quote_board
     observed = collect(st.session_state, "index", idx, idx["price"], idx["prev"])
-    points = trend_points(idx, history(idx["stamp"].date()) + observed)
+    day = idx["stamp"].date()
+    history_job = public_jobs().submit(("series", day), history, day)
+    wait([history_job], timeout=1.8)
+    points = trend_points(idx, _ready(history_job, []) + observed)
     samples = observe(st.session_state, idx, series_key, pct, label) if label else []
     bg, ink, sub, line, up, down, accent = (
         ("#101F31", "#EEF6FF", "#B2C5D9", "#304155", "#FF8181", "#47D8A7", "#86BCFF")

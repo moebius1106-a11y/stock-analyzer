@@ -682,7 +682,9 @@ def _refresh_ticks_if_due(
     last_ts = float(st.session_state.get("mc_last_tick_pull_ts", 0.0))
     if force or (now_ts - last_ts >= min_interval_sec):
         st.session_state["mc_watchlist"] = fetch_fn(st.session_state.get("mc_watchlist", []))
-        st.session_state["mc_last_tick_pull_ts"] = time.monotonic()
+        # Count the interval from request start. A 3s response must not
+        # suppress the next scheduled poll 10s after this one began.
+        st.session_state["mc_last_tick_pull_ts"] = now_ts
         st.session_state["mc_last_tick_str"] = datetime.now(TAIPEI_TZ).strftime("%H:%M:%S")
         return True
     return False
@@ -2071,7 +2073,7 @@ def _download_symbol_history_raw(yf_ticker: str) -> tuple[str, pd.DataFrame | No
         candidates.append(yf_ticker[:-3] + ".TWO")
     for sym in candidates:
         try:
-            hist = yf.Ticker(sym).history(period="6mo", auto_adjust=False)
+            hist = yf.Ticker(sym).history(period="6mo", auto_adjust=False, timeout=4)
             if hist is not None and not hist.empty and len(hist) >= 10:
                 return sym, hist
         except Exception:
@@ -2802,7 +2804,7 @@ def _refresh_holdings(fetch_fn, stock_names, market_fn, batch_fn, holdings, focu
     import market_live as market
     if batch_fn:
         symbols = [_to_yf_ticker(h["code"], stock_names) for h in holdings]
-        batch = batch_fn(symbols)
+        batch = market.timed_batch(batch_fn, symbols)
         fetch_fn = batch.get
     now = datetime.now(TAIPEI_TZ)
     with ThreadPoolExecutor(max_workers=5) as ex:
@@ -2999,26 +3001,55 @@ def render_mobile_chip_hub_mode(
     with r_c2:
         manual_refresh = st.button("刷新", width="stretch", key="v11_manual_ref")
 
-    t86_map, t86_date = _fetch_twse_t86_latest_map()
+    import market_live as feeds
+    from concurrent.futures import wait
+
+    # Only the watchlist view needs every stock. A switch between scopes
+    # invalidates the throttle, without dropping the rest of the watchlist.
+    scope = "*" if section == "自選股" else st.session_state["mc_selected_code"]
+    t86_map, t86_date = {}, "★待核對"
+    packs = {}
 
     def _pull_live_watchlist(wl: list[dict]) -> list[dict]:
-        hist_map: dict[str, dict[str, Any]] = {}
+        full = wl
+        wl = [r for r in full if scope == "*" or r["code"] == scope]
+        def symbol(item):
+            return item.get("yf_ticker") or _to_yf_ticker(item["code"], stock_names)
+
+        jobs = {}
         for item in wl:
-            c = item["code"]
-            yf_tk = item.get("yf_ticker") or _to_yf_ticker(c, stock_names)
-            hist_map[c] = _checked_history(yf_tk, bool(item.get("market_pinned")))
+            sym, pin = symbol(item), bool(item.get("market_pinned"))
+            jobs[item["code"]] = feeds.background_jobs().submit(
+                ("history", sym, pin), _checked_history, sym, pin)
+        if jobs:
+            wait(jobs.values(), timeout=3.2)
+        packs.update({c: feeds._ready(job, {}) for c, job in jobs.items()})
+        symbols = [packs[r["code"]].get("resolved_ticker") or symbol(r) for r in wl]
+        # Preserve OTC discovery for unpinned codes without a second round trip.
+        for item, sym in zip(wl, tuple(symbols)):
+            hp = packs[item["code"]]
+            if (not item.get("market_pinned") and sym.upper().endswith(".TW")
+                    and hp.get("df") is None and not hp.get("last_close")):
+                symbols.append(sym[:-3] + ".TWO")
+        fetch = fetch_twse_realtime_fn
+        if batch_fn and symbols:
+            try:
+                batch = feeds.timed_batch(batch_fn, symbols, seconds=4.0)
+            except (ValueError, OSError, TimeoutError):
+                batch = {}
+            fetch = batch.get
 
         def _fetch_one(item: dict) -> tuple[dict, dict | None]:
             row = dict(item)
             c = row["code"]
-            hp = hist_map.get(c, {})
+            hp = packs.get(c, {})
             yf_tk = hp.get("resolved_ticker") or row.get("yf_ticker") or _to_yf_ticker(c, stock_names)
             row["yf_ticker"] = yf_tk
 
-            twse_live = _checked_live(fetch_twse_realtime_fn, yf_tk)
+            twse_live = _checked_live(fetch, yf_tk)
             if (not twse_live and not row.get("market_pinned") and yf_tk.upper().endswith(".TW")
                     and hp.get("df") is None and not hp.get("last_close")):
-                otc_live = _checked_live(fetch_twse_realtime_fn, yf_tk[:-3] + ".TWO")
+                otc_live = _checked_live(fetch, yf_tk[:-3] + ".TWO")
                 if otc_live:
                     twse_live = otc_live
                     row["yf_ticker"] = yf_tk[:-3] + ".TWO"
@@ -3043,7 +3074,7 @@ def render_mobile_chip_hub_mode(
                 daily = hp.get("df")
                 if isinstance(daily, pd.DataFrame) and "date" in daily and len(daily):
                     row["status_label"] += f" · {daily['date'].iloc[-1]}"
-                row["status_label"] += live_link_note(fetch_twse_realtime_fn)
+                row["status_label"] += live_link_note(batch_fn or fetch_twse_realtime_fn)
                 row["twse_live"] = None
             else:
                 row.update(price=None, pct_change=None, twse_live=None, status_label="🟡 行情待核對")
@@ -3090,16 +3121,25 @@ def render_mobile_chip_hub_mode(
         for row, twse_live in results:
             _record_live_tick_delta(row["code"], twse_live)
             updated.append(row)
-        return updated
+        by_code = {r["code"]: r for r in updated}
+        return [by_code.get(r["code"], r) for r in full]
 
     if manual_refresh:
         st.session_state["mc_last_tick_pull_ts"] = 0.0
 
     # === 局部刷新區：首屏雷達 ＋ 動態圖表 ＋ 四大潔淨行動分頁 ===
     def _render_live_cockpit() -> None:
+        nonlocal t86_map, t86_date
+        packs.clear()
+        job = feeds.background_jobs().submit("t86", _fetch_twse_t86_latest_map)
+        wait([job], timeout=0.12)
+        t86_map, t86_date = feeds._ready(job, ({}, "★待核對"))
         sel_code = st.session_state["mc_selected_code"]
+        changed = st.session_state.get("mc_scope", scope) != scope
         _refresh_ticks_if_due(_pull_live_watchlist, min_interval_sec=8.0,
-                             force=not st.session_state.get("mc_last_tick_pull_ts"))
+                             force=changed or not st.session_state.get("mc_last_tick_pull_ts"))
+        st.session_state["mc_scope"] = scope
+        t86_map, t86_date = feeds._ready(job, (t86_map, t86_date))
 
         wl = st.session_state["mc_watchlist"]
         cur = next((x for x in wl if x["code"] == sel_code), None)
@@ -3118,6 +3158,8 @@ def render_mobile_chip_hub_mode(
 
         yf_tk = cur.get("yf_ticker") or _to_yf_ticker(sel_code, stock_names)
         if section == "自選股":
+            if market_fn:
+                market_fn()
             st.caption("點選一檔開啟個股解讀。小圖顯示近期日線，漲跌幅以各卡的報價時間為準。")
             cards = [
                 {**row, "status_label": quote_status_fn(row["twse_live"])}
@@ -3136,7 +3178,9 @@ def render_mobile_chip_hub_mode(
                 st.rerun()
 
             return
-        hp = _checked_history(yf_tk, bool(cur.get("market_pinned")))
+        hp = packs.get(sel_code)
+        if hp is None or hp.get("resolved_ticker", yf_tk) != yf_tk:
+            hp = _checked_history(yf_tk, bool(cur.get("market_pinned")))
         twse_live = cur.get("twse_live")
         badge = (quote_status_fn(twse_live) if twse_live and quote_status_fn
                  else cur.get("status_label", ""))
@@ -3230,7 +3274,7 @@ def render_mobile_chip_hub_mode(
             if ew_res.get("has_data"):
                 _render_elliott_wave_chart(ew_res)
 
-        tab_ew, tab_sec = st.tabs(["波浪結構", "族群熱力"])
+        tab_ew, tab_sec = st.tabs(["波浪結構", "族群熱力"], key="mc_chart_sections", on_change="rerun")
 
         with tab_ew:
             chosen_sens = _safe_segmented_control(
@@ -3247,9 +3291,10 @@ def render_mobile_chip_hub_mode(
             else:
                 st.info(ew_res.get("reason", "★待核對：歷史資料不足。"))
 
-        with tab_sec:
-            st.caption("台股 8 大核心族群代表股平均漲跌幅與領漲指標（紅漲綠跌）")
-            _render_sector_heatmap(_fetch_sector_heatmap_snapshot())
+        if tab_sec.open:
+            with tab_sec:
+                st.caption("台股 8 大核心族群代表股平均漲跌幅與領漲指標（紅漲綠跌）")
+                _render_sector_heatmap(_fetch_sector_heatmap_snapshot())
 
     if hasattr(st, "fragment") and live_auto:
         @st.fragment(run_every=10)

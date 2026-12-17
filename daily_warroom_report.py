@@ -355,7 +355,7 @@ def _inject_warroom_css() -> None:
 # ==============================================================================
 def _fetch_single_quote_raw(sym: str) -> dict[str, Any]:
     try:
-        h = yf.Ticker(sym).history(period="10d", interval="1d")
+        h = yf.Ticker(sym).history(period="10d", interval="1d", timeout=4)
         if h is None or h.empty:
             return {"ok": False, "symbol": sym}
         if isinstance(h.columns, pd.MultiIndex):
@@ -421,7 +421,7 @@ def _build_wave_df_from_hist(hist: pd.DataFrame | None) -> pd.DataFrame | None:
 def _fetch_leader_deep_pack(yf_sym: str) -> dict[str, Any]:
     """抓取核心個股（^TWII / 2330.TW / 8039.TW）近 1 年日線並計算波浪、費波與三維度指標."""
     try:
-        hist = yf.Ticker(yf_sym).history(period="1y", interval="1d")
+        hist = yf.Ticker(yf_sym).history(period="1y", interval="1d", timeout=4)
         if hist is None or hist.empty:
             return {"ok": False, "symbol": yf_sym}
         if isinstance(hist.columns, pd.MultiIndex):
@@ -511,6 +511,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None) -> list[dict[s
                 period="6mo",
                 interval="1d",
                 group_by="ticker",
+                timeout=4,
                 progress=False,
                 threads=True,
                 auto_adjust=False,
@@ -542,7 +543,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None) -> list[dict[s
             cands.append(sym[:-4] + ".TW")
         for cand in cands:
             try:
-                h = yf.Ticker(cand).history(period="6mo", interval="1d", auto_adjust=False)
+                h = yf.Ticker(cand).history(period="6mo", interval="1d", auto_adjust=False, timeout=3)
                 if h is not None and not h.empty:
                     if isinstance(h.columns, pd.MultiIndex):
                         h.columns = h.columns.get_level_values(0)
@@ -1231,29 +1232,77 @@ def render_daily_warroom_report_mode(
         if st.button(f"🔄 立即重新連線刷新全 {n_total} 檔", type="primary", use_container_width=True, key="v115_wr_force_refresh"):
             if market_fn:
                 market_fn(force=True)
-            fetch_full_warroom_bundle.clear()
-            _cached_live_quotes.clear()
+            # Manual price refresh should not purge every user's daily data
+            # or trigger another full rerun just to read the same symbols.
+            symbols = tuple(s[1] for s in specs if s[0] not in RESTRICTED_CODES)
+            _cached_live_quotes.clear(fetch_live_batch_fn, symbols)
             if fetch_twse_dashboard_fn is not None and hasattr(fetch_twse_dashboard_fn, "clear"):
                 fetch_twse_dashboard_fn.clear()
-            if fetch_global_weekly_radar_snapshot is not None:
-                fetch_global_weekly_radar_snapshot.clear()
-            st.rerun()
+            st.caption("已要求更新成交與加權。跨市分析及日線資料每 5 分鐘重查。")
 
     import market_live as market
     auto = st.toggle("自動更新戰報與加權走勢（20 秒）", value=market.is_open(market.clock()), key="auto98_wr")
     @st.fragment(run_every=20 if auto else None)
     def _refresh_report():
-        _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
-                            fetch_twse_dashboard_fn, market_fn)
-    _refresh_report()
+        return _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
+                                   fetch_twse_dashboard_fn, market_fn)
+    pending = _refresh_report()
+    if pending is not None:
+        # This lightweight timer only watches the initial load. It never
+        # polls a data provider. A full rerun removes it once the cache is ready.
+        @st.fragment(run_every=3)
+        def _finish_report():
+            if pending.done():
+                if pending.exception() is None:
+                    st.rerun()
+                else:
+                    st.warning("跨市背景資料讀取失敗，可手動刷新重試。")
+        _finish_report()
+
+
+@st.cache_resource(show_spinner=False)
+def _report_jobs():
+    from market_live import _PublicJobs
+    return _PublicJobs(2)
+
+
+def _waiting_rows(specs, quotes):
+    # Without daily data only verified prints are eligible for the board.
+    rows = [dict(code=c, yf_sym=s, name=name, restricted=c in RESTRICTED_CODES, ok=False)
+            for c, s, name, _, _ in specs]
+    return apply_live_quotes(rows, quotes)
 
 
 def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn, fetch_twse_dashboard_fn, market_fn):
+    from concurrent.futures import wait
+    import market_live as market
+    job = _report_jobs().submit(extra, fetch_full_warroom_bundle, extra)
     with st.spinner(f"⚡ 正在同步華爾街終盤、台股基準、波浪三維度與全 {n_total} 檔自選股即時報價..."):
-        bundle = dict(fetch_full_warroom_bundle(extra))
+        quotes, live_at, link = {}, "★待核對", {}
         if fetch_live_batch_fn is not None:
             syms = tuple(s[1] for s in specs if s[0] not in RESTRICTED_CODES)
             quotes, live_at, link = _cached_live_quotes(fetch_live_batch_fn, syms)
+        wait([job], timeout=0.35)
+        background = market._ready(job)
+        if background is None:
+            rows = _waiting_rows(specs, quotes)
+            count = watchlist_counts(rows)
+            snap = market_fn() if market_fn else {"index": None, "fx": None}
+            st.markdown(f'<div class="wr-live-ready">報價查詢 {live_at} · 當日成交 {count["live"]} 檔'
+                        f' · 待核對 {count["pending"]} 檔 · 隔離 {count["restricted"]} 檔</div>',
+                        unsafe_allow_html=True)
+            if job.done() and job.exception():
+                st.warning("跨市或日線來源暫時無法取得，保留已核對的成交。請稍後刷新。")
+            else:
+                st.caption("跨市分析與日線整理中，完成後自動補上。")
+            if market_fn:
+                market.market_chart(snap, key="report", dark=_is_dark_mode())
+            tiles = market.breadth_html(rows, snap["index"], _is_dark_mode())
+            if tiles:
+                st.markdown(tiles, unsafe_allow_html=True)
+            return job if not job.done() or job.exception() is None else None
+        bundle = dict(background)
+        if fetch_live_batch_fn is not None:
             bundle["watchlist_67"] = apply_live_quotes(bundle["watchlist_67"], quotes)
             for key, code in (("p2330", "2330"), ("p8039", "8039")):
                 hit = next((r for r in bundle["watchlist_67"] if r.get("code") == code and r.get("live")), None)
