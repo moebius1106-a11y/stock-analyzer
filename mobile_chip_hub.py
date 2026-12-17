@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r3"
+REFRESH_REVISION = "11120-r4"
 
 
 def _refresh_ticks_if_due(
@@ -2312,8 +2312,54 @@ def _checked_live(fetch, symbol: str) -> dict | None:
     return None
 
 
+def chart_skeleton_html(name: str, code: str, dark: bool = False) -> str:
+    """R4：首次讀取日 K 與證交所報價時，先在圖表位置放同尺寸的骨架，資料到齊後原地換成圖表。
+
+    形狀與圖表卡相同（標頭、工具列、主圖、成交量），版面不跳動；掃光只動 transform，
+    使用者開啟「減少動態效果」時完全靜止。role=status 讓讀屏器播報正在載入。
+    """
+    paper, edge, ink, hint, bar = (("#0c1728", "#1a324c", "#f3f7ff", "#a7bdd5", "#1a2b42") if dark
+                                   else ("#ffffff", "#d8e4f2", "#102b49", "#506783", "#e8eff8"))
+    label = escape(f"{name} {code}".strip())[:40]
+    return f"""
+<style>
+.r4-skel{{position:relative;overflow:hidden;background:{paper};border:1px solid {edge};border-radius:16px;
+ padding:16px 18px 14px;min-height:560px;font-variant-numeric:tabular-nums;color:{ink}}}
+.r4-skel .r4-row{{display:flex;align-items:center;justify-content:space-between;gap:12px}}
+.r4-skel b{{font-size:1.05rem;font-weight:700;text-wrap:balance}}
+.r4-skel .r4-hint{{color:{hint};font-size:.84rem;text-wrap:pretty}}
+.r4-skel .r4-blk{{background:{bar};border-radius:7px}}
+.r4-skel .r4-plot{{height:300px;margin-top:14px;border-radius:10px;background:
+ repeating-linear-gradient(0deg,transparent 0 59px,{edge} 59px 60px),{bar}}}
+.r4-skel .r4-vol{{display:flex;align-items:flex-end;gap:3px;height:70px;margin-top:10px}}
+.r4-skel .r4-vol i{{flex:1;background:{bar};border-radius:2px 2px 0 0}}
+.r4-skel::after{{content:"";position:absolute;inset:0;transform:translateX(-100%);
+ background:linear-gradient(100deg,transparent 20%,{"#ffffff0d" if dark else "#ffffff99"} 50%,transparent 80%);
+ animation:r4-sweep 1.4s cubic-bezier(.4,0,.2,1) infinite;will-change:transform;pointer-events:none}}
+@keyframes r4-sweep{{to{{transform:translateX(100%)}}}}
+@media (prefers-reduced-motion:reduce){{.r4-skel::after{{animation:none;display:none}}}}
+</style>
+<div class="r4-skel" role="status" aria-busy="true" aria-live="polite">
+ <div class="r4-row"><b>{label}</b><span class="r4-blk" style="width:118px;height:30px"></span></div>
+ <div class="r4-hint" style="margin-top:6px">正在讀取日 K 與證交所報價，完成後自動顯示圖表</div>
+ <div class="r4-row" style="margin-top:14px;justify-content:flex-start">
+  <span class="r4-blk" style="width:56px;height:34px"></span><span class="r4-blk" style="width:72px;height:34px"></span>
+  <span class="r4-blk" style="width:52px;height:34px"></span></div>
+ <div class="r4-plot"></div>
+ <div class="r4-vol">{"".join(f'<i style="height:{h}%"></i>' for h in (30, 55, 42, 70, 38, 62, 48, 80, 35, 58, 44, 66, 52, 40, 74, 46, 60, 36, 68, 50))}</div>
+</div>"""
+
+
 def live_link_note(fetch_fn: Callable | None) -> str:
     """證交所連線失敗時說明原因，讓使用者知道畫面為何是日線而非即時價。"""
+    try:
+        from market_live import MIS_GATE
+        gate = MIS_GATE.state()
+    except Exception:
+        gate = {}
+    if gate.get("cooling"):
+        # 整台伺服器共用同一出口 IP：冷卻是全站狀態，照實告知並說明已自動降頻
+        return f"（證交所限流冷卻中，約 {int(gate.get('cool_left', 0))} 秒後自動重試；期間沿用最近報價）"
     info = (getattr(getattr(fetch_fn, "worker", None), "status", None)
             or getattr(fetch_fn, "last_status", None))
     if not isinstance(info, dict) or info.get("ok") is not False:
@@ -3161,8 +3207,17 @@ def render_mobile_chip_hub_mode(
         t86_map, t86_date = feeds._ready(job, ({}, "★待核對"))
         sel_code = st.session_state["mc_selected_code"]
         changed = st.session_state.get("mc_scope", scope) != scope
-        _refresh_ticks_if_due(_pull_live_watchlist, min_interval_sec=8.0,
-                             force=changed or not st.session_state.get("mc_last_tick_pull_ts"))
+        first_load = changed or not st.session_state.get("mc_last_tick_pull_ts")
+        skeleton = None
+        if first_load and st.session_state.get("reader_view", "個股") == "個股":
+            # 只在第一次讀取（或切換範圍）時顯示骨架；10 秒自動刷新不顯示，避免閃爍
+            row = next((r for r in st.session_state.get("mc_watchlist") or [] if r.get("code") == sel_code), {})
+            skeleton = st.empty()
+            skeleton.markdown(chart_skeleton_html(row.get("name") or "", sel_code, _is_dark_theme()),
+                              unsafe_allow_html=True)
+        _refresh_ticks_if_due(_pull_live_watchlist, min_interval_sec=8.0, force=first_load)
+        if skeleton is not None:
+            skeleton.empty()
         st.session_state["mc_scope"] = scope
         t86_map, t86_date = feeds._ready(job, (t86_map, t86_date))
 

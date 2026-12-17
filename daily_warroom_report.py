@@ -495,19 +495,18 @@ def _fetch_leader_deep_pack(yf_sym: str) -> dict[str, Any]:
         return {"ok": False, "symbol": yf_sym}
 
 
-def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None) -> list[dict[str, Any]]:
-    """批次抓取自選清單（內建 67 檔＋使用者自選）日線收盤、漲跌%、均線位階、量能比與區間估算."""
-    from market_screener_v1110 import quarter_basis
-    specs = list(specs) if specs is not None else list(FULL_WATCHLIST_67)
-    if not specs:
-        return []
+FALLBACK_BUDGET_SEC = 6.0
 
+
+def _fetch_watchlist_histories(specs) -> dict[str, pd.DataFrame]:
+    """R4：只下載日線（兩批同時進行），不依賴開盤偏向，可與海外報價並行。"""
+    specs = list(specs)
     symbols = [s[1] for s in specs if s[0] not in RESTRICTED_CODES]
     hist_map: dict[str, pd.DataFrame] = {}
     from market_live import repair_daily
 
-    for chunk_i in range(0, len(symbols), 35):
-        chunk = symbols[chunk_i : chunk_i + 35]
+    def _download(chunk):
+        found: dict[str, pd.DataFrame] = {}
         try:
             raw = yf.download(
                 tickers=chunk,
@@ -520,20 +519,27 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None) -> list[dict[s
                 auto_adjust=False,
             )
             if raw is None or raw.empty:
-                continue
+                return found
             if isinstance(raw.columns, pd.MultiIndex):
                 lvl0 = set(raw.columns.get_level_values(0))
                 for sym in chunk:
                     if sym in lvl0:
                         sub = repair_daily(raw[sym], sym).dropna(subset=["Close"])
                         if not sub.empty:
-                            hist_map[sym] = sub
+                            found[sym] = sub
             elif len(chunk) == 1:
                 sub = repair_daily(raw, chunk[0]).dropna(subset=["Close"])
                 if not sub.empty:
-                    hist_map[chunk[0]] = sub
+                    found[chunk[0]] = sub
         except Exception:
-            continue
+            pass
+        return found
+
+    chunks = [symbols[i: i + 35] for i in range(0, len(symbols), 35)]
+    if chunks:
+        with ThreadPoolExecutor(max_workers=len(chunks)) as ex:
+            for found in ex.map(_download, chunks):
+                hist_map.update(found)
 
     missing_specs = [s for s in specs if s[0] not in RESTRICTED_CODES and s[1] not in hist_map]
 
@@ -558,10 +564,34 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None) -> list[dict[s
         return sym, None
 
     if missing_specs:
-        with ThreadPoolExecutor(max_workers=8) as ex:
-            for sym, df_fb in ex.map(_fallback_one, missing_specs):
+        # R4：批次下載失敗時逐檔備援最多 6 秒；時間到就先回傳，未取得者標 ★待核對，
+        # 避免 67 檔 × 兩個市場逐一重試把戰報拖到 30 秒以上。
+        from concurrent.futures import wait as _wait
+        ex = ThreadPoolExecutor(max_workers=12)
+        futs = [ex.submit(_fallback_one, spec) for spec in missing_specs]
+        _wait(futs, timeout=FALLBACK_BUDGET_SEC)
+        for f in futs:
+            if f.done() and not f.cancelled() and f.exception() is None:
+                sym, df_fb = f.result()
                 if df_fb is not None:
                     hist_map[sym] = df_fb
+            else:
+                f.cancel()
+        ex.shutdown(wait=False, cancel_futures=True)
+    return hist_map
+
+
+def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None, hist_map=None) -> list[dict[str, Any]]:
+    """自選清單（內建 67 檔＋使用者自選）日線收盤、漲跌%、均線位階、量能比與區間估算.
+
+    R4：hist_map 可由呼叫端先行（與海外報價同時）下載後傳入；未傳入時才在此下載。
+    """
+    from market_screener_v1110 import quarter_basis
+    specs = list(specs) if specs is not None else list(FULL_WATCHLIST_67)
+    if not specs:
+        return []
+    if hist_map is None:
+        hist_map = _fetch_watchlist_histories(specs)
 
     rows_out: list[dict[str, Any]] = []
     for code, yf_sym, name, group_lbl, asset_type in specs:
@@ -676,7 +706,10 @@ def fetch_full_warroom_bundle(extra_symbols: tuple = ()) -> dict[str, Any]:
     from market_live import background_jobs, _ready
     macro_job = (background_jobs().submit("weekly_macro", fetch_global_weekly_radar_snapshot)
                  if fetch_global_weekly_radar_snapshot is not None else None)
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    wl_specs = build_watchlist_specs(extra_symbols)
+    # R4：海外報價、三檔深度波浪與自選股日線同時開始；日線下載不需要等開盤偏向
+    with ThreadPoolExecutor(max_workers=len(WALL_STREET_TARGETS) + 4) as ex:
+        fut_hist = ex.submit(_fetch_watchlist_histories, wl_specs)
         fut_us = {k: ex.submit(_fetch_single_quote_raw, sym) for k, sym, _ in WALL_STREET_TARGETS}
         fut_tw = ex.submit(_fetch_leader_deep_pack, "^TWII")
         fut_2330 = ex.submit(_fetch_leader_deep_pack, "2330.TW")
@@ -691,6 +724,10 @@ def fetch_full_warroom_bundle(extra_symbols: tuple = ()) -> dict[str, Any]:
         tw_pack = fut_tw.result(timeout=12)
         p2330 = fut_2330.result(timeout=12)
         p8039 = fut_8039.result(timeout=12)
+        try:
+            wl_hist = fut_hist.result(timeout=20)
+        except Exception:
+            wl_hist = {}
 
     sox_pct = us_quotes.get("SOX", {}).get("pct", 0.0) if us_quotes.get("SOX", {}).get("ok") else 0.0
     tsm_pct = us_quotes.get("TSM", {}).get("pct", 0.0) if us_quotes.get("TSM", {}).get("ok") else 0.0
@@ -707,8 +744,7 @@ def fetch_full_warroom_bundle(extra_symbols: tuple = ()) -> dict[str, Any]:
     if tw_prev_pct <= -3.0 and (sox_pct > 1.0 or tsm_pct > 1.0):
         lead_bias_pct = round(lead_bias_pct + 0.55, 2)
 
-    watchlist_67 = _fetch_67_watchlist_metrics(lead_bias_pct=lead_bias_pct,
-                                               specs=build_watchlist_specs(extra_symbols))
+    watchlist_67 = _fetch_67_watchlist_metrics(lead_bias_pct=lead_bias_pct, specs=wl_specs, hist_map=wl_hist)
     macro_snap = None
     if macro_job is not None:
         from concurrent.futures import wait
@@ -1259,7 +1295,7 @@ def render_daily_warroom_report_mode(
     if pending is not None:
         # This lightweight timer only watches the initial load. It never
         # polls a data provider. A full rerun removes it once the cache is ready.
-        @st.fragment(run_every=3)
+        @st.fragment(run_every=1)
         def _finish_report():
             if pending.done():
                 if pending.exception() is None:
@@ -1269,13 +1305,101 @@ def render_daily_warroom_report_mode(
         _finish_report()
 
 
-REFRESH_REVISION = "11120-r3"
+REFRESH_REVISION = "11120-r4"
 
 
 @st.cache_resource(show_spinner=False)
 def _report_jobs():
     from market_live import _PublicJobs
     return _PublicJobs(2)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_extra_histories(extra_specs: tuple) -> dict:
+    """使用者自選股（不在內建清單者）的日線，5 分鐘快取；只有新增的幾檔需要下載。"""
+    return _fetch_watchlist_histories(list(extra_specs))
+
+
+class _MergedJob:
+    """共用資料包＋自選股日線兩個工作合併成一個可等待的結果。"""
+
+    def __init__(self, base, extra, extra_specs):
+        self.base, self.extra, self.extra_specs = base, extra, extra_specs
+
+    def _jobs(self):
+        return [j for j in (self.base, self.extra) if j is not None]
+
+    def done(self):
+        return all(j.done() for j in self._jobs())
+
+    def exception(self):
+        if not self.base.done():
+            return None
+        return self.base.exception()
+
+    def result(self):
+        bundle = dict(self.base.result())
+        if self.extra_specs:
+            hist = {}
+            if self.extra is not None and self.extra.done() and self.extra.exception() is None:
+                hist = self.extra.result() or {}
+            extra_rows = _fetch_67_watchlist_metrics(bundle.get("lead_bias_pct", 0.0),
+                                                     specs=list(self.extra_specs), hist_map=hist)
+            bundle["watchlist_67"] = list(bundle["watchlist_67"]) + extra_rows
+        return bundle
+
+
+def warroom_bundle_job(specs) -> _MergedJob:
+    """R4：共用資料包一律只算內建公開清單，所有使用者共用同一份（也可在首頁預先備好）；
+    使用者自選股另開小工作下載日線，與共用資料包同時進行，到齊後合併。"""
+    base_codes = {s[0] for s in FULL_WATCHLIST_67}
+    extra_specs = tuple(tuple(s) for s in specs if s[0] not in base_codes)
+    jobs = _report_jobs()
+    base = jobs.submit("base", fetch_full_warroom_bundle, ())
+    extra = jobs.submit(("extra",) + extra_specs, _cached_extra_histories, extra_specs) if extra_specs else None
+    return _MergedJob(base, extra, extra_specs)
+
+
+def prefetch_shared_bundle() -> None:
+    """首頁畫完後在背景預備共用戰報資料包（5 分鐘快取，所有使用者共用），點進戰報時可直接顯示。"""
+    try:
+        _report_jobs().submit("base", fetch_full_warroom_bundle, ())
+    except Exception:
+        pass
+
+
+def report_progress_html(live_done: bool, live_count: int, base_done: bool, extra_total: int,
+                         extra_done: bool, dark: bool = False) -> str:
+    """R4：戰報載入進度。逐項顯示已完成與進行中的步驟；進行中的步驟有不確定進度條（減少動態效果時靜止）。"""
+    ink, hint, track, ok, run = (("#e6eefb", "#9fb3cc", "#1b2a40", "#42dca0", "#69e8d6") if dark
+                                 else ("#102b49", "#506783", "#e3ebf5", "#027252", "#1060bf"))
+    steps = [("證交所成交", live_done, f"當日 {live_count} 檔" if live_done else "查詢中"),
+             ("海外與 67 檔日線", base_done, "完成" if base_done else "整理中")]
+    if extra_total:
+        steps.append(("自選股補抓", extra_done, f"{extra_total} 檔" if extra_done else "下載中"))
+    items = []
+    for name, done, note in steps:
+        mark = "✓" if done else "…"
+        items.append(
+            f'<div role="listitem" class="{"done" if done else "run"}"><span class="m" aria-hidden="true">{mark}</span>'
+            f'<span>{escape_txt(name)}</span><small>{escape_txt(note)}</small>'
+            + ('' if done else '<i class="bar"><i></i></i>') + '</div>')
+    finished = sum(1 for _, d, _ in steps if d)
+    return f"""
+<style>
+.r4-prog{{margin:6px 0 10px;padding:0;display:grid;gap:8px;font-variant-numeric:tabular-nums}}
+.r4-prog>div{{display:grid;grid-template-columns:22px 1fr auto;align-items:center;gap:4px 8px;color:{ink};font-size:.9rem}}
+.r4-prog small{{color:{hint}}}
+.r4-prog .m{{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:.75rem;font-weight:700;
+ background:{track};color:{hint}}}
+.r4-prog>div.done .m{{background:{ok};color:#fff}}
+.r4-prog .bar{{grid-column:2/4;height:3px;border-radius:2px;background:{track};overflow:hidden;display:block}}
+.r4-prog .bar i{{display:block;height:100%;width:40%;background:{run};border-radius:2px;
+ animation:r4-run 1.1s cubic-bezier(.4,0,.2,1) infinite;will-change:transform}}
+@keyframes r4-run{{from{{transform:translateX(-100%)}}to{{transform:translateX(250%)}}}}
+@media (prefers-reduced-motion:reduce){{.r4-prog .bar i{{animation:none;width:100%;opacity:.35}}}}
+</style>
+<div class="r4-prog" role="status" aria-live="polite" aria-label="戰報載入進度 {finished}/{len(steps)}"><div role="list" style="display:contents">{"".join(items)}</div></div>"""
 
 
 def _waiting_rows(specs, quotes):
@@ -1288,14 +1412,14 @@ def _waiting_rows(specs, quotes):
 def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn, fetch_twse_dashboard_fn, market_fn):
     from concurrent.futures import wait
     import market_live as market
-    job = _report_jobs().submit(extra, fetch_full_warroom_bundle, extra)
+    job = warroom_bundle_job(specs)
     with st.spinner(f"⚡ 正在同步華爾街終盤、台股基準、波浪三維度與全 {n_total} 檔自選股即時報價..."):
         quotes, live_at, link = {}, "★待核對", {}
         if fetch_live_batch_fn is not None:
             syms = tuple(s[1] for s in specs if s[0] not in RESTRICTED_CODES)
             quotes, live_at, link = _cached_live_quotes(fetch_live_batch_fn, syms)
-        wait([job], timeout=0.35)
-        background = market._ready(job)
+        wait(job._jobs(), timeout=0.35)
+        background = job.result() if job.done() and job.exception() is None else None
         if background is None:
             rows = _waiting_rows(specs, quotes)
             count = watchlist_counts(rows)
@@ -1306,7 +1430,11 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
             if job.done() and job.exception():
                 st.warning("跨市或日線來源暫時無法取得，保留已核對的成交。請稍後刷新。")
             else:
-                st.caption("跨市分析與日線整理中，完成後自動補上。")
+                st.markdown(report_progress_html(
+                    live_done=fetch_live_batch_fn is None or live_at != "★待核對", live_count=count["live"],
+                    base_done=job.base.done(), extra_total=len(job.extra_specs),
+                    extra_done=job.extra is None or job.extra.done(), dark=_is_dark_mode()),
+                    unsafe_allow_html=True)
             if market_fn:
                 market.market_chart(snap, key="report", dark=_is_dark_mode())
             tiles = market.breadth_html(rows, snap["index"], _is_dark_mode())
@@ -1330,7 +1458,14 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
             if link.get("failed_batches"):
                 st.warning(f"證交所 {link['failed_batches']} 批未完整取得。只列已核對成交，其餘分開標示。")
             bundle["link"] = link
-            if link.get("ok") is False:
+            try:
+                gate = market.MIS_GATE.state()
+            except Exception:
+                gate = {}
+            if gate.get("cooling"):
+                st.warning(f"證交所限流冷卻中（約 {int(gate.get('cool_left', 0))} 秒後自動重試）。"
+                           "冷卻期間沿用最近一筆報價並標示成交時間，其餘為日線收盤。")
+            elif link.get("ok") is False:
                 st.warning(f"證交所即時報價未取得（{escape_txt(str(link.get('reason', '')))}），"
                            "以下價格為日線收盤，請以標示的日期為準。")
         else:

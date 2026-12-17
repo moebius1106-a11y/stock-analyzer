@@ -20,8 +20,119 @@ INDEX = MIS + "getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0"
 TREND = MIS + "getChartOhlcStatis.jsp?ex=tse&ch=t00.tw&it=t"
 YAHOO = "https://{}/v8/finance/chart/TWD=X?range=1d&interval=5m"
 FX_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
-REFRESH_REVISION = "11120-r3"
+REFRESH_REVISION = "11120-r4"
 mis_sessions = local()
+MIS_HOST = "mis.twse.com.tw"
+
+
+class MisGate:
+    """全程序共用的證交所 MIS 流量閘門。
+
+    證交所 MIS 對同一 IP 的限制約為每 5 秒 3 個請求，超過會被暫時封鎖；Streamlit Cloud
+    多位使用者與多條執行緒共用同一出口 IP，必須在程序層級統一計數，不能各執行緒各自控管。
+    取不到額度時回傳 False，呼叫端改用快取或日線，不排長隊拖慢畫面。
+    疑似被封鎖（HTTP 403/429/5xx、連線被拒或重置、連續逾時）時進入冷卻，冷卻時間逐次加倍，上限 10 分鐘。
+    """
+
+    def __init__(self, limit=3, window=5.5):
+        self.limit, self.window = limit, window
+        self.lock = Lock()
+        self.reset()
+
+    def reset(self):
+        with getattr(self, "lock", Lock()):
+            self.sent, self.cool_until, self.strikes = [], 0.0, 0
+            self.stats = {"sent": 0, "denied": 0, "ok": 0, "errors": 0}
+            self.last_error, self.last_ok_at = "", ""
+
+    def acquire(self, wait_max=1.2):
+        from time import monotonic, sleep
+        end = monotonic() + max(0.0, wait_max)
+        while True:
+            with self.lock:
+                now = monotonic()
+                if now < self.cool_until:
+                    self.stats["denied"] += 1
+                    return False
+                self.sent = [t for t in self.sent if now - t < self.window]
+                if len(self.sent) < self.limit:
+                    self.sent.append(now)
+                    self.stats["sent"] += 1
+                    return True
+                pause = self.sent[0] + self.window - now
+            if now + pause > end:
+                with self.lock:
+                    self.stats["denied"] += 1
+                return False
+            sleep(min(pause, 0.25) + 0.01)
+
+    def report(self, ok, reason="", blocked=False):
+        from time import monotonic
+        with self.lock:
+            if ok:
+                self.strikes = 0
+                self.stats["ok"] += 1
+                self.last_ok_at = clock().strftime("%H:%M:%S")
+                return
+            self.stats["errors"] += 1
+            self.last_error = f"{clock().strftime('%H:%M:%S')} {reason}".strip()
+            self.strikes += 2 if blocked else 1
+            if self.strikes >= 2:
+                self.cool_until = monotonic() + min(600.0, 30.0 * 2 ** max(0, self.strikes // 2 - 1))
+
+    def state(self):
+        from time import monotonic
+        with self.lock:
+            left = max(0, int(round(self.cool_until - monotonic())))
+            return {"cooling": left > 0, "cool_left": left, "last_error": self.last_error,
+                    "last_ok": self.last_ok_at, **self.stats}
+
+
+MIS_GATE = MisGate()
+
+
+def classify_failure(exc=None, status=None):
+    """把連線失敗分類成可讀原因；blocked=True 代表疑似被證交所限流或封鎖。"""
+    if status is not None:
+        if status in (403, 429):
+            return f"證交所拒絕請求 HTTP {status}（疑似限流封鎖）", True
+        if status >= 500:
+            return f"證交所伺服器錯誤 HTTP {status}", True
+        return f"證交所回應 HTTP {status}", False
+    name = type(exc).__name__.lower() if exc is not None else ""
+    text = str(exc).lower() if exc is not None else ""
+    if "nameresolution" in text or "getaddrinfo" in text or "name or service" in text:
+        return "無法解析證交所主機名稱（DNS）", False
+    if "reset" in text or "refused" in text or "remotedisconnected" in text or "aborted" in text:
+        return "證交所中斷連線（疑似限流封鎖）", True
+    if "timeout" in name or "timed out" in text:
+        return "證交所連線逾時", False
+    if "ssl" in name or "ssl" in text:
+        return "證交所加密連線失敗", False
+    return "證交所連線失敗", False
+
+
+def gated_get(getter, url, **kw):
+    """經由閘門呼叫 MIS；非 MIS 網址直接呼叫。取不到額度時拋出 ConnectionError（呼叫端會改用快取）。"""
+    if MIS_HOST not in url:
+        return getter(url, **kw)
+    if not MIS_GATE.acquire(kw.pop("gate_wait", 1.2)):
+        st_ = MIS_GATE.state()
+        raise requests.ConnectionError(
+            f"證交所限流冷卻中（剩 {st_['cool_left']} 秒）" if st_["cooling"] else "證交所請求額度已滿，稍後自動重試")
+    try:
+        resp = getter(url, **kw)
+    except Exception as exc:
+        reason, blocked = classify_failure(exc)
+        MIS_GATE.report(False, reason, blocked)
+        raise
+    status = getattr(resp, "status_code", 200)
+    if status != 200:
+        reason, blocked = classify_failure(status=status)
+        MIS_GATE.report(False, reason, blocked)
+    else:
+        MIS_GATE.report(True)
+    return resp
 
 
 def clock():
@@ -74,7 +185,7 @@ def _get(url):
     if url.startswith(MIS):
         url += "&_=" + str(int(clock().timestamp() * 1000))
         headers["Referer"] = "https://mis.twse.com.tw/stock/index.jsp"
-    r = requests.get(url, headers=headers, timeout=(2.2, 3.5))
+    r = gated_get(requests.get, url, headers=headers, timeout=(2.2, 3.5))
     r.raise_for_status()
     now = clock()
     return r.json(), source_clock(r.headers.get("Date"), now), now
@@ -467,7 +578,7 @@ def header_html(snap, tsm="", sox=""):
     dot = "v113-pulse-dot" if active else "v113-pulse-dot v113-idle"
     label = view_meta(idx) if idx else "行情★待核對"
     head = (f'<div class="v113-topbar"><div class="v113-brand">'
-            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R3</span>'
+            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R4</span>'
             f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div>'
             '<a class="rd-link" href="https://stocks-two-omega.vercel.app/?openExternalBrowser=1" '
             'target="_blank" rel="noopener noreferrer" aria-label="外部風險站，另開分頁">外部風險站 '
