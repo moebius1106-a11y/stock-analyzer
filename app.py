@@ -1473,29 +1473,39 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
             ordered.append(t)
     out = {}
     failed = 0
+    issue = "回應內容待核對"
     headers = dict(globals().get("TWSE_MIS_HEADERS") or {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+    headers["Cache-Control"] = "no-cache"
     getter = globals()["_twse_getter"]() if "_twse_getter" in globals() else requests.get
     for i in range(0, len(ordered), chunk):
         part = ordered[i:i + chunk]
         # 代號保留大寫：00631L、00981A 若轉小寫，證交所會回傳空資料
         keys = "|".join(f"{normalize_ticker(t)[1]}_{normalize_ticker(t)[0]}.tw" for t in part)
-        url = f"https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch={keys}&json=1&delay=0&_={int(datetime.now(TAIPEI_TZ).timestamp()*1000)}"
+        url = f"https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch={keys}&json=1&delay=0"
         data = None
         for _ in range(2):
             try:
                 remaining = deadline - monotonic()
                 if remaining < 0.3:
+                    issue = "批次等待逾時"
                     break
                 resp = getter(url, headers=headers, timeout=(min(1.3, remaining*.4), min(2.2, remaining*.6)))
-                data = resp.json() if resp.status_code == 200 else None
+                if resp.status_code != 200:
+                    issue = f"HTTP {int(resp.status_code)}"
+                    break
+                data = resp.json()
                 break
-            except Exception:
+            except Exception as exc:
+                issue = {"ReadTimeout": "讀取逾時", "ConnectTimeout": "連線逾時",
+                         "SSLError": "TLS 憑證驗證失敗", "ConnectionError": "連線中斷",
+                         "JSONDecodeError": "來源未回傳 JSON"}.get(type(exc).__name__, "來源暫時無法連線")
                 data = None
         if not isinstance(data, dict):
             failed += 1
             continue
         rows = data.get("msgArray")
         if not isinstance(rows, list) or not rows or data.get("rtcode","0000") != "0000":
+            issue = "回應無成交列或狀態異常"
             failed += 1
             continue
         from market_live import source_clock
@@ -1517,7 +1527,7 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
     fetch_twse_realtime_batch.worker = worker
     worker.status = fetch_twse_realtime_batch.last_status = {
         "ok": bool(out), "failed_batches": failed,
-        "reason": ("證交所連線逾時或失敗" if batches and failed == batches
+        "reason": (f"證交所連線逾時或失敗 · {issue}" if batches and failed == batches
                    else f"取得 {len(out)} / {len(ordered)} 檔，{failed} 批異常"),
         "at": datetime.now(TAIPEI_TZ).strftime("%H:%M:%S"),
     }
