@@ -673,6 +673,9 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
+REFRESH_REVISION = "11120-r1"
+
+
 def _refresh_ticks_if_due(
     fetch_fn: Callable[[list[dict]], list[dict]],
     min_interval_sec: float = 8.0,

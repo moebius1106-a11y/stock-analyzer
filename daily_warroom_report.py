@@ -1260,6 +1260,9 @@ def render_daily_warroom_report_mode(
         _finish_report()
 
 
+REFRESH_REVISION = "11120-r1"
+
+
 @st.cache_resource(show_spinner=False)
 def _report_jobs():
     from market_live import _PublicJobs

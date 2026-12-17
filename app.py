@@ -33,6 +33,25 @@ _APP_ROOT = str(Path(__file__).resolve().parent)
 if _APP_ROOT not in sys.path:
     sys.path.insert(0, _APP_ROOT)
 
+@st.cache_resource(show_spinner=False)
+def _release_lock():
+    from threading import RLock
+    return RLock()
+
+
+def _align_release():
+    """A running Cloud process can retain imports across a source update."""
+    import importlib
+    with _release_lock():
+        for name in ("market_live", "mobile_chip_hub", "daily_warroom_report"):
+            mod = sys.modules.get(name)
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r1":
+                importlib.invalidate_caches()
+                importlib.reload(mod)
+
+
+_align_release()
+
 from tradermonty_suite import render_tradermonty_suite_hub_mode
 
 _MOBILE_CHIP_IMPORT_ERR = ""
@@ -4171,7 +4190,7 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
 
 # ----------------- 全域頂層初始化與數據載入 (順序嚴格位於定義後) -----------------
 import market_live as market98
-from market_live import mis_sessions as _mis_local98
+_mis_local98 = market98.mis_sessions
 from concurrent.futures import wait as _wait_daily
 
 _fast_screen = st.session_state.get("main_mode", "mobile_chip_live") in (
