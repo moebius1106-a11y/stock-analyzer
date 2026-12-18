@@ -420,6 +420,13 @@ def render(code, watch, history_provider, blocked):
     choice = st.radio(
         "研究項目", PAGES, horizontal=True, key="c45_page", label_visibility="collapsed"
     )
+    st.caption(dict(zip(PAGES, (
+        "先看買賣超方向，再對照股價。正值代表買進多於賣出，負值則相反。",
+        "融資是借錢買股，融券是借股票賣出。餘額變化反映部位增減。",
+        "比較同一持股級距的週變化。持股分布無法辨認個別持有人。",
+        "分點統計交易來源，分價量看哪些價位成交較多，兩者都無法確認交易者身分。",
+        "下一交易日會移除最舊一筆。新價格高於被移除的價格時，均線會上移。",
+    ))).get(choice, "請先選擇研究項目。"))
     if choice in PAGES[:2]:
         scope = list(
             dict.fromkeys(

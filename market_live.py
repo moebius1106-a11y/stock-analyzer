@@ -4,7 +4,8 @@ from __future__ import annotations
 import inspect
 import math
 import re
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
+from threading import Lock, local
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 from html import escape
@@ -19,6 +20,119 @@ INDEX = MIS + "getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0"
 TREND = MIS + "getChartOhlcStatis.jsp?ex=tse&ch=t00.tw&it=t"
 YAHOO = "https://{}/v8/finance/chart/TWD=X?range=1d&interval=5m"
 FX_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
+REFRESH_REVISION = "11120-r4"
+mis_sessions = local()
+MIS_HOST = "mis.twse.com.tw"
+
+
+class MisGate:
+    """全程序共用的證交所 MIS 流量閘門。
+
+    證交所 MIS 對同一 IP 的限制約為每 5 秒 3 個請求，超過會被暫時封鎖；Streamlit Cloud
+    多位使用者與多條執行緒共用同一出口 IP，必須在程序層級統一計數，不能各執行緒各自控管。
+    取不到額度時回傳 False，呼叫端改用快取或日線，不排長隊拖慢畫面。
+    疑似被封鎖（HTTP 403/429/5xx、連線被拒或重置、連續逾時）時進入冷卻，冷卻時間逐次加倍，上限 10 分鐘。
+    """
+
+    def __init__(self, limit=3, window=5.5):
+        self.limit, self.window = limit, window
+        self.lock = Lock()
+        self.reset()
+
+    def reset(self):
+        with getattr(self, "lock", Lock()):
+            self.sent, self.cool_until, self.strikes = [], 0.0, 0
+            self.stats = {"sent": 0, "denied": 0, "ok": 0, "errors": 0}
+            self.last_error, self.last_ok_at = "", ""
+
+    def acquire(self, wait_max=1.2):
+        from time import monotonic, sleep
+        end = monotonic() + max(0.0, wait_max)
+        while True:
+            with self.lock:
+                now = monotonic()
+                if now < self.cool_until:
+                    self.stats["denied"] += 1
+                    return False
+                self.sent = [t for t in self.sent if now - t < self.window]
+                if len(self.sent) < self.limit:
+                    self.sent.append(now)
+                    self.stats["sent"] += 1
+                    return True
+                pause = self.sent[0] + self.window - now
+            if now + pause > end:
+                with self.lock:
+                    self.stats["denied"] += 1
+                return False
+            sleep(min(pause, 0.25) + 0.01)
+
+    def report(self, ok, reason="", blocked=False):
+        from time import monotonic
+        with self.lock:
+            if ok:
+                self.strikes = 0
+                self.stats["ok"] += 1
+                self.last_ok_at = clock().strftime("%H:%M:%S")
+                return
+            self.stats["errors"] += 1
+            self.last_error = f"{clock().strftime('%H:%M:%S')} {reason}".strip()
+            self.strikes += 2 if blocked else 1
+            if self.strikes >= 2:
+                self.cool_until = monotonic() + min(600.0, 30.0 * 2 ** max(0, self.strikes // 2 - 1))
+
+    def state(self):
+        from time import monotonic
+        with self.lock:
+            left = max(0, int(round(self.cool_until - monotonic())))
+            return {"cooling": left > 0, "cool_left": left, "last_error": self.last_error,
+                    "last_ok": self.last_ok_at, **self.stats}
+
+
+MIS_GATE = MisGate()
+
+
+def classify_failure(exc=None, status=None):
+    """把連線失敗分類成可讀原因；blocked=True 代表疑似被證交所限流或封鎖。"""
+    if status is not None:
+        if status in (403, 429):
+            return f"證交所拒絕請求 HTTP {status}（疑似限流封鎖）", True
+        if status >= 500:
+            return f"證交所伺服器錯誤 HTTP {status}", True
+        return f"證交所回應 HTTP {status}", False
+    name = type(exc).__name__.lower() if exc is not None else ""
+    text = str(exc).lower() if exc is not None else ""
+    if "nameresolution" in text or "getaddrinfo" in text or "name or service" in text:
+        return "無法解析證交所主機名稱（DNS）", False
+    if "reset" in text or "refused" in text or "remotedisconnected" in text or "aborted" in text:
+        return "證交所中斷連線（疑似限流封鎖）", True
+    if "timeout" in name or "timed out" in text:
+        return "證交所連線逾時", False
+    if "ssl" in name or "ssl" in text:
+        return "證交所加密連線失敗", False
+    return "證交所連線失敗", False
+
+
+def gated_get(getter, url, **kw):
+    """經由閘門呼叫 MIS；非 MIS 網址直接呼叫。取不到額度時拋出 ConnectionError（呼叫端會改用快取）。"""
+    if MIS_HOST not in url:
+        return getter(url, **kw)
+    if not MIS_GATE.acquire(kw.pop("gate_wait", 1.2)):
+        st_ = MIS_GATE.state()
+        raise requests.ConnectionError(
+            f"證交所限流冷卻中（剩 {st_['cool_left']} 秒）" if st_["cooling"] else "證交所請求額度已滿，稍後自動重試")
+    try:
+        resp = getter(url, **kw)
+    except Exception as exc:
+        reason, blocked = classify_failure(exc)
+        MIS_GATE.report(False, reason, blocked)
+        raise
+    status = getattr(resp, "status_code", 200)
+    if status != 200:
+        reason, blocked = classify_failure(status=status)
+        MIS_GATE.report(False, reason, blocked)
+    else:
+        MIS_GATE.report(True)
+    return resp
 
 
 def clock():
@@ -71,7 +185,7 @@ def _get(url):
     if url.startswith(MIS):
         url += "&_=" + str(int(clock().timestamp() * 1000))
         headers["Referer"] = "https://mis.twse.com.tw/stock/index.jsp"
-    r = requests.get(url, headers=headers, timeout=(2.2, 3.5))
+    r = gated_get(requests.get, url, headers=headers, timeout=(2.2, 3.5))
     r.raise_for_status()
     now = clock()
     return r.json(), source_clock(r.headers.get("Date"), now), now
@@ -142,6 +256,159 @@ def _read(url, decoder):
         return None
 
 
+_INDEX_NAME = "發行量加權股價指數"
+_DAILY = "https://www.twse.com.tw/rwd/zh/"
+
+
+def after_close(now):
+    return now.hour >= 14 and now.year in TW_CALENDAR_YEARS and _is_tw_trading_day(now.date())
+
+
+def completed_day(now):
+    """Most recent completed session, including holidays and pre-open."""
+    day = now.date()
+    if now.hour < 14:
+        day -= timedelta(days=1)
+    for _ in range(15):
+        if day.year not in TW_CALENDAR_YEARS:
+            return None
+        if _is_tw_trading_day(day):
+            return day
+        day -= timedelta(days=1)
+    return None
+
+
+def _positive(x):
+    return _number(str(x).replace(",", ""))
+
+
+def _close_pair(price, sign, magnitude):
+    z = _positive(price)
+    direction = re.sub(r"<[^>]*>", "", str(sign)).strip()
+    change = str(magnitude).replace(",", "")
+    if not re.fullmatch(r"\d{1,9}(?:\.\d{1,6})?", change):
+        raise ValueError("missing change")
+    if direction not in ("+", "-") and not (direction == "" and float(change) == 0):
+        raise ValueError("unmatched reference")
+    return z, _number(round(z - (-1 if direction == "-" else 1) * float(change), 6))
+
+
+def decode_sheet(raw, now):
+    """After-hours comparison only. No order book or fabricated trade times."""
+    day = completed_day(now)
+    if day is None or raw.get("stat") != "OK" or raw.get("date") != day.strftime("%Y%m%d"):
+        return {}
+    indices, stocks, bars, seen = [], {}, {}, set()
+    for t in raw["tables"]:
+        fields = t.get("fields") or []
+        if fields[:4] == ["指數", "收盤指數", "漲跌(+/-)", "漲跌點數"]:
+            indices.extend(r for r in t["data"] if r and r[0] == _INDEX_NAME)
+        if fields[:11] != ["證券代號", "證券名稱", "成交股數", "成交筆數", "成交金額",
+                          "開盤價", "最高價", "最低價", "收盤價", "漲跌(+/-)", "漲跌價差"]:
+            continue
+        for r in t["data"]:
+            try:
+                if not re.fullmatch(r"[0-9A-Z]{4,8}", r[0]):
+                    continue
+                key = r[0] + ".TW"
+                if key in seen:
+                    stocks.pop(key, None)
+                    bars.pop(key, None)
+                    continue
+                seen.add(key)
+                z, y = _close_pair(*r[8:11])
+                o, hi, lo = map(_positive, r[5:8])
+                volume = int(str(r[2]).replace(",", ""))
+                if 0 < volume < 10**12 and lo <= min(o,z) <= max(o,z) <= hi:
+                    stocks[key] = (z, y)
+                    bars[key] = dict(Open=o, High=hi, Low=lo, Close=z, Volume=volume)
+            except (TypeError, ValueError, IndexError):
+                continue
+    if len(indices) != 1:
+        return {}
+    z, y = _close_pair(*indices[0][1:4])
+    stamp = datetime.combine(day, datetime.min.time(), tzinfo=TAIPEI_TZ).replace(hour=13, minute=30)
+    return dict(index=dict(price=z, prev=y, change=z-y, pct=(z-y)*100/y, stamp=stamp,
+                           day=day.isoformat(), time="13:30:00", source="證交所收盤日報"),
+                stocks=stocks, bars=bars, day=day.isoformat())
+
+
+@st.cache_resource(ttl=120, show_spinner=False, max_entries=2)
+def _closing_sheet(day):
+    now = clock()
+    if not day or completed_day(now) != day:
+        return {}
+    try:
+        raw, _, _ = _get(_DAILY + f"afterTrading/MI_INDEX?response=json&date={day:%Y%m%d}&type=ALLBUT0999")
+        return decode_sheet(raw, now)
+    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError, IndexError, OSError):
+        # A single unavailable sheet must not cause one network retry per symbol.
+        return {}
+
+
+def sheet_job(now):
+    day = completed_day(now)
+    if day and (after_close(now) or now.hour < 9 or not _is_tw_trading_day(now.date())):
+        return background_jobs().submit(("eod", day), _closing_sheet, day)
+
+
+def repair_daily(frame, symbol, *, sheet=None):
+    """Only replace a missing close after matching venue, date, prior close and OHLC."""
+    import pandas as pd
+    try:
+        if (not symbol.endswith(".TW") or len(frame) < 2 or not isinstance(frame.index, pd.DatetimeIndex)
+                or not frame.index.is_monotonic_increasing or not frame.index.is_unique
+                or not pd.isna(frame["Close"].iloc[-1])):
+            return frame
+        dates = frame.index.tz_convert(TAIPEI_TZ) if frame.index.tz else frame.index
+        day = dates[-1].date()
+        if day != completed_day(clock()) or dates[-2].date() != completed_day(
+                datetime.combine(day, datetime.min.time(), tzinfo=TAIPEI_TZ)):
+            return frame
+        sheet = _closing_sheet(day) if sheet is None else sheet
+        bar = sheet.get("bars", {}).get(symbol)
+        if not bar or not verified_close(sheet, symbol, day.isoformat(), bar["Close"], float(frame.Close.iloc[-2])):
+            return frame
+        for k in ("Open", "High", "Low"):
+            if not math.isclose(float(frame[k].iloc[-1]), bar[k], abs_tol=.0001, rel_tol=1e-6):
+                return frame
+        fixed = frame.copy()
+        for k,v in bar.items():
+            fixed.loc[fixed.index[-1], k] = v
+        return fixed
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, OverflowError):
+        return frame
+
+
+def verified_close(sheet, symbol, day, price, prev):
+    pair = sheet.get("stocks", {}).get(symbol)
+    return bool(pair and sheet.get("day") == day and price and prev
+                and abs(price-pair[0]) < .001 and abs(prev-pair[1]) < .001)
+
+
+@st.cache_data(ttl=600, show_spinner=False, max_entries=3)
+def closing_series(day, close):
+    now = clock()
+    if day != completed_day(now):
+        return []
+    raw, _, _ = _get(_DAILY + f"TAIEX/MI_5MINS_INDEX?response=json&date={day:%Y%m%d}")
+    if (raw.get("stat") != "OK" or raw.get("date") != day.strftime("%Y%m%d")
+            or raw.get("fields", [])[:2] != ["時間", _INDEX_NAME]):
+        return []
+    points = []
+    for row in raw["data"]:
+        if not re.fullmatch(r"\d\d:\d\d:00", row[0]):
+            continue
+        stamp = datetime.combine(day, datetime.strptime(row[0], "%H:%M:%S").time(), tzinfo=TAIPEI_TZ)
+        if is_open(stamp):
+            if points and points[-1][0] >= stamp:
+                return []
+            points.append((stamp, _positive(row[1])))
+    if not points or points[-1][0].strftime("%H:%M") != "13:30" or points[-1][1] != close:
+        return []
+    return points
+
+
 @st.cache_data(ttl=8, show_spinner=False)
 def index_tick():
     return _read(INDEX, decode_index)
@@ -157,9 +424,14 @@ def fx_tick():
 
 
 @st.cache_data(ttl=45, show_spinner=False)
-def history():
+def history(session_day=None):
     try:
         raw, remote, _ = _get(TREND)
+        # Accept a historical series only for the independently validated index day.
+        if session_day is not None and session_day != remote.date():
+            if not 0 < (remote.date() - session_day).days <= 14:
+                return []
+            remote = datetime.combine(session_day, datetime.max.time(), tzinfo=remote.tzinfo)
         return decode_series(raw, remote)
     except (requests.RequestException, KeyError, ValueError, TypeError, AttributeError, OSError):
         return []
@@ -190,19 +462,78 @@ def classify(raw, now, fx=False, disconnected=False):
     return dict(raw, status=status, usable=status in ("盤中", "收盤", "盤後更新", "近期報價"))
 
 
-def snapshot(session, refresh=False):
+class _PublicJobs:
+    """Coalesce identical, public requests while they are in flight. No session data."""
+    def __init__(self, workers):
+        self.pool = ThreadPoolExecutor(workers, thread_name_prefix="market")
+        self.lock = Lock()
+        self.jobs = {}
+
+    def submit(self, name, fn, *args):
+        with self.lock:
+            job = self.jobs.get(name)
+            if job is None or job.done():
+                self.jobs = {k: v for k, v in self.jobs.items() if not v.done()}
+                job = self.jobs[name] = self.pool.submit(fn, *args)
+            return job
+
+
+@st.cache_resource(show_spinner=False)
+def public_jobs():
+    return _PublicJobs(5)
+
+
+@st.cache_resource(show_spinner=False)
+def background_jobs():
+    # Daily context has a separate queue from quotes.
+    return _PublicJobs(5)
+
+
+@st.cache_resource(show_spinner=False)
+def batch_pool():
+    # Only public symbols, no credentials or portfolio data. Each worker
+    # has its own MIS session so the warm-up survives Streamlit reruns.
+    return ThreadPoolExecutor(max_workers=4, thread_name_prefix="mis")
+
+
+def timed_batch(fetch, symbols, seconds=6.3):
+    job = batch_pool().submit(fetch, list(symbols))
+    wait([job], timeout=seconds)
+    if not job.done():
+        job.cancel()
+        return {}
+    return _ready(job, {}) or {}
+
+
+def _ready(job, default=None):
+    if job.done() and not job.cancelled() and job.exception() is None:
+        return job.result()
+    return default
+
+
+def snapshot(session, refresh=False, *, budget=2.5):
+    from time import monotonic
+    deadline = monotonic() + budget
     if refresh:
         index_tick.clear()
         fx_tick.clear()
-        history.clear()
-    with ThreadPoolExecutor(2) as pool:
-        a, b = pool.submit(index_tick), pool.submit(fx_tick)
-        quotes = (a.result(), b.result())
+    # A slow FX server must not block a verified MIS tick. Do not shut down
+    # a per-run executor here: it would wait for every timed-out request.
+    pool = public_jobs()
+    sheet = sheet_job(clock())
+    jobs = [pool.submit("index", index_tick), pool.submit("fx", fx_tick)]
+    wait(jobs, timeout=budget)
+    quotes = tuple(_ready(j) for j in jobs)
+    if sheet and not quotes[0]:
+        wait([sheet], timeout=max(0, deadline-monotonic()))
     now = clock()
     out = {}
     for k, raw in zip(("index", "fx"), quotes):
         key = "market98_" + k
         old = session.get(key)
+        if k == "index" and sheet and not raw and (not old or old["time"] != "13:33:00"
+                                                  or old["day"] != now.date().isoformat()):
+            raw = _ready(sheet, {}).get("index")
         if old and raw and old["stamp"] > raw["stamp"]:
             raw = None
         if raw:
@@ -226,9 +557,13 @@ def trend_points(idx, points):
 
 
 def matched_benchmark(idx, rows):
+    def eligible(r):
+        if str(r.get("source", "")).startswith(("成交 ", "延後收盤 ")):
+            return True
+        return r.get("verified_eod") is True and idx.get("time") in ("13:30:00", "13:33:00")
     if (not idx or not idx.get("usable") or not rows
             or any(r.get("day") != idx["day"] or not r.get("price")
-                   or not str(r.get("source", "")).startswith(("成交 ", "延後收盤 ")) for r in rows)):
+                   or not eligible(r) for r in rows)):
         return None
     return idx["pct"]
 
@@ -243,8 +578,11 @@ def header_html(snap, tsm="", sox=""):
     dot = "v113-pulse-dot" if active else "v113-pulse-dot v113-idle"
     label = view_meta(idx) if idx else "行情★待核對"
     head = (f'<div class="v113-topbar"><div class="v113-brand">'
-            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.11.0</span>'
-            f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div></div>')
+            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R4</span>'
+            f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div>'
+            '<a class="rd-link" href="https://stocks-two-omega.vercel.app/?openExternalBrowser=1" '
+            'target="_blank" rel="noopener noreferrer" aria-label="外部風險站，另開分頁">外部風險站 '
+            '<span aria-hidden="true">↗</span></a></div>' )
     tw = "加權 ★待核對"
     if idx:
         css = "tw-up" if idx["pct"] > 0 else ("tw-down" if idx["pct"] < 0 else "tw-flat")
@@ -284,7 +622,13 @@ def market_chart(snap, *, label=None, pct=None, series_key=None, key="market", d
         return
     from live_visuals import collect, quote_board
     observed = collect(st.session_state, "index", idx, idx["price"], idx["prev"])
-    points = trend_points(idx, history() + observed)
+    day = idx["stamp"].date()
+    if idx.get("source") == "證交所收盤日報":
+        history_job = background_jobs().submit(("close_series", day, idx["price"]), closing_series, day, idx["price"])
+    else:
+        history_job = public_jobs().submit(("series", day), history, day)
+    wait([history_job], timeout=1.8)
+    points = trend_points(idx, _ready(history_job, []) + observed)
     samples = observe(st.session_state, idx, series_key, pct, label) if label else []
     bg, ink, sub, line, up, down, accent = (
         ("#101F31", "#EEF6FF", "#B2C5D9", "#304155", "#FF8181", "#47D8A7", "#86BCFF")
@@ -292,6 +636,8 @@ def market_chart(snap, *, label=None, pct=None, series_key=None, key="market", d
     )
     tone = lambda n: up if n > 0 else down if n < 0 else sub
     st.html(quote_board(st.session_state, idx, fx, points, label, pct, series_key, profit, dark))
+    if idx["stamp"].date() < clock().date():
+        st.caption(f"歷史分時 · {idx['day']}，目前尚無當日加權分時。")
     if len(points) < 2:
         st.caption("分時序列尚未取得，僅顯示已核對的快照。")
         return

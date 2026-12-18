@@ -1,6 +1,9 @@
 import streamlit as st
 from taiex_19modules import determine_market_light, calc_available_fund, generate_line_memo
-from next_day_forecast import next_day_forecast_fragment
+def next_day_forecast_fragment(*args, **kwargs):
+    """R4：延後載入次日預測（scipy／scikit-learn 約 1.3 秒，雲端更久），只在第一次開啟預測時載入，首頁不用等。"""
+    from next_day_forecast import next_day_forecast_fragment as _impl
+    return _impl(*args, **kwargs)
 import yfinance as yf
 import pandas as pd
 import numpy as np
@@ -32,6 +35,25 @@ from pathlib import Path
 _APP_ROOT = str(Path(__file__).resolve().parent)
 if _APP_ROOT not in sys.path:
     sys.path.insert(0, _APP_ROOT)
+
+@st.cache_resource(show_spinner=False)
+def _release_lock():
+    from threading import RLock
+    return RLock()
+
+
+def _align_release():
+    """A running Cloud process can retain imports across a source update."""
+    import importlib
+    with _release_lock():
+        for name in ("market_live", "mobile_chip_hub", "daily_warroom_report"):
+            mod = sys.modules.get(name)
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r4":
+                importlib.invalidate_caches()
+                importlib.reload(mod)
+
+
+_align_release()
 
 from tradermonty_suite import render_tradermonty_suite_hub_mode
 
@@ -928,6 +950,7 @@ def fetch_categorized_news(query_str: str, max_items: int = 15):
                     "title": title,
                     "link": link,
                     "source": source_name,
+                    "published_rfc": pub_date,
                     "pub_date": clean_date
                 })
     except Exception:
@@ -1247,19 +1270,18 @@ _TWSE_MIS_WARMED_TS = 0.0
 
 
 def _get_twse_mis_session():
-    """每個工作執行緒使用自己的 MIS 連線，每 10 分鐘重建。"""
+    """每個工作執行緒使用自己的 MIS 連線（保持連線），每 10 分鐘重建。
+
+    R4：不再預熱 index.jsp。實測 getStockInfo 不需 cookie；原本每條新執行緒都先打一次首頁，
+    行動版一次刷新開 5 條執行緒就對證交所送出 10 個請求，超過「每 5 秒 3 個」而被封鎖。
+    """
     from threading import local
     state = globals().setdefault("_mis_local98", local())
     if not hasattr(requests, "Session"):
         return None
     now_m = time.monotonic()
     if not hasattr(state, "session") or (now_m - state.warmed) > 600.0:
-        sess = requests.Session()
-        try:
-            sess.get("https://mis.twse.com.tw/stock/index.jsp", headers=TWSE_MIS_HEADERS, timeout=(2.5, 4.0))
-        except Exception:
-            pass
-        state.session, state.warmed = sess, now_m
+        state.session, state.warmed = requests.Session(), now_m
     return state.session
 
 
@@ -1268,7 +1290,32 @@ def _twse_getter():
         sess = _get_twse_mis_session()
     except Exception:
         sess = None
-    return sess.get if sess is not None else requests.get
+    raw = sess.get if sess is not None else requests.get
+    try:
+        from market_live import gated_get
+    except Exception:
+        return raw
+    return lambda url, **kw: gated_get(raw, url, **kw)
+
+
+_MIS_QUOTE_CACHE: dict = {}
+_MIS_QUOTE_LOCK = __import__("threading").Lock()
+
+
+def _quote_cache_get(key, max_age):
+    """全程序共用的 MIS 報價快取。報價自帶成交時間，畫面照實標示，不會把舊價說成即時。"""
+    with _MIS_QUOTE_LOCK:
+        hit = _MIS_QUOTE_CACHE.get(key)
+    if hit and time.monotonic() - hit[0] <= max_age:
+        return dict(hit[1])
+    return None
+
+
+def _quote_cache_put(key, quote):
+    with _MIS_QUOTE_LOCK:
+        if len(_MIS_QUOTE_CACHE) > 600:
+            _MIS_QUOTE_CACHE.clear()
+        _MIS_QUOTE_CACHE[key] = (time.monotonic(), {k: v for k, v in quote.items() if k != "_source_now"})
 
 
 def fetch_twse_realtime(ticker: str, payload=None):
@@ -1324,23 +1371,43 @@ def fetch_twse_realtime(ticker: str, payload=None):
         # Do not shift a price or volume into an empty slot in the middle.
         return [number(s, units=units, missing=0) for s in raw.rstrip("_").split("_")[:5]]
 
+    cache_key = f"{market}_{code}"
+    cache_get = globals().get("_quote_cache_get")
+    cache_put = globals().get("_quote_cache_put") if payload is None else None
+
+    def _stale(reason):
+        old = cache_get(cache_key, 90.0) if cache_get else None
+        _status(False, reason + (f"（沿用 {old.get('time', '')} 報價）" if old else ""))
+        return old
+
     try:
         if payload is None:
+            fresh = cache_get(cache_key, 4.0) if cache_get else None
+            if fresh:
+                return fresh
             resp, err = None, None
             getter = globals()["_twse_getter"]() if "_twse_getter" in globals() else requests.get
             for _ in range(2):  # 雲端主機到證交所偶有逾時，重試一次
                 try:
-                    resp = getter(url, headers=headers, timeout=(3.0, 4.0))
+                    resp = getter(url, headers=headers, timeout=(1.2, 2.0))
                     break
                 except Exception as exc:
                     err = exc
+                    if "額度" in str(exc) or "冷卻" in str(exc):
+                        break  # 閘門拒絕：不重試，避免再加重限流
             if resp is None:
                 name = type(err).__name__.lower() if err else ""
-                _status(False, "證交所連線逾時" if "timeout" in name else "證交所連線失敗")
-                return None
+                text = str(err) if err else ""
+                if "額度" in text or "冷卻" in text:
+                    return _stale(text)
+                try:
+                    from market_live import classify_failure
+                    reason = classify_failure(err)[0]
+                except Exception:
+                    reason = "證交所連線逾時" if "timeout" in name else "證交所連線失敗"
+                return _stale(reason)
             if resp.status_code != 200:
-                _status(False, f"證交所回應 HTTP {resp.status_code}")
-                return None
+                return _stale(f"證交所回應 HTTP {resp.status_code}")
             data = resp.json()
         else:
             data = payload
@@ -1432,6 +1499,8 @@ def fetch_twse_realtime(ticker: str, payload=None):
                 suffix = "TWO" if market == "otc" else "TW"
                 GLOBAL_STOCK_NAMES[f"{code}.{suffix}"] = stock_name
                 GLOBAL_STOCK_NAMES[code] = stock_name
+            if cache_put:
+                cache_put(cache_key, result)
             _status(True, "證交所即時連線正常")
             return result
     except Exception:
@@ -1444,33 +1513,88 @@ fetch_twse_realtime.last_status = {"ok": None, "reason": "尚未連線", "at": "
 
 def fetch_twse_realtime_batch(tickers, chunk=30):
     """一次查多檔（每批最多 30 檔，一個請求），回傳 {ticker: quote}；逐檔解析沿用 fetch_twse_realtime。"""
+    from time import monotonic
+    deadline = monotonic() + 6.0
     ordered = []
     for t in tickers or []:
         code, market = normalize_ticker(str(t))
         if market in ("tse", "otc") and t not in ordered:
             ordered.append(t)
     out = {}
+    cache_get = globals().get("_quote_cache_get")
+    cache_put = globals().get("_quote_cache_put")
+    if cache_get:
+        for t in list(ordered):
+            code, market = normalize_ticker(str(t))
+            hit = cache_get(f"{market}_{code}", 4.0)
+            if hit:
+                out[t] = hit
+        ordered = [t for t in ordered if t not in out]
+    requested = list(ordered)
     failed = 0
+    issue = "回應內容待核對"
     headers = dict(globals().get("TWSE_MIS_HEADERS") or {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+    headers["Cache-Control"] = "no-cache"
     getter = globals()["_twse_getter"]() if "_twse_getter" in globals() else requests.get
-    for i in range(0, len(ordered), chunk):
-        part = ordered[i:i + chunk]
+    def _one_chunk(part):
+        """取一批；回傳 (資料, 回應, 問題說明, 連線錯誤次數)。"""
         # 代號保留大寫：00631L、00981A 若轉小寫，證交所會回傳空資料
         keys = "|".join(f"{normalize_ticker(t)[1]}_{normalize_ticker(t)[0]}.tw" for t in part)
         url = f"https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch={keys}&json=1&delay=0"
-        data = None
+        data, resp, problem, transport_errors = None, None, "回應內容待核對", 0
         for _ in range(2):
             try:
-                resp = getter(url, headers=headers, timeout=(3.0, 6.0))
-                data = resp.json() if resp.status_code == 200 else None
+                remaining = deadline - monotonic()
+                if remaining < 0.3:
+                    problem = "批次等待逾時"
+                    break
+                resp = getter(url, headers=headers, timeout=(min(1.3, remaining*.4), min(2.2, remaining*.6)))
+                if resp.status_code != 200:
+                    problem = f"HTTP {int(resp.status_code)}"
+                    break
+                data = resp.json()
                 break
-            except Exception:
+            except Exception as exc:
+                if "額度" in str(exc) or "冷卻" in str(exc):
+                    problem, transport_errors = str(exc), 2
+                    break
+                problem = {"ReadTimeout": "讀取逾時", "ConnectTimeout": "連線逾時",
+                           "SSLError": "TLS 憑證驗證失敗", "ConnectionError": "連線中斷",
+                           "JSONDecodeError": "來源未回傳 JSON"}.get(type(exc).__name__, "來源暫時無法連線")
+                if type(exc).__name__ in ("ConnectionError", "ConnectTimeout", "SSLError"):
+                    transport_errors += 1
+                    reason = str(exc).lower()
+                    if "nameresolutionerror" in reason or "name resolution" in reason:
+                        problem = "主機名稱解析失敗"
+                    elif "reset by peer" in reason:
+                        problem = "遠端中止連線"
+                    elif "connection refused" in reason:
+                        problem = "遠端拒絕連線"
+                    elif "remote end closed" in reason:
+                        problem = "來源提前關閉連線"
                 data = None
-        if not isinstance(data, dict):
+        return data, resp, problem, transport_errors
+
+    parts = [ordered[i:i + chunk] for i in range(0, len(ordered), chunk)]
+    results = []
+    if parts:
+        # 先送第一批：主機連線失敗（兩次都斷）就停，不再對出問題的主機送其餘批次。
+        results.append(_one_chunk(parts[0]))
+        if results[0][3] == 2:
+            results += [(None, None, results[0][2], 2)] * (len(parts) - 1)
+        elif len(parts) > 1:
+            # R4：其餘各批同時送出（最多 3 批同時，在證交所每 5 秒 3 個請求內，由 MIS 閘門把關）
+            from concurrent.futures import ThreadPoolExecutor as _Pool
+            with _Pool(max_workers=min(3, len(parts) - 1)) as _ex:
+                results += list(_ex.map(_one_chunk, parts[1:]))
+    for part, (data, resp, problem, transport_errors) in zip(parts, results):
+        if transport_errors == 2 or not isinstance(data, dict):
+            issue = problem
             failed += 1
             continue
         rows = data.get("msgArray")
         if not isinstance(rows, list) or not rows or data.get("rtcode","0000") != "0000":
+            issue = "回應無成交列或狀態異常"
             failed += 1
             continue
         from market_live import source_clock
@@ -1483,17 +1607,30 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
             q = fetch_twse_realtime(t, payload={"msgArray": sub})
             if q:
                 # Use only this batch's HTTPS clock. No general future tolerance.
+                if cache_put:
+                    cache_put(f"{normalize_ticker(t)[1]}_{code}", q)
                 if remote != local_time:
                     q["_source_now"] = remote
                 out[t] = q
+    stale_used = 0
+    if cache_get:
+        for t in requested:
+            if t not in out:
+                code, market = normalize_ticker(str(t))
+                old = cache_get(f"{market}_{code}", 90.0)
+                if old:
+                    out[t] = old
+                    stale_used += 1
+    ordered = requested
     batches = -(-len(ordered) // chunk) if ordered else 0
     from threading import local
     worker = globals().setdefault("_batch_local98", local())
     fetch_twse_realtime_batch.worker = worker
     worker.status = fetch_twse_realtime_batch.last_status = {
         "ok": bool(out), "failed_batches": failed,
-        "reason": ("證交所連線逾時或失敗" if batches and failed == batches
-                   else f"取得 {len(out)} / {len(ordered)} 檔，{failed} 批異常"),
+        "reason": ((f"證交所連線逾時或失敗 · {issue}" if batches and failed == batches
+                    else f"取得 {len(out)} 檔，{failed} 批異常")
+                   + (f"（{stale_used} 檔沿用最近報價）" if stale_used else "")),
         "at": datetime.now(TAIPEI_TZ).strftime("%H:%M:%S"),
     }
     return out
@@ -1604,7 +1741,7 @@ def fetch_twse_market_dashboard():
     # 1. 連線證交所即時指數端點 (加權 / 未含金融 / 櫃買)
     try:
         idx_url = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=tse_t00.tw|tse_t001.tw|otc_o00.tw&json=1&delay=0"
-        r_idx = session.get(idx_url, headers=headers, timeout=(2.5, 4.5))
+        r_idx = __import__("market_live").gated_get(session.get, idx_url, headers=headers, timeout=(2.5, 4.5))
         if r_idx.status_code == 200:
             msg_arr = r_idx.json().get("msgArray", [])
             for item in msg_arr:
@@ -1652,7 +1789,7 @@ def fetch_twse_market_dashboard():
     # 2. 連線證交所官方大盤即時委買委賣與成交統計檔 (mis_ohlc_TSE.txt，盤中每5秒更新、收盤保留當日定格值)
     try:
         ohlc_url = "https://mis.twse.com.tw/stock/data/mis_ohlc_TSE.txt"
-        r_ohlc = session.get(ohlc_url, headers=headers, timeout=(2.5, 4.5))
+        r_ohlc = __import__("market_live").gated_get(session.get, ohlc_url, headers=headers, timeout=(2.5, 4.5))
         if r_ohlc.status_code == 200:
             ohlc_js = r_ohlc.json()
             st_obj = ohlc_js.get("staticObj", {})
@@ -2426,7 +2563,7 @@ def fetch_and_calc(ticker: str, period: str = "1y"):
         obj = yf.Ticker(ticker)
         # 未還原權息日 K：與證交所即時成交價、模組 44（十大指標）同一價格基準。
         # 還原權息價再接上未還原的即時價，會在最後一根造成假跳空，RSI/MACD/均線因此與其他模組不一致。
-        df = obj.history(period=period, auto_adjust=False)
+        df = obj.history(period=period, auto_adjust=False, timeout=4)
         if df.empty or len(df) < 15:
             return None
 
@@ -2922,14 +3059,16 @@ def render_us_live_dashboard(use_expander: bool = True):
         # [FIX] 預測模組獨立掛載於外層，無論 Yahoo 是否限流，預測面板都不會消失
         next_day_forecast_fragment(us_data=us_data, tw_base_index=live_tw_base)
 def preload_global_benchmarks():
+    from concurrent.futures import wait
     tickers = ["^TWII", "WTX=F", "TSM", "^SOX", "^GSPC"]
     results = {}
     ex = ThreadPoolExecutor(max_workers=5)
     try:
         futs = {t: ex.submit(fetch_and_calc, t) for t in tickers}
+        wait(futs.values(), timeout=5)
         for t, f in futs.items():
             try:
-                results[t] = f.result(timeout=5.0)
+                results[t] = f.result(timeout=0)
             except Exception:
                 results[t] = None
     finally:
@@ -3334,9 +3473,13 @@ def fetch_stock_news(ticker: str):
             if pub_ts > 0:
                 pub_time = datetime.fromtimestamp(pub_ts, tz=TAIPEI_TZ).strftime("%m/%d %H:%M")
             elif pub_date_str:
-                pub_time = str(pub_date_str)[:16].replace("T", " ")
+                try:
+                    published = datetime.fromisoformat(str(pub_date_str).replace("Z", "+00:00"))
+                    pub_time = published.astimezone(TAIPEI_TZ).strftime("%m/%d %H:%M") if published.tzinfo else "時間待核對"
+                except ValueError:
+                    pub_time = "時間待核對"
             else:
-                pub_time = "即時"
+                pub_time = "時間待核對"
 
             formatted.append({
                 "title": title,
@@ -4159,14 +4302,59 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
 
 # ----------------- 全域頂層初始化與數據載入 (順序嚴格位於定義後) -----------------
 import market_live as market98
-bench_dict = preload_global_benchmarks()
+_mis_local98 = market98.mis_sessions
+from concurrent.futures import wait as _wait_daily
+
+_fast_screen = st.session_state.get("main_mode", "mobile_chip_live") in (
+    "mobile_chip_live", "live_watch", "daily_warroom_report")
+
+
+def _prefetch_selected_stock():
+    """R4：頁首資料還在抓時，先在背景抓目前選股的日線與即時報價。
+
+    日線用與自選清單相同的工作鍵 ("history", 代號, 是否鎖定市場)，稍後自選清單送出同一工作時會直接共用，
+    不會重複抓；報價寫入全程序報價快取，稍後的批次查詢直接取用。只讀公開行情。
+    """
+    if st.session_state.get("main_mode", "mobile_chip_live") != "mobile_chip_live":
+        return
+    try:
+        import mobile_chip_hub as _hub
+        rows = st.session_state.get("mc_watchlist") or []
+        sel = st.session_state.get("mc_selected_code")
+        row = next((r for r in rows if isinstance(r, dict) and r.get("code") == sel), None)
+        if row is None:
+            favs = (st.session_state.get("user_data") or {}).get("tw_favorites") or get_user_data().get("tw_favorites", [])
+            first = _hub._build_initial_watchlist(favs, GLOBAL_STOCK_NAMES)
+            row = first[0] if first else None
+        if not row:
+            return
+        sym = row.get("yf_ticker") or _hub._to_yf_ticker(row["code"], GLOBAL_STOCK_NAMES)
+        pin = bool(row.get("market_pinned"))
+        market98.background_jobs().submit(("history", sym, pin), _hub._checked_history, sym, pin)
+        market98.batch_pool().submit(fetch_twse_realtime_batch, [sym])
+    except Exception as exc:  # 預取失敗不影響正常流程
+        logging.debug("prefetch skipped: %s", exc)
+
+
+_prefetch_selected_stock()
+_manual_tick = bool(st.session_state.get("v11_manual_ref"))
+if _fast_screen:
+    # Non-blocking daily context. Keep the live feed on its own worker pool.
+    _daily_jobs = {s: market98.background_jobs().submit(("bench", s), fetch_and_calc, s)
+                   for s in ("^TWII", "TSM", "^SOX")}
+    _first_market = market98.snapshot(st.session_state, refresh=_manual_tick)
+    _wait_daily(_daily_jobs.values(), timeout=0.45)
+    bench_dict = {s: market98._ready(job) for s, job in _daily_jobs.items()}
+    global_forex = {}
+else:
+    bench_dict = preload_global_benchmarks()
+    global_forex = dict(analyze_forex_data())
+    _first_market = market98.snapshot(st.session_state)
 df_market = bench_dict.get("^TWII")
 df_futures_bench = bench_dict.get("WTX=F")
 df_tsm = bench_dict.get("TSM")
 df_sox = bench_dict.get("^SOX")
 df_spx = bench_dict.get("^GSPC")
-global_forex = dict(analyze_forex_data())
-_first_market = market98.snapshot(st.session_state)
 if _first_market["fx"]:
     _f = _first_market["fx"]
     global_forex.update(twd_rate=_f["price"], source=market98.view_meta(_f),
@@ -4368,7 +4556,9 @@ if "深空曜石" in curr_ui_theme:
     """, unsafe_allow_html=True)
 
 # ★ 自動更新置頂戰情焦點（免手動釘選）
-current_briefing = get_auto_market_briefing(df_market, df_sox, global_forex, _first_market)
+current_briefing = None
+if st.session_state.main_mode == "events":
+    current_briefing = get_auto_market_briefing(df_market, df_sox, global_forex, _first_market)
 
 # ----------------- V11.3 零捲動極簡頂欄・脈動條・兩層單手導航與系統中心 -----------------
 # USD ADR 與費半為日線背景，與台股盤中分開。
@@ -4406,7 +4596,8 @@ def _refresh_market(force=False, initial=None):
 _owns_market = (st.session_state.main_mode in ("daily_warroom_report", "live_watch") or
                 (st.session_state.main_mode == "mobile_chip_live" and
                  ((st.session_state.get("pf_open") and st.session_state.get("pf_table") is not None)
-                  or (not st.session_state.get("pf_open") and not st.session_state.get("c45_open")))))
+                  or (not st.session_state.get("pf_open") and not st.session_state.get("c45_open")
+                      and st.session_state.get("reader_view", "個股") in ("個股", "分時五檔", "自選股")))))
 if _owns_market:
     _refresh_market(initial=_first_market)
 else:
@@ -4530,29 +4721,32 @@ else:
 _primary_workspace = st.container(key="desk_workspace")
 # 單一美股與焦點外電抽屜（預設收合，釋放首屏空間且絕不巢狀 Expander）
 with st.expander("全球市場　美股夜盤與次日預測", expanded=False, key="market_panel_111", on_change="rerun") as market_panel:
-    # V11.7：外電標題等外來文字一律先跳脫，再套用 **粗體**，避免外部 HTML 混入頁面
-    _brief_html_body = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", _html.escape(str(current_briefing['content']))).replace(chr(10), "<br>")
-    _brief_title_safe = _html.escape(str(current_briefing['title']))
-    _brief_author_safe = _html.escape(str(current_briefing.get('author', '')))
-    _brief_time_safe = _html.escape(str(current_briefing.get('updated_at', '')))
-    st.markdown(
-        f"""
-        <div class="macro-alert-card">
-            <div style="margin-bottom:0.28rem;">
-                <b style="color:#FF4D4F; font-size:0.95rem;">{_brief_title_safe}</b>
+    if market_panel.open or not _fast_screen:
+        if current_briefing is None:
+            current_briefing = get_auto_market_briefing(df_market, df_sox, global_forex, _first_market)
+        # V11.7：外電標題等外來文字一律先跳脫，再套用 **粗體**，避免外部 HTML 混入頁面
+        _brief_html_body = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", _html.escape(str(current_briefing['content']))).replace(chr(10), "<br>")
+        _brief_title_safe = _html.escape(str(current_briefing['title']))
+        _brief_author_safe = _html.escape(str(current_briefing.get('author', '')))
+        _brief_time_safe = _html.escape(str(current_briefing.get('updated_at', '')))
+        st.markdown(
+            f"""
+            <div class="macro-alert-card">
+                <div style="margin-bottom:0.28rem;">
+                    <b style="color:#FF4D4F; font-size:0.95rem;">{_brief_title_safe}</b>
+                </div>
+                <div style="font-size:0.86rem; opacity:0.95;">{_brief_html_body}</div>
+                <div style="font-size:0.74rem; opacity:0.72; margin-top:0.35rem; text-align:right;">
+                    {_brief_author_safe} ｜ {_brief_time_safe}
+                </div>
             </div>
-            <div style="font-size:0.86rem; opacity:0.95;">{_brief_html_body}</div>
-            <div style="font-size:0.74rem; opacity:0.72; margin-top:0.35rem; text-align:right;">
-                {_brief_author_safe} ｜ {_brief_time_safe}
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-    if render_compact_weekly_radar_strip is not None:
-        render_compact_weekly_radar_strip()
-    if market_panel.open:
-        render_us_live_dashboard(use_expander=False)
+            """,
+            unsafe_allow_html=True,
+        )
+        if render_compact_weekly_radar_strip is not None:
+            render_compact_weekly_radar_strip()
+        if market_panel.open:
+            render_us_live_dashboard(use_expander=False)
 
 # 單一系統中心抽屜（整併原本 5 個獨立折疊盒，首屏潔淨如原生 App）
 with st.expander("系統設定　主題、備份與風控", expanded=False):
@@ -4669,6 +4863,10 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
         st.markdown("""
         > ⚠️ **最高安全與免責宣告**：本系統**純粹提供量化分析與紀律檢核建議，非投資建議**；全面遵守**「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」**原則，僅供現股零股（ROD 限價）波段研究參考，最終決策由使用者自行負責。
 
+        ### V11.12.0　亮白看盤
+        - 頁首直達外部風險站。行動籌碼室可直接切換個股、自選、分時、庫存、籌碼、財務和新聞。
+        - 點選日 K 讀懂當天走勢，展開多空對照與法人明細。庫存可比較持股表現與法人動向。
+
         ### V11.11.0 更新
         - 新增可逐點解讀的日 K、走勢、波浪、量價指標與轉折導航。行情快照和歷史日線各自標示時間。
         - 導覽與圖表適應手機寬度。遇到超出可視區的選項，可依提示左右滑動。
@@ -4761,7 +4959,7 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
         ### 📝 V11 更新日誌（2026/12/12 單檔扁平架構 × 艾略特波浪三維度）
         - 單檔扁平化 `mobile_chip_hub.py` 根除雲端部署缺檔錯誤，整合 **艾略特波浪三大鐵律 × 費波那契與修正波測距 × 均線／量能／MACD 三維度共振**。
 
-        ### 🌟 系統定位與 V11.11.0 核心架構（18 大主導覽介面・模組編號至 47）
+        ### 🌟 系統定位與 V11.12.0 核心架構（18 大主導覽介面・模組編號至 47）
         - **📡 即時域**：`📱 行動籌碼室`（預設首頁・含季線標籤與持股 ETF 配息行事曆）、`📺 大盤分時`、`📢 外電法說`
         - **⚡ 置頂直達**：`⚡ 一鍵戰報`（緊鄰即時置頂，1 鍵產出華爾街終盤＋54 時段 5 分鐘表＋2330/★8039 波浪三維度＋全自選股季線統計＋LINE 自動切篇）
         - **🔍 診斷域**：`🔬 十大指標×葛蘭碧`、`🇹🇼 台股診斷`、`🇺🇸 美股診斷`、`📊 ETF 專區`（含模組 46 配息行事曆）、`⚡ 台灣期貨`、`📈 美股期貨`
@@ -5656,6 +5854,8 @@ with _primary_workspace:
     # ================= 模式 13：📱 V11 行動即時籌碼決策室 (即時量價×盤口五檔×艾略特波浪三維度) =================
     elif st.session_state.main_mode == "mobile_chip_live":
         render_mobile_chip_hub_mode(
+            news_fn=fetch_stock_news,
+            local_news_fn=fetch_categorized_news,
             market_fn=_refresh_market,
             batch_fn=fetch_twse_realtime_batch,
             fetch_twse_realtime_fn=fetch_twse_realtime,
@@ -5750,3 +5950,16 @@ if hasattr(st, "fragment"):
     _auto_session_keep_alive_fragment()
 else:
     _render_keep_alive_heartbeat()
+
+
+# R4：首頁畫完後在背景預備共用的一鍵戰報資料包（只用 Yahoo 公開行情，不佔證交所 MIS 額度；
+# 5 分鐘快取、所有使用者共用）。每個工作階段每 5 分鐘最多送出一次，送出即返回，不影響畫面。
+if st.session_state.get("main_mode", "mobile_chip_live") == "mobile_chip_live":
+    _wr_last = st.session_state.get("_wr_prefetch_at", 0.0)
+    if time.monotonic() - _wr_last > 300:
+        st.session_state["_wr_prefetch_at"] = time.monotonic()
+        try:
+            from daily_warroom_report import prefetch_shared_bundle
+            prefetch_shared_bundle()
+        except Exception as _wr_exc:
+            logging.debug("warroom prefetch skipped: %s", _wr_exc)
