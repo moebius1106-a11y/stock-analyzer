@@ -11,7 +11,7 @@ from html import escape
 
 from desk_ui import motion
 
-REFRESH_REVISION = "11120-r8"
+REFRESH_REVISION = "11120-r81"
 
 SCORE_BANDS = [(40, "偏弱 <40", "dn"), (60, "中性 40–60", "warn"), (100, "偏強 ≥60", "up")]
 WEIGHTS = {"breadth": 0.35, "force": 0.25, "position": 0.25, "small": 0.15}
@@ -76,8 +76,19 @@ def _fmt(v, spec, missing="★待核對"):
     return missing if v is None else format(v, spec)
 
 
-def pulse_html(state, dash, *, minutes_since_open=None, dark=False):
+def with_header_index(dash, header_index):
+    """大盤統計缺加權指數時，用頁首的證交所即時資料補上價格與漲跌（沒有開高低，區間仍待核對）。"""
+    if _num(dash.get("twii_price")) or not header_index or not _num(header_index.get("price")):
+        return dash, ""
+    out = dict(dash)
+    out.update(twii_price=header_index["price"], twii_pct=header_index.get("pct"),
+               twii_chg=header_index.get("change"), twii_yclose=header_index.get("prev"))
+    return out, f"加權取自頁首即時資料（{header_index.get('source', '證交所')} {header_index.get('time', '')}）"
+
+
+def pulse_html(state, dash, *, minutes_since_open=None, dark=False, header_index=None):
     p = motion._palette(dark)
+    dash, header_note = with_header_index(dash, header_index)
     lv = lambda slot, text: motion.live_value(state, "pl_" + slot, text)
     sc, comp = score(dash)
     # ---- 分數卡 ----
@@ -183,7 +194,9 @@ def pulse_html(state, dash, *, minutes_since_open=None, dark=False):
 
     phase = escape(str(dash.get("market_phase", "")))
     stamp = escape(str(dash.get("data_time", "")))
-    foot = f'<div class="pl-foot">資料來源：證交所 MIS 大盤統計 · 資料時間 {stamp} · {phase} · 每 15 秒檢查更新</div>'
+    notes = "".join(f" · {escape(n)}" for n in (dash.get("stale_note"), header_note) if n)
+    foot = (f'<div class="pl-foot">資料來源：證交所 MIS 大盤統計 · 資料時間 {stamp} · {phase}{notes}'
+            ' · 每 15 秒檢查更新</div>')
     css = (
         "<style>"
         f".pl{{color:{p['ink']};font-variant-numeric:tabular-nums;margin:6px 0 12px}}"

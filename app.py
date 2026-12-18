@@ -48,7 +48,7 @@ def _align_release():
     with _release_lock():
         for name in ("desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r8":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r81":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -1785,6 +1785,15 @@ def fetch_twse_market_dashboard():
     except Exception:
         pass
 
+    # R8.1：指數請求被流量閘門暫緩或失敗時，沿用最近一次成功資料（盤中 90 秒內、收盤後沿用當日定格），並標示沿用時間。
+    _m98 = __import__("market_live")
+    _idx_ok = result["twii_price"] > 0 and bool(result["trade_date_ymd"])
+    _idx_kept = _m98.keep_dash("idx", result, _idx_ok)
+    if _idx_kept:
+        d_str = str(result["trade_date_ymd"])
+        t_str = str(result["data_time"])[11:19]
+        result["stale_note"] = f"沿用 {_idx_kept} 指數"
+
     # 2. 連線證交所官方大盤即時委買委賣與成交統計檔 (mis_ohlc_TSE.txt，盤中每5秒更新、收盤保留當日定格值)
     try:
         ohlc_url = "https://mis.twse.com.tw/stock/data/mis_ohlc_TSE.txt"
@@ -1837,6 +1846,13 @@ def fetch_twse_market_dashboard():
                     result["trade_date_ymd"] = d_str
     except Exception:
         pass
+
+    _ohlc_kept = _m98.keep_dash("ohlc", result, result["bid_lots"] is not None)
+    if _ohlc_kept:
+        if result["turnover_billion"] <= 0 and result["intraday_turnover_billion"]:
+            result["turnover_billion"] = result["intraday_turnover_billion"]
+        result["stale_note"] = (result.get("stale_note", "") + "、委買委賣" if result.get("stale_note")
+                                else f"沿用 {_ohlc_kept} 委買委賣")
 
     # 判斷是否處於收盤/盤後時段 (13:30 以後，或當日非開盤時間)
     now_tpe = datetime.now(TAIPEI_TZ)
@@ -5039,7 +5055,9 @@ with _primary_workspace:
                 unsafe_allow_html=True)
             st.markdown(_pulse.pulse_html(st.session_state, fetch_twse_market_dashboard(),
                                           minutes_since_open=_now.hour * 60 + _now.minute - 540,
-                                          dark="深空曜石" in curr_ui_theme), unsafe_allow_html=True)
+                                          dark="深空曜石" in curr_ui_theme,
+                                          header_index=st.session_state.get("market98_index")),
+                        unsafe_allow_html=True)
         _market_pulse()
 
         st.markdown("#### 完整統計數字")

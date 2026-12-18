@@ -20,7 +20,7 @@ INDEX = MIS + "getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0"
 TREND = MIS + "getChartOhlcStatis.jsp?ex=tse&ch=t00.tw&it=t"
 YAHOO = "https://{}/v8/finance/chart/TWD=X?range=1d&interval=5m"
 FX_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
-REFRESH_REVISION = "11120-r8"
+REFRESH_REVISION = "11120-r81"
 mis_sessions = local()
 MIS_HOST = "mis.twse.com.tw"
 
@@ -542,6 +542,41 @@ def snapshot(session, refresh=False, *, budget=2.5):
     return out
 
 
+# R8.1：大盤統計的最近一次成功資料（常駐模組，跨重跑與使用者共用）。
+DASH_IDX_KEYS = ("twii_price", "twii_yclose", "twii_chg", "twii_pct", "twii_open", "twii_high", "twii_low",
+                 "ex_fin_price", "ex_fin_chg", "ex_fin_pct", "otc_price", "otc_chg", "otc_pct",
+                 "turnover_billion", "trade_lots", "trade_orders", "trade_date_ymd", "data_time")
+DASH_OHLC_KEYS = ("intraday_turnover_billion", "bid_orders", "ask_orders", "trade_orders", "bid_lots",
+                  "ask_lots", "trade_lots", "avg_bid_lots", "avg_ask_lots")
+DASH_LAST = {}
+DASH_INTRADAY_MAX_AGE = 90.0
+
+
+def keep_dash(kind, result, ok, now_mono=None):
+    """成功時記下這組欄位；失敗時沿用最近一次成功的資料。
+
+    盤中只沿用 90 秒內的資料；最近一筆指數時間已在 13:30 以後（收盤定格）則沿用到下一次成功。
+    沿用時回傳該筆的資料時間字串，否則回傳空字串。不會捏造任何數字。
+    """
+    from time import monotonic
+    now_mono = monotonic() if now_mono is None else now_mono
+    keys = DASH_IDX_KEYS if kind == "idx" else DASH_OHLC_KEYS
+    if ok:
+        DASH_LAST[kind] = (now_mono, {k: result.get(k) for k in keys})
+        return ""
+    rec = DASH_LAST.get(kind)
+    if not rec:
+        return ""
+    stamp = str(DASH_LAST.get("idx", (0, {}))[1].get("data_time") or "")
+    closed = len(stamp) >= 19 and stamp[11:19] >= "13:30:00"
+    if now_mono - rec[0] > DASH_INTRADAY_MAX_AGE and not closed:
+        return ""
+    for k in keys:
+        if rec[1].get(k) not in (None, 0, 0.0, ""):
+            result[k] = rec[1][k]
+    return stamp[11:19] if stamp else "最近一次"
+
+
 def dash_fields(snap):
     idx = snap["index"]
     return {"twii_price": idx["price"] if idx else None, "twii_pct": idx["pct"] if idx else None,
@@ -588,7 +623,7 @@ def header_html(snap, tsm="", sox="", state=None):
             label = (f'{escape(idx["source"])} · {escape(idx["day"][5:])} {clock_html} · {escape(idx["status"])}'
                      + motion.fresh_mark(t_prev, t_phase))
     head = (f'<div class="v113-topbar"><div class="v113-brand">'
-            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R8</span>'
+            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R8.1</span>'
             f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div>'
             '<a class="rd-link" href="https://stocks-two-omega.vercel.app/?openExternalBrowser=1" '
             'target="_blank" rel="noopener noreferrer" aria-label="外部風險站，另開分頁">外部風險站 '
