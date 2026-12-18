@@ -46,9 +46,9 @@ def _align_release():
     """A running Cloud process can retain imports across a source update."""
     import importlib
     with _release_lock():
-        for name in ("desk_ui.motion", "desk_ui.guide", "market_live", "mobile_chip_hub", "daily_warroom_report"):
+        for name in ("desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r7":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r8":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -5028,7 +5028,21 @@ with _primary_workspace:
             market98.market_chart(_refresh_market(), dark="深空曜石" in str(user_memory.get("ui_theme","")))
         _live_chart()
 
-        st.markdown("### 📊 大盤即時委買委賣與漲跌家數統計")
+        # ★ R8 盤勢脈動：每一格回答一個看盤問題，每 15 秒（與大盤統計快取同步）更新，數字變動時滾動閃色
+        @st.fragment(run_every=15)
+        def _market_pulse():
+            from desk_ui import pulse as _pulse
+            _now = datetime.now(TAIPEI_TZ)
+            st.markdown(
+                '<div style="font-size:1.15rem;font-weight:800;margin:14px 0 2px">盤勢脈動　'
+                '<span style="font-size:.82rem;font-weight:500;opacity:.75">一眼看懂現在的盤面</span></div>',
+                unsafe_allow_html=True)
+            st.markdown(_pulse.pulse_html(st.session_state, fetch_twse_market_dashboard(),
+                                          minutes_since_open=_now.hour * 60 + _now.minute - 540,
+                                          dark="深空曜石" in curr_ui_theme), unsafe_allow_html=True)
+        _market_pulse()
+
+        st.markdown("#### 完整統計數字")
         st.caption(f"📡 證交所數據同步狀態：**{dash.get('market_phase', '即時同步')}** ｜ 資料時間：`{dash['data_time']}`")
 
         tw_cls = "tw-up" if dash["twii_chg"] > 0 else ("tw-down" if dash["twii_chg"] < 0 else "tw-flat")
