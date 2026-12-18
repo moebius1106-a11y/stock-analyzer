@@ -46,9 +46,9 @@ def _align_release():
     """A running Cloud process can retain imports across a source update."""
     import importlib
     with _release_lock():
-        for name in ("market_live", "mobile_chip_hub", "daily_warroom_report"):
+        for name in ("desk_ui.motion", "market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r4":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r5":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -4580,13 +4580,15 @@ if df_tsm is not None and len(df_tsm) >= 2:
 
 from desk_ui import install as _install_desk
 _install_desk()
+from desk_ui import motion as _motion
+st.markdown(_motion.motion_css("深空曜石" in curr_ui_theme), unsafe_allow_html=True)
 _market_top = st.empty()
 _market_strip = st.empty()
 
 
 def _refresh_market(force=False, initial=None):
     data = initial or market98.snapshot(st.session_state, refresh=force)
-    head, strip = market98.header_html(data, _tsm_pill, _us_pill)
+    head, strip = market98.header_html(data, _tsm_pill, _us_pill, state=st.session_state)
     _market_top.markdown(head, unsafe_allow_html=True)
     _market_strip.markdown(strip, unsafe_allow_html=True)
     return data

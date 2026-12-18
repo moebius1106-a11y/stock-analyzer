@@ -69,6 +69,12 @@ export default function({parentElement:root,data:d}){
  '<div class="step">'+btn('step',-1,'‹ 前一筆')+'<button type="button" class="reset" data-step="0">回到最新</button>'+btn('step',1,'後一筆 ›')+'</div></div></div>'+
  '<div class="below"><span>'+esc(d.note)+'　·　'+esc(d.feed||'點選圖中任一交易日')+'</span><span class="extra"></span></div>';
  if(previous)previous.replaceWith(host);else root.appendChild(host);
+ // R5：價格改變時由舊價平滑補間到新價（約 0.5 秒）；減少動態效果時直接顯示新價。
+ if(changed&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+  const qb=host.querySelector('.quote b'),from=prevPrice,t0=performance.now(),dur=520,ease=t=>1-Math.pow(1-t,3);
+  const tick=now=>{if(!qb||!qb.isConnected)return;const k=Math.min(1,(now-t0)/dur);qb.textContent=fmt(k<1?from+(q-from)*ease(k):q);if(k<1)requestAnimationFrame(tick);};
+  if(qb){qb.textContent=fmt(from);requestAnimationFrame(tick);}
+ }
  const $=q=>host.querySelector(q), plot=$('.plot');
  const points=()=>pivots.filter(p=>p.i>=Math.max(0,N-s.count));
  let width=0,layout,raf=0,force=!same;

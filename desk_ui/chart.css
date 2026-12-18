@@ -91,6 +91,11 @@ button,select,.step button{min-height:44px}.picks{gap:1px}.picks button,.picks s
 .reveal{animation:new-view .17s ease-out}
 .changed b{animation:quote-in .32s ease-out}
 }
+.quote b{position:relative;isolation:isolate}
+.quote.changed b::before{content:"";position:absolute;inset:-2px -7px;border-radius:8px;z-index:-1;opacity:0;pointer-events:none;animation:quote-glow 1.2s ease-out}
+.quote.changed.rise b::before{background:color-mix(in srgb,var(--red) 22%,transparent)}
+.quote.changed.fall b::before{background:color-mix(in srgb,var(--green) 22%,transparent)}
+@keyframes quote-glow{0%,15%{opacity:1}to{opacity:0}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 .tw.day{--paper:#fff;--edge:#d8e4f2;--ink:#102b49;--hint:#506783;--cyan:#1060bf;--red:#be243f;--green:#027252;--gold:#975100;--blue:#215cce;border-color:var(--edge);box-shadow:0 5px 18px #1c50920a;color-scheme:light}
 .day .top{background:linear-gradient(115deg,#fff 35%,#f1f7ff)}

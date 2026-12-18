@@ -20,7 +20,7 @@ INDEX = MIS + "getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0"
 TREND = MIS + "getChartOhlcStatis.jsp?ex=tse&ch=t00.tw&it=t"
 YAHOO = "https://{}/v8/finance/chart/TWD=X?range=1d&interval=5m"
 FX_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
-REFRESH_REVISION = "11120-r4"
+REFRESH_REVISION = "11120-r5"
 mis_sessions = local()
 MIS_HOST = "mis.twse.com.tw"
 
@@ -572,13 +572,23 @@ def view_meta(q):
     return f"{q['source']} · {q['day'][5:]} {q['time']} · {q['status']}" if q else "來源未回應"
 
 
-def header_html(snap, tsm="", sox=""):
+def header_html(snap, tsm="", sox="", state=None):
+    """頁首。傳入 state（session_state）時啟用 R5 動態：時間與指數數字滾動、漲跌閃色、已更新小勾。"""
     idx, fx = snap["index"], snap["fx"]
     active = idx and idx["status"] == "盤中"
     dot = "v113-pulse-dot" if active else "v113-pulse-dot v113-idle"
-    label = view_meta(idx) if idx else "行情★待核對"
+    label = escape(view_meta(idx)) if idx else "行情★待核對"
+    motion = None
+    if state is not None:
+        from desk_ui import motion
+        if idx:
+            t_prev, t_phase = motion.step(state, "hdr_time", f'{idx["day"]} {idx["time"]}')
+            same_day = t_prev is not None and t_prev[:10] == idx["day"]
+            clock_html = motion.roll(t_prev[11:] if same_day else None, idx["time"], t_phase, "up")
+            label = (f'{escape(idx["source"])} · {escape(idx["day"][5:])} {clock_html} · {escape(idx["status"])}'
+                     + motion.fresh_mark(t_prev, t_phase))
     head = (f'<div class="v113-topbar"><div class="v113-brand">'
-            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R4</span>'
+            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R5</span>'
             f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div>'
             '<a class="rd-link" href="https://stocks-two-omega.vercel.app/?openExternalBrowser=1" '
             'target="_blank" rel="noopener noreferrer" aria-label="外部風險站，另開分頁">外部風險站 '
@@ -586,9 +596,17 @@ def header_html(snap, tsm="", sox=""):
     tw = "加權 ★待核對"
     if idx:
         css = "tw-up" if idx["pct"] > 0 else ("tw-down" if idx["pct"] < 0 else "tw-flat")
-        tw = (f'加權 <b class="{css}">{idx["price"]:,.2f}　{idx["pct"]:+.2f}%</b>'
+        price_s, pct_s = f'{idx["price"]:,.2f}', f'{idx["pct"]:+.2f}%'
+        if motion is not None:
+            price_s = motion.live_value(state, "hdr_px", price_s)
+            p_prev, p_phase = motion.step(state, "hdr_pct", pct_s)
+            pct_s = motion.roll(p_prev, pct_s, p_phase)
+        tw = (f'加權 <b class="{css}">{price_s}　{pct_s}</b>'
               f' <small>昨收 {idx["prev"]:,.2f}</small>')
-    rate = (f'美元兌台幣 <b>{fx["price"]:.3f}</b> <small>{view_meta(fx)}</small>'
+    fx_s = f'{fx["price"]:.3f}' if fx else ""
+    if fx and motion is not None:
+        fx_s = motion.live_value(state, "hdr_fx", fx_s)
+    rate = (f'美元兌台幣 <b>{fx_s}</b> <small>{view_meta(fx)}</small>'
             if fx else "美元兌台幣 ★待核對")
     items = [f'<span class="v113-ticker-item">{part}</span>' for part in (tw, rate)]
     if tsm:

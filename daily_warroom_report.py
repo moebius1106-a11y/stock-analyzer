@@ -1222,6 +1222,7 @@ def build_warroom_report_parts(
         "session_phase": session_phase,
         "light_tag": light_tag,
         "cash_band": cash_band,
+        "vix_px": vix_px,
         "tw_base": tw_base,
         "tw_base_pct": tw_base_pct,
         "open_up_prob": open_up_prob,
@@ -1305,7 +1306,7 @@ def render_daily_warroom_report_mode(
         _finish_report()
 
 
-REFRESH_REVISION = "11120-r4"
+REFRESH_REVISION = "11120-r5"
 
 
 @st.cache_resource(show_spinner=False)
@@ -1504,6 +1505,11 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
     momentum = (f"跨市動能 {bundle['lead_bias_pct']:+.2f}% · 非大盤漲跌"
                 if built["model_ready"] else "需核對費半、TSM 與那指期")
 
+    from desk_ui import motion as live_motion
+    st.markdown(live_motion.done_chip(
+        st.session_state, "wr_done", (bundle.get("generated_at"), bundle.get("live_at")),
+        f"戰報已更新 · {bundle.get('generated_at') or '★待核對'}",
+        dark=_is_dark_mode()), unsafe_allow_html=True)
     st.markdown(
         f"""
         <div class="wr-hero">
@@ -1541,6 +1547,8 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
         """,
         unsafe_allow_html=True,
     )
+    st.markdown(live_motion.vix_gauge_html(st.session_state, built.get("vix_px"), built["light_tag"],
+                                           dark=_is_dark_mode()), unsafe_allow_html=True)
 
     for idx, part_txt in enumerate(parts, 1):
         char_len = len(part_txt)

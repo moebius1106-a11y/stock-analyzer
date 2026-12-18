@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r4"
+REFRESH_REVISION = "11120-r5"
 
 
 def _refresh_ticks_if_due(
@@ -1946,6 +1946,9 @@ def _render_watchlist_cards(watchlist: list[dict], selected_code: str, key_prefi
             tcls = "warn" if any(k in tg for k in ("防守", "警戒", "禁加碼", "跌破季線")) else ("bull" if any(k in tg for k in ("站穩", "多頭", "站上季線", "+")) else "")
             tags_html += f'<span class="v11-tag {tcls}">{escape(str(tg))}</span>'
 
+        if px_s != "★待核對":
+            from desk_ui import motion as live_motion
+            px_s = live_motion.live_value(st.session_state, f"wl_{key_prefix}_{c}", px_s)
         st.markdown(
             f'<div class="v11-wl-card {"active" if c == selected_code else ""}">'
             f'  <div class="v11-wl-left">'
@@ -3352,10 +3355,10 @@ def render_mobile_chip_hub_mode(
         # 官方三大法人簡潔列
         inst_rec = t86_map.get(sel_code) if yf_tk.endswith(".TW") else None
         if inst_rec:
-            st.caption(
-                f"🏦 證交所三大法人（{t86_date}）：外陸資 {inst_rec['foreign_lots']:+,.3f} 張 ｜ "
-                f"投信 {inst_rec['trust_lots']:+,.3f} 張 ｜ 自營商 {inst_rec['dealer_lots']:+,.3f} 張 ｜ 合計 {inst_rec['total_lots']:+,.3f} 張"
-            )
+            from desk_ui import motion as live_motion
+            st.markdown(live_motion.institutional_html(st.session_state, f"inst_{sel_code}", inst_rec,
+                                                       str(t86_date), dark=_is_dark_theme()),
+                        unsafe_allow_html=True)
         else:
             st.caption(f"🏦 證交所三大法人（{t86_date}）：★待核對（上櫃／ETF 或非營業日）")
 
