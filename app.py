@@ -46,9 +46,9 @@ def _align_release():
     """A running Cloud process can retain imports across a source update."""
     import importlib
     with _release_lock():
-        for name in ("desk_ui.motion", "market_live", "mobile_chip_hub", "daily_warroom_report"):
+        for name in ("desk_ui.motion", "desk_ui.guide", "market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r6":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r7":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -4718,6 +4718,25 @@ else:
                         key=f"m_nav_{_mkey}",
                     ):
                         st.session_state.main_mode = _mkey
+                        st.rerun()
+
+# ★ R7 看盤 SOP：每頁一條 6 步驟進度列（新手多一行「這頁先看什麼」），以及可展開的捲動式導覽
+from desk_ui import guide as _guide
+_sop_dark = "深空曜石" in curr_ui_theme
+st.session_state.setdefault("sop_novice", True)
+st.markdown(_guide.stepper_html(st.session_state.main_mode, novice=st.session_state["sop_novice"], dark=_sop_dark),
+            unsafe_allow_html=True)
+with st.expander("看盤 SOP　新手從這裡開始：六個步驟由淺入深", expanded=False, key="sop_guide_panel",
+                 on_change="rerun") as _sop_panel:
+    if _sop_panel.open:
+        st.toggle("顯示新手提示（老手可關閉，只保留進度列）", key="sop_novice")
+        st.markdown(_guide.guide_html(_sop_dark), unsafe_allow_html=True)
+        # 逐列排三顆，手機折行時仍維持 1→6 的順序
+        for _row in range(0, len(_guide.STEPS), 3):
+            for _col, (_i, _s) in zip(st.columns(3), list(enumerate(_guide.STEPS))[_row:_row + 3]):
+                with _col:
+                    if st.button(f"{_i + 1}. {_s['go']}", key=f"sop_go_{_s['key']}", use_container_width=True):
+                        st.session_state.main_mode = _s["mode"]
                         st.rerun()
 
 _primary_workspace = st.container(key="desk_workspace")

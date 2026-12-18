@@ -1324,7 +1324,7 @@ def render_daily_warroom_report_mode(
         _finish_report()
 
 
-REFRESH_REVISION = "11120-r6"
+REFRESH_REVISION = "11120-r7"
 FILL_TRIES = 3
 FILL_EVERY = 4
 
