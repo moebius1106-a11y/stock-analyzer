@@ -20,7 +20,7 @@ INDEX = MIS + "getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0"
 TREND = MIS + "getChartOhlcStatis.jsp?ex=tse&ch=t00.tw&it=t"
 YAHOO = "https://{}/v8/finance/chart/TWD=X?range=1d&interval=5m"
 FX_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
-REFRESH_REVISION = "11120-r5"
+REFRESH_REVISION = "11120-r51"
 mis_sessions = local()
 MIS_HOST = "mis.twse.com.tw"
 
@@ -588,7 +588,7 @@ def header_html(snap, tsm="", sox="", state=None):
             label = (f'{escape(idx["source"])} · {escape(idx["day"][5:])} {clock_html} · {escape(idx["status"])}'
                      + motion.fresh_mark(t_prev, t_phase))
     head = (f'<div class="v113-topbar"><div class="v113-brand">'
-            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R5</span>'
+            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R5.1</span>'
             f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div>'
             '<a class="rd-link" href="https://stocks-two-omega.vercel.app/?openExternalBrowser=1" '
             'target="_blank" rel="noopener noreferrer" aria-label="外部風險站，另開分頁">外部風險站 '
@@ -723,8 +723,13 @@ def market_chart(snap, *, label=None, pct=None, series_key=None, key="market", d
     st.caption(note + "滑動或指向曲線查看時間與漲跌幅。")
 
 
-def breadth_html(rows, idx, dark=False):
-    """A visual watchlist, not a proxy for the whole market."""
+def breadth_html(rows, idx, dark=False, state=None, show_tiles=True):
+    """A visual watchlist, not a proxy for the whole market.
+
+    R5.1：傳入 state 時，漲跌幅變動會滾動並閃色，漲平跌比例條平滑伸縮，磚塊首次出現時依序淡入。"""
+    motion = None
+    if state is not None:
+        from desk_ui import motion
     active = [r for r in rows if r.get("live") and not r.get("restricted")]
     if not active:
         return ""
@@ -736,13 +741,23 @@ def breadth_html(rows, idx, dark=False):
     up, down, neutral = ("#FA858D","#54DAB2","#D0DBEA") if dark else ("#B32336","#007558","#4A5D77")
     backdrop = "#142238" if dark else "#FFFFFF"
     tiles = []
-    for r in active:
+    for i, r in enumerate(active):
         v = r["chg_pct"]
         rgb, color = ("220,50,70",up) if v>0 else (("0,156,108",down) if v<0 else ("118,138,158",neutral))
         alpha = .055 + min(.19,abs(v)*.02)
-        tiles.append(f'<div style="background:rgba({rgb},{alpha});color:{color}">'
+        pct_s = f"{v:+.2f}%"
+        cls, delay = "", ""
+        if motion is not None:
+            pct_s = motion.live_value(state, f'br_{r["code"]}', pct_s)
+            cls, delay = ' class="lm-in"', f"animation-delay:{min(i * 18, 540)}ms;"
+        tiles.append(f'<div{cls} style="{delay}background:rgba({rgb},{alpha});color:{color}">'
                      f'<small>{escape(str(r["code"]))} {escape(str(r.get("name","")))}</small>'
-                     f'<b>{v:+.2f}%</b><span>{r["close"]:,.2f} · {escape(str(r["src"])[-8:])}</span></div>')
+                     f'<b>{pct_s}</b><span>{r["close"]:,.2f} · {escape(str(r["src"])[-8:])}</span></div>')
+    counts = {"total": str(total), "rise": str(rise), "flat": str(flat), "fall": str(fall)}
+    if motion is not None:
+        for k in counts:
+            prev, phase = motion.step(state, f"br_n_{k}", counts[k])
+            counts[k] = motion.roll(prev, counts[k], phase)
     faster = (f'　強於加權 {sum(r["chg_pct"] > idx["pct"] for r in active)} 檔'
               if idx and idx["usable"] else "")
     return f"""<style>
@@ -753,7 +768,10 @@ font-variant-numeric:tabular-nums;font-size:.84rem}}
 .tiles98>div{{border-radius:7px;padding:8px;min-width:0}}
 .tiles98 :is(b,span,small){{display:block;line-height:1.5;overflow-wrap:anywhere}}
 .tiles98 b{{font-size:1.05rem}}.tiles98 :is(span,small){{color:{neutral};font-size:.73rem}}
-</style><div class="b98" role="region" aria-label="自選股漲跌分布"><strong>成交 {total} 檔</strong>　
-<span style="color:{up}">漲 {rise}</span>　平 {flat}　<span style="color:{down}">跌 {fall}</span>{faster}
+.b98 .bar98 i{{transition:flex-grow .6s cubic-bezier(.23,1,.32,1)}}
+.b98.s98{{margin-bottom:12px}}.b98.s98 .bar98{{margin-bottom:2px}}
+@media (prefers-reduced-motion:reduce){{.b98 .bar98 i{{transition:none}}}}
+</style><div class="b98{'' if show_tiles else ' s98'}" role="region" aria-label="自選股漲跌分布"><strong>成交 {counts['total']} 檔</strong>　
+<span style="color:{up}">漲 {counts['rise']}</span>　平 {counts['flat']}　<span style="color:{down}">跌 {counts['fall']}</span>{faster}
 <div class="bar98"><i style="flex:{rise};background:{up}"></i><i style="flex:{flat};background:#90A1B5"></i>
-<i style="flex:{fall};background:{down}"></i></div><div class="tiles98">{''.join(tiles)}</div></div>"""
+<i style="flex:{fall};background:{down}"></i></div>{f'<div class="tiles98">{"".join(tiles)}</div>' if show_tiles else ''}</div>"""

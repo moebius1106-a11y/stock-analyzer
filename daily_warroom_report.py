@@ -1293,6 +1293,25 @@ def render_daily_warroom_report_mode(
         return _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
                                    fetch_twse_dashboard_fn, market_fn)
     pending = _refresh_report()
+    if pending is None and st.session_state.pop("wr_fill_need", False):
+        symbols = tuple(s[1] for s in specs if s[0] not in RESTRICTED_CODES)
+
+        @st.fragment(run_every=FILL_EVERY)
+        def _fill_report():
+            # 第一次只記時間；約 4 秒後清掉這組代號的報價快取並重畫，批次只補查缺少的代號。
+            import time as _time
+            fs = st.session_state.setdefault("wr_fill", {"tries": 0, "armed": 0.0})
+            now = _time.monotonic()
+            if not fs["armed"]:
+                fs["armed"] = now
+                return
+            if now - fs["armed"] < FILL_EVERY - 0.5:
+                return
+            fs["tries"] += 1
+            fs["armed"] = 0.0
+            _cached_live_quotes.clear(fetch_live_batch_fn, symbols)
+            st.rerun()
+        _fill_report()
     if pending is not None:
         # This lightweight timer only watches the initial load. It never
         # polls a data provider. A full rerun removes it once the cache is ready.
@@ -1306,7 +1325,36 @@ def render_daily_warroom_report_mode(
         _finish_report()
 
 
-REFRESH_REVISION = "11120-r5"
+REFRESH_REVISION = "11120-r51"
+FILL_TRIES = 3
+FILL_EVERY = 4
+
+
+def _prev_phase(slot, value):
+    """回傳 (上一筆, 目前值, 相位)，給 motion.roll 使用。"""
+    from desk_ui import motion as live_motion
+    prev, phase = live_motion.step(st.session_state, slot, value)
+    return prev, value, phase
+
+
+def fill_progress_html(state, got: int, total: int, attempt: int, dark: bool = False) -> str:
+    """R5.1：證交所補齊進度。進度條以 transform 伸縮（重畫時平滑過渡），數字滾動。"""
+    from desk_ui import motion as live_motion
+    ink, hint, track, run = (("#e6eefb", "#9fb3cc", "#1b2a40", "#69e8d6") if dark
+                             else ("#102b49", "#506783", "#e3ebf5", "#1060bf"))
+    total = max(int(total), 1)
+    got = max(0, min(int(got), total))
+    ratio = got / total
+    got_html = live_motion.roll(*_prev_phase("fill_got", str(got)))
+    return (f'<div role="progressbar" aria-valuemin="0" aria-valuemax="{total}" aria-valuenow="{got}" '
+            f'aria-label="證交所報價補齊 {got}/{total} 檔" style="margin:6px 0 12px;color:{ink};font-size:.88rem;'
+            'font-variant-numeric:tabular-nums">'
+            f'<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">'
+            f'<span>證交所報價補齊中　{got_html} / {total} 檔</span>'
+            f'<small style="color:{hint}">為避免超過證交所頻率上限分批查詢 · 第 {attempt} 輪</small></div>'
+            f'<div style="height:6px;border-radius:3px;background:{track};overflow:hidden;margin-top:6px">'
+            f'<i class="lm-fill" style="display:block;height:100%;background:{run};transform-origin:left center;'
+            f'transform:scaleX({ratio:.4f})"></i></div></div>')
 
 
 @st.cache_resource(show_spinner=False)
@@ -1416,8 +1464,8 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
     job = warroom_bundle_job(specs)
     with st.spinner(f"⚡ 正在同步華爾街終盤、台股基準、波浪三維度與全 {n_total} 檔自選股即時報價..."):
         quotes, live_at, link = {}, "★待核對", {}
+        syms = tuple(s[1] for s in specs if s[0] not in RESTRICTED_CODES)
         if fetch_live_batch_fn is not None:
-            syms = tuple(s[1] for s in specs if s[0] not in RESTRICTED_CODES)
             quotes, live_at, link = _cached_live_quotes(fetch_live_batch_fn, syms)
         wait(job._jobs(), timeout=0.35)
         background = job.result() if job.done() and job.exception() is None else None
@@ -1438,7 +1486,7 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
                     unsafe_allow_html=True)
             if market_fn:
                 market.market_chart(snap, key="report", dark=_is_dark_mode())
-            tiles = market.breadth_html(rows, snap["index"], _is_dark_mode())
+            tiles = market.breadth_html(rows, snap["index"], _is_dark_mode(), state=st.session_state)
             if tiles:
                 st.markdown(tiles, unsafe_allow_html=True)
             return job if not job.done() or job.exception() is None else None
@@ -1456,14 +1504,26 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
                 if all(isinstance(q, dict) and re.fullmatch(r"\d{8}", str(q.get("date_str","")))
                        and str(q["date_str"]) < today for q in quotes.values()):
                     bundle["live_at"] = f"{live_at} 收到 {len(quotes)} 檔歷史報價，尚無今日成交"
-            if link.get("failed_batches"):
-                st.warning(f"證交所 {link['failed_batches']} 批未完整取得。只列已核對成交，其餘分開標示。")
             bundle["link"] = link
             try:
                 gate = market.MIS_GATE.state()
             except Exception:
                 gate = {}
-            if gate.get("cooling"):
+            fill = st.session_state.setdefault("wr_fill", {"tries": 0, "armed": 0.0})
+            deferred = int(link.get("deferred_batches") or 0)
+            filling = bool(deferred and not gate.get("cooling") and fill["tries"] < FILL_TRIES)
+            if filling:
+                # R5.1：批次被流量閘門暫緩（非證交所拒絕），自動補查並顯示進度。
+                st.session_state["wr_fill_need"] = True
+                st.markdown(fill_progress_html(st.session_state, valid, len(syms), fill["tries"] + 1,
+                                               _is_dark_mode()), unsafe_allow_html=True)
+            elif link.get("failed_batches"):
+                st.warning(f"證交所 {link['failed_batches']} 批未完整取得。只列已核對成交，其餘分開標示。")
+            if not deferred:
+                st.session_state["wr_fill"] = {"tries": 0, "armed": 0.0}
+            if filling:
+                pass                    # 補齊中只顯示進度條，不同時顯示「未取得」警告
+            elif gate.get("cooling"):
                 st.warning(f"證交所限流冷卻中（約 {int(gate.get('cool_left', 0))} 秒後自動重試）。"
                            "冷卻期間沿用最近一筆報價並標示成交時間，其餘為日線收盤。")
             elif link.get("ok") is False:
@@ -1494,7 +1554,11 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
                 f"▼ 跌破季線 {ma60_stat['below']} 檔"
                 + (f" · ⚪ 待核對 {ma60_stat['unknown']} 檔" if ma60_stat["unknown"] else "")
             )
-        tiles = market.breadth_html(bundle["watchlist_67"], snap["index"], _is_dark_mode())
+        summary = market.breadth_html(bundle["watchlist_67"], snap["index"], _is_dark_mode(),
+                                      state=st.session_state, show_tiles=False)
+        if summary:
+            st.markdown(summary, unsafe_allow_html=True)
+        tiles = market.breadth_html(bundle["watchlist_67"], snap["index"], _is_dark_mode(), state=st.session_state)
         if tiles:
             with st.expander(f"自選股漲跌分布　{built['counts']['live']} 檔當日成交", expanded=False):
                 st.caption("依漲跌幅排序，格內為成交價與最後成交時間。日線、隔離與缺報價者均未計入。")
@@ -1506,6 +1570,8 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
                 if built["model_ready"] else "需核對費半、TSM 與那指期")
 
     from desk_ui import motion as live_motion
+    kpi_live = live_motion.roll(*_prev_phase("kpi_live", str(built['counts']['live'])))
+    kpi_daily = live_motion.roll(*_prev_phase("kpi_daily", str(built['counts']['daily'])))
     st.markdown(live_motion.done_chip(
         st.session_state, "wr_done", (bundle.get("generated_at"), bundle.get("live_at")),
         f"戰報已更新 · {bundle.get('generated_at') or '★待核對'}",
@@ -1540,7 +1606,7 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
             </div>
             <div class="wr-kpi">
                 <div class="wr-kpi-lbl">全 {built['total_67_cnt']} 檔價格來源</div>
-                <div class="wr-kpi-val">當日成交 {built['counts']['live']}｜日線 {built['counts']['daily']}</div>
+                <div class="wr-kpi-val">當日成交 {kpi_live}｜日線 {kpi_daily}</div>
                 <div class="wr-kpi-sub">待核對 {built['counts']['pending']}｜隔離 {built['counts']['restricted']}｜報價 {escape_txt(bundle.get('live_at') or '★待核對')}</div>
             </div>
         </div>

@@ -48,7 +48,7 @@ def _align_release():
     with _release_lock():
         for name in ("desk_ui.motion", "market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r5":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r51":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -1532,6 +1532,7 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
         ordered = [t for t in ordered if t not in out]
     requested = list(ordered)
     failed = 0
+    deferred = 0
     issue = "回應內容待核對"
     headers = dict(globals().get("TWSE_MIS_HEADERS") or {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
     headers["Cache-Control"] = "no-cache"
@@ -1591,6 +1592,9 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
         if transport_errors == 2 or not isinstance(data, dict):
             issue = problem
             failed += 1
+            if "額度" in str(problem):
+                # R5.1：流量閘門暫緩送出（非證交所拒絕），下一輪可直接補查。
+                deferred += 1
             continue
         rows = data.get("msgArray")
         if not isinstance(rows, list) or not rows or data.get("rtcode","0000") != "0000":
@@ -1627,7 +1631,7 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
     worker = globals().setdefault("_batch_local98", local())
     fetch_twse_realtime_batch.worker = worker
     worker.status = fetch_twse_realtime_batch.last_status = {
-        "ok": bool(out), "failed_batches": failed,
+        "ok": bool(out), "failed_batches": failed, "deferred_batches": deferred,
         "reason": ((f"證交所連線逾時或失敗 · {issue}" if batches and failed == batches
                     else f"取得 {len(out)} 檔，{failed} 批異常")
                    + (f"（{stale_used} 檔沿用最近報價）" if stale_used else "")),

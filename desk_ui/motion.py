@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 from html import escape
 
-REFRESH_REVISION = "11120-r5"
+REFRESH_REVISION = "11120-r51"
 EASE = "cubic-bezier(.23,1,.32,1)"
 
 
@@ -133,6 +133,11 @@ border-radius:50%;color:#fff;background:{p['good']};vertical-align:-3px}}
 .lm-bar-a{{animation:lm-grow-a .42s var(--lm-ease) both}}.lm-bar-b{{animation:lm-grow-b .42s var(--lm-ease) both}}
 @keyframes lm-grow-a{{from{{transform:scaleX(.08);opacity:.2}}to{{transform:none;opacity:1}}}}
 @keyframes lm-grow-b{{from{{transform:scaleX(.08);opacity:.2}}to{{transform:none;opacity:1}}}}
+.lm-in{{animation:lm-in .32s var(--lm-ease) both}}
+@keyframes lm-in{{from{{transform:translateY(6px);opacity:0}}to{{transform:none;opacity:1}}}}
+.lm-draw{{stroke-dasharray:1;animation:lm-draw .7s var(--lm-ease) both}}
+@keyframes lm-draw{{from{{stroke-dashoffset:1}}to{{stroke-dashoffset:0}}}}
+.lm-fill{{transition:transform .6s var(--lm-ease)}}
 .lm-done-a{{animation:lm-done-a .3s var(--lm-ease) both}}.lm-done-b{{animation:lm-done-b .3s var(--lm-ease) both}}
 @keyframes lm-done-a{{from{{transform:translateY(-4px);opacity:0}}to{{transform:none;opacity:1}}}}
 @keyframes lm-done-b{{from{{transform:translateY(-4px);opacity:0}}to{{transform:none;opacity:1}}}}

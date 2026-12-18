@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r5"
+REFRESH_REVISION = "11120-r51"
 
 
 def _refresh_ticks_if_due(
@@ -1903,7 +1903,7 @@ def _build_sparkline_svg(prices: list[float], pct_change: float | None) -> str:
     ]
     return (
         f'<svg class="v11-wl-spark" viewBox="0 0 {w} {h}" fill="none" xmlns="http://www.w3.org/2000/svg">'
-        f'<polyline points="{" ".join(pts)}" stroke="{stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />'
+        f'<polyline class="lm-draw" pathLength="1" points="{" ".join(pts)}" stroke="{stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />'
         f"</svg>"
     )
 
