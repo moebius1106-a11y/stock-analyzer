@@ -48,7 +48,7 @@ def _align_release():
     with _release_lock():
         for name in ("desk_ui.motion", "market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r51":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r6":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -587,10 +587,7 @@ st.markdown("""
 
     .macro-alert-card {
         background: linear-gradient(135deg, #FFF5F5, #F0F9FF);
-        border-left: 4px solid #DC2626;
-        border-top: 1px solid rgba(220, 38, 38, 0.20);
-        border-right: 1px solid rgba(2, 132, 199, 0.20);
-        border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+        border: 1px solid rgba(220, 38, 38, 0.34);
         border-radius: 12px;
         padding: 0.72rem 0.88rem;
         margin-bottom: 0.6rem;
@@ -602,8 +599,7 @@ st.markdown("""
 
     .inst-report-box {
         background: #F0F9FF;
-        border: 1px solid rgba(2, 132, 199, 0.24);
-        border-left: 4px solid #0284C7;
+        border: 1px solid rgba(2, 132, 199, 0.38);
         border-radius: 11px;
         padding: 0.7rem 0.9rem;
         margin-bottom: 0.55rem;
@@ -614,8 +610,7 @@ st.markdown("""
 
     .daytrade-card {
         background: linear-gradient(135deg, #FFFBEB, #FFF5F5);
-        border: 1px solid rgba(217, 119, 6, 0.30);
-        border-left: 4px solid #D97706;
+        border: 1px solid rgba(217, 119, 6, 0.42);
         border-radius: 11px;
         padding: 0.65rem 0.85rem;
         margin-bottom: 0.55rem;
@@ -4585,7 +4580,8 @@ if df_tsm is not None and len(df_tsm) >= 2:
 from desk_ui import install as _install_desk
 _install_desk()
 from desk_ui import motion as _motion
-st.markdown(_motion.motion_css("深空曜石" in curr_ui_theme), unsafe_allow_html=True)
+st.markdown(_motion.motion_css("深空曜石" in curr_ui_theme) + _motion.surface_css("深空曜石" in curr_ui_theme),
+            unsafe_allow_html=True)
 _market_top = st.empty()
 _market_strip = st.empty()
 

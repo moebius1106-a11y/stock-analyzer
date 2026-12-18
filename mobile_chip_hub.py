@@ -230,8 +230,7 @@ def inject_mobile_v11_css() -> None:
         /* === 潔淨高質感科技金融卡片系統 === */
         .v11-disclaimer {{
             background: {t['disc_bg']};
-            border: 1px solid rgba(217, 119, 6, 0.32);
-            border-left: 4px solid #F59E0B;
+            border: 1px solid rgba(217, 119, 6, 0.42);
             border-radius: 11px;
             padding: 8px 11px;
             font-size: 0.78rem;
@@ -241,8 +240,7 @@ def inject_mobile_v11_css() -> None:
         }}
         .v11-ban-alert {{
             background: {t['bull_bg']};
-            border: 1px solid {t['bull_border']};
-            border-left: 5px solid #DC2626;
+            border: 1px solid rgba(220, 38, 38, 0.48);
             border-radius: 11px;
             padding: 9px 12px;
             margin-bottom: 10px;
@@ -435,21 +433,20 @@ def inject_mobile_v11_css() -> None:
             border-radius: 9px;
             padding: 7px 9px;
             margin-bottom: 6px;
-            font-size: 0.77rem;
+            font-size: 0.8rem;
             line-height: 1.45;
             color: {t['txt_pri']};
         }}
         .v11-rule-item:last-child {{ margin-bottom: 0; }}
-        .v11-rule-ok {{ border-left: 3px solid #DC2626; }}
-        .v11-rule-warn {{ border-left: 3px solid #D97706; }}
+        .v11-rule-ok {{ border-color: rgba(220, 38, 38, 0.42); }}
+        .v11-rule-warn {{ border-color: rgba(217, 119, 6, 0.48); }}
         .v11-ext-alert {{
             background: {t['ext_bg']};
-            border: 1px solid {t['bull_border']};
-            border-left: 3px solid #DC2626;
+            border: 1px solid rgba(220, 38, 38, 0.48);
             border-radius: 9px;
             padding: 7px 10px;
             margin-top: 7px;
-            font-size: 0.75rem;
+            font-size: 0.8rem;
             font-weight: 700;
             color: {t['ext_txt']};
             line-height: 1.45;
@@ -500,16 +497,15 @@ def inject_mobile_v11_css() -> None:
             margin-bottom: 4px;
         }}
         .v11-3d-name {{ font-size: 0.76rem; font-weight: 700; color: {t['txt_pri']}; }}
-        .v11-3d-desc {{ font-size: 0.74rem; color: {t['txt_sec']}; line-height: 1.45; }}
+        .v11-3d-desc {{ font-size: 0.8rem; color: {t['txt_sec']}; line-height: 1.45; }}
 
         .v11-ew-note {{
             background: {t['note_bg']};
-            border: 1px solid {t['warn_border']};
-            border-left: 3px solid #D97706;
+            border: 1px solid rgba(217, 119, 6, 0.48);
             border-radius: 9px;
             padding: 8px 10px;
             margin-top: 8px;
-            font-size: 0.73rem;
+            font-size: 0.8rem;
             color: {t['note_txt']};
             line-height: 1.5;
         }}
@@ -545,7 +541,7 @@ def inject_mobile_v11_css() -> None:
         .v11-tick-row:last-child {{ border-bottom: none; }}
         .v11-tick-big {{
             background: {t['warn_bg']};
-            border-left: 3px solid #D97706;
+            border: 1px solid rgba(217, 119, 6, 0.42);
             padding-left: 7px;
             border-radius: 5px;
         }}
@@ -673,7 +669,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r51"
+REFRESH_REVISION = "11120-r6"
 
 
 def _refresh_ticks_if_due(
@@ -1395,7 +1391,7 @@ def _render_elliott_wave_cards(ew_res: dict[str, Any]) -> None:
     for f_it in ew_res["fib_targets"]:
         gp = float(f_it["gap_pct"])
         _dk = _is_dark_theme()
-        g_color = ("#FCA5A5" if _dk else "#DC2626") if gp > 0 else (("#6EE7B7" if _dk else "#059669") if gp < 0 else "#64748B")
+        g_color = ("#FCA5A5" if _dk else "#B91C1C") if gp > 0 else (("#6EE7B7" if _dk else "#047857") if gp < 0 else "#475569")
         g_sign = "+" if gp > 0 else ""
         fib_cells.append(
             f'<div class="v11-fib-cell">'

@@ -334,7 +334,6 @@ def _inject_warroom_css() -> None:
             gap: 6px;
             background: {c['sub']};
             border: 1px solid {c['bdr']};
-            border-left: 4px solid {c['acc']};
             border-radius: 10px;
             padding: 8px 11px;
             margin: 10px 0 6px 0;
@@ -1325,7 +1324,7 @@ def render_daily_warroom_report_mode(
         _finish_report()
 
 
-REFRESH_REVISION = "11120-r51"
+REFRESH_REVISION = "11120-r6"
 FILL_TRIES = 3
 FILL_EVERY = 4
 
@@ -1564,14 +1563,17 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
                 st.caption("依漲跌幅排序，格內為成交價與最後成交時間。日線、隔離與缺報價者均未計入。")
                 st.markdown(tiles, unsafe_allow_html=True)
     parts = built["parts"]
-    prediction = (f"開 {built['open_up_prob']}% / 收 {built['close_up_prob']}%"
-                  if built["model_ready"] else "資料不足，暫停估算")
     momentum = (f"跨市動能 {bundle['lead_bias_pct']:+.2f}% · 非大盤漲跌"
                 if built["model_ready"] else "需核對費半、TSM 與那指期")
 
     from desk_ui import motion as live_motion
     kpi_live = live_motion.roll(*_prev_phase("kpi_live", str(built['counts']['live'])))
     kpi_daily = live_motion.roll(*_prev_phase("kpi_daily", str(built['counts']['daily'])))
+    verdict = live_motion.verdict_html(
+        st.session_state, light_tag=built["light_tag"], cash_band=built["cash_band"], vix=built.get("vix_px"),
+        open_prob=built.get("open_up_prob"), close_prob=built.get("close_up_prob"),
+        target=str(built["target_wd_str"]).split("(")[0].split("（")[0], momentum=momentum,
+        ready=bool(built["model_ready"]), dark=_is_dark_mode())
     st.markdown(live_motion.done_chip(
         st.session_state, "wr_done", (bundle.get("generated_at"), bundle.get("live_at")),
         f"戰報已更新 · {bundle.get('generated_at') or '★待核對'}",
@@ -1580,7 +1582,7 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
         f"""
         <div class="wr-hero">
             <div class="wr-hero-top">
-                <span class="wr-title">⚡ 一鍵全 {built['total_67_cnt']} 檔跨市即時戰報</span>
+                <span class="wr-title">一鍵全 {built['total_67_cnt']} 檔跨市即時戰報</span>
                 <span class="wr-badge">已自動切分 {len(parts)} 篇｜每篇 ≤ 5,000 字</span>
             </div>
             <div class="wr-sub">
@@ -1588,17 +1590,8 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
                 <b>LINE 一鍵複製說明</b>：直接點擊下方各篇純文字框右上角的「複製」圖示，即可零跑版貼入 LINE 記事本。
             </div>
         </div>
+        {verdict}
         <div class="wr-kpi-grid">
-            <div class="wr-kpi">
-                <div class="wr-kpi-lbl">跨市風險模型 · 非加權方向</div>
-                <div class="wr-kpi-val">{built['light_tag']}</div>
-                <div class="wr-kpi-sub">參考現金 {built['cash_band']}</div>
-            </div>
-            <div class="wr-kpi">
-                <div class="wr-kpi-lbl">{built['target_wd_str']} 跨市模型估算</div>
-                <div class="wr-kpi-val">{prediction}</div>
-                <div class="wr-kpi-sub">{momentum}</div>
-            </div>
             <div class="wr-kpi">
                 <div class="wr-kpi-lbl">華爾街費半 / TSM ADR</div>
                 <div class="wr-kpi-val" style="font-size:0.86rem;">{built['sox_str']}</div>
@@ -1613,16 +1606,14 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
         """,
         unsafe_allow_html=True,
     )
-    st.markdown(live_motion.vix_gauge_html(st.session_state, built.get("vix_px"), built["light_tag"],
-                                           dark=_is_dark_mode()), unsafe_allow_html=True)
 
     for idx, part_txt in enumerate(parts, 1):
         char_len = len(part_txt)
-        ok_badge = "✅ 符合 5,000 字內" if char_len <= 5000 else "⚠️ 略逾 5,000 字"
+        ok_badge = "符合 5,000 字內" if char_len <= 5000 else "略逾 5,000 字，請分段貼上"
         st.markdown(
             f"""
             <div class="wr-part-hdr">
-                <span class="wr-part-title">📋 LINE 記事本純文字複製框｜第 {idx} 篇／共 {len(parts)} 篇</span>
+                <span class="wr-part-title">LINE 記事本複製框　第 {idx} 篇／共 {len(parts)} 篇</span>
                 <span class="wr-part-len">{char_len:,} / 5,000 字元 {ok_badge}</span>
             </div>
             """,

@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 from html import escape
 
-REFRESH_REVISION = "11120-r51"
+REFRESH_REVISION = "11120-r6"
 EASE = "cubic-bezier(.23,1,.32,1)"
 
 
@@ -163,11 +163,8 @@ def _angle(value, lo, hi):
     return -90 + 180 * t
 
 
-def gauge_html(state, slot, value, *, lo, hi, bands, title, value_text, verdict, note="", dark=False):
-    """半圓儀表。bands=[(上限, 名稱, 'good'|'warn'|'bad'), ...]，依序由低到高。
-
-    指針從上一筆值轉到目前值；第一次顯示從最左邊轉入。value 為 None 時顯示待核對。
-    """
+def gauge_svg(state, slot, value, *, lo, hi, bands, dark=False):
+    """半圓儀表的 SVG（不含文字說明）。value 為 None 時不畫指針。"""
     p = _palette(dark)
     cx, cy, r = 70, 66, 52
     segs, start = [], lo
@@ -183,10 +180,8 @@ def gauge_html(state, slot, value, *, lo, hi, bands, title, value_text, verdict,
         x, y = _pt(cx, cy, r + 13, t)
         ticks.append(f'<text x="{x:.1f}" y="{y + 3:.1f}" text-anchor="middle" font-size="9" fill="{p["muted"]}">'
                      f'{upper:g}</text>')
-    if value is None or not math.isfinite(value):
-        needle = ""
-        shown = "★待核對"
-    else:
+    needle = ""
+    if value is not None and math.isfinite(value):
         prev, phase = step(state, slot, round(float(value), 2))
         to = _angle(value, lo, hi)
         frm = _angle(prev, lo, hi) if prev is not None else -90.0
@@ -195,7 +190,17 @@ def gauge_html(state, slot, value, *, lo, hi, bands, title, value_text, verdict,
                   f'<line x1="{cx}" y1="{cy}" x2="{cx}" y2="{cy - r + 9}" stroke="{p["ink"]}" stroke-width="3" '
                   'stroke-linecap="round"/></g>'
                   f'<circle cx="{cx}" cy="{cy}" r="5.5" fill="{p["ink"]}"/>')
-        shown = value_text
+    return f'<svg viewBox="0 -10 140 86" aria-hidden="true">{"".join(segs)}{"".join(ticks)}{needle}</svg>'
+
+
+def gauge_html(state, slot, value, *, lo, hi, bands, title, value_text, verdict, note="", dark=False):
+    """半圓儀表。bands=[(上限, 名稱, 'good'|'warn'|'bad'), ...]，依序由低到高。
+
+    指針從上一筆值轉到目前值；第一次顯示從最左邊轉入。value 為 None 時顯示待核對。
+    """
+    p = _palette(dark)
+    svg = gauge_svg(state, slot, value, lo=lo, hi=hi, bands=bands, dark=dark)
+    shown = value_text if value is not None and math.isfinite(value) else "★待核對"
     legend = "".join(f'<span><i style="background:{p[tone]}"></i>{escape(name)}</span>' for _, name, tone in bands)
     aria = f"{title}：{shown}，{verdict}"
     return (
@@ -208,7 +213,7 @@ def gauge_html(state, slot, value, *, lo, hi, bands, title, value_text, verdict,
         '.lm-gauge .g-s{font-size:.86rem;font-weight:650}.lm-gauge .g-n{font-size:.76rem;color:var(--lm-muted);margin-top:3px;max-width:36ch}'
         '.lm-gauge .g-l{display:flex;gap:10px;flex-wrap:wrap;font-size:.74rem;color:var(--lm-muted);margin-top:4px}'
         '.lm-gauge .g-l i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px}</style>'
-        f'<svg viewBox="0 -10 140 86" aria-hidden="true">{"".join(segs)}{"".join(ticks)}{needle}</svg>'
+        f'{svg}'
         f'<div><div class="g-t">{escape(title)}</div><div class="g-v">{escape(shown)}</div>'
         f'<div class="g-s">{escape(verdict)}</div><div class="g-l">{legend}</div>'
         + (f'<div class="g-n">{escape(note)}</div>' if note else "") + '</div></div>'
@@ -261,7 +266,7 @@ def institutional_html(state, slot, rec, date_text, dark=False):
         '.lm-ib .ib-t::before{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:' + p["rule"] +
         '}.lm-ib .ib-b{position:absolute;top:0;height:12px;border-radius:3px;display:block}'
         '.lm-ib .ib-v{text-align:right;white-space:nowrap}</style>')
-    return (css + '<div class="lm-ib"><div class="ib-h"><span>🏦 證交所三大法人買賣超</span>'
+    return (css + '<div class="lm-ib"><div class="ib-h"><span>證交所三大法人買賣超</span>'
             f'<small>{escape(date_text)} · 紅色買超　綠色賣超</small></div>'
             '<div role="list">' + "".join(body) + '</div></div>')
 
@@ -278,3 +283,172 @@ def done_chip(state, slot, key, text, dark=False):
             f'<span class="lm-ok" style="margin:0" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12">'
             '<path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" '
             f'stroke-linejoin="round"/></svg></span>{escape(text)}</div>')
+
+
+# ---------- 戰報判讀主視覺（R6） ----------
+
+VIX_BANDS = [(20, "穩健 <20", "good"), (25, "警戒 20–25", "warn"), (40, "高防禦 ≥25", "bad")]
+
+
+def light_tone(light_tag):
+    t = str(light_tag)
+    return "bad" if "紅燈" in t else "warn" if "黃燈" in t else "good" if "綠燈" in t else "muted"
+
+
+def _strip_badge(text):
+    """去掉燈號前的表情符號，狀態改由繪製的圓點表示。"""
+    s = str(text).strip()
+    while s and not ("\u4e00" <= s[0] <= "\u9fff" or s[0].isalnum()):
+        s = s[1:].lstrip()
+    return s or str(text)
+
+
+def _meter(state, slot, label, prob, dark):
+    p = _palette(dark)
+    prev, phase = step(state, slot, int(prob))
+    v = max(0.0, min(1.0, prob / 100))
+    num = roll(None if prev is None else str(prev), str(int(prob)), phase)
+    side = "偏多" if prob > 55 else "偏空" if prob < 45 else "接近五五波"
+    return (
+        f'<div class="vd-m" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{int(prob)}" '
+        f'aria-label="{escape(label)} {int(prob)}%，{side}">'
+        f'<div class="vd-ml"><span>{escape(label)}</span><b>{num}<small>%</small></b></div>'
+        f'<div class="vd-bar"><i class="lm-meter-{phase}" style="--v:{v:.3f};transform:scaleX({v:.3f});background:{p["up"]}"></i>'
+        '<u title="50%"></u></div>'
+        f'<div class="vd-side">{side}</div></div>')
+
+
+def verdict_html(state, *, light_tag, cash_band, vix, open_prob, close_prob, target, momentum, ready, dark=False):
+    """戰報判讀主視覺：燈號結論、VIX 儀表、開盤與終場收紅機率量尺。
+
+    量尺中央刻度為 50%（五五波），長條長度與數字一致。資料不足時不畫量尺、不估算。
+    """
+    p = _palette(dark)
+    tone = light_tone(light_tag)
+    ink = p[tone] if tone != "muted" else p["muted"]
+    tint = {"good": ("rgba(29,138,78,.07)", "rgba(63,207,142,.09)"),
+            "warn": ("rgba(184,107,0,.08)", "rgba(245,177,76,.10)"),
+            "bad": ("rgba(200,35,63,.07)", "rgba(255,107,107,.10)"),
+            "muted": ("rgba(79,102,128,.06)", "rgba(169,189,212,.07)")}[tone][1 if dark else 0]
+    edge = {"good": "29,138,78", "warn": "184,107,0", "bad": "200,35,63", "muted": "79,102,128"}[tone]
+    _, sphase = step(state, "vd_state", (tone, str(cash_band)))
+    status = _strip_badge(light_tag)
+    svg = gauge_svg(state, "vd_vix", vix, lo=10, hi=40, bands=VIX_BANDS, dark=dark)
+    vix_ok = vix is not None and math.isfinite(vix)
+    vix_text = f"{vix:.2f}" if vix_ok else "★待核對"
+    legend = "".join(f'<span><i style="background:{p[t]}"></i>{escape(n)}</span>' for _, n, t in VIX_BANDS)
+    if ready and open_prob is not None and close_prob is not None:
+        probs = (_meter(state, "vd_open", f"{target}開盤收紅", open_prob, dark)
+                 + _meter(state, "vd_close", "終場收紅", close_prob, dark))
+    else:
+        probs = '<div class="vd-none">跨市資料不足，暫停估算開盤與終場機率。</div>'
+    css = (
+        "<style>"
+        f".lm-vd{{display:grid;grid-template-columns:minmax(0,1.05fr) auto minmax(0,1.25fr);gap:14px 22px;"
+        f"align-items:center;padding:16px 18px;margin:8px 0 12px;border-radius:16px;background:{tint};"
+        f"border:1px solid rgba({edge},.32);color:{p['ink']};font-variant-numeric:tabular-nums}}"
+        ".lm-vd .vd-s{display:flex;align-items:center;gap:10px;font-size:1.65rem;font-weight:800;"
+        f"line-height:1.15;color:{ink};letter-spacing:.01em}}"
+        f".lm-vd .vd-s svg{{flex:none}}.lm-vd .vd-c{{margin-top:8px;font-size:.92rem;color:{p['ink']}}}"
+        ".lm-vd .vd-c b{font-size:1.05rem}"
+        f".lm-vd .vd-n{{margin-top:6px;font-size:.8rem;color:{p['muted']};line-height:1.45}}"
+        f".lm-vd .vd-g{{display:flex;flex-direction:column;align-items:center;gap:2px;padding:0 6px;"
+        f"border-left:1px solid {p['rule']};border-right:1px solid {p['rule']}}}"
+        ".lm-vd .vd-g svg{width:136px;height:auto}"
+        ".lm-vd .vd-gv{font-size:1.15rem;font-weight:750;margin-top:-4px}"
+        f".lm-vd .vd-gv small{{font-size:.74rem;font-weight:600;color:{p['muted']};margin-right:4px}}"
+        f".lm-vd .vd-gl{{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;font-size:.72rem;color:{p['muted']}}}"
+        ".lm-vd .vd-gl i{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:3px}"
+        ".lm-vd .vd-p{display:flex;flex-direction:column;gap:12px;min-width:0}"
+        ".lm-vd .vd-ml{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:.86rem}"
+        ".lm-vd .vd-ml b{font-size:1.45rem;font-weight:800;line-height:1}"
+        ".lm-vd .vd-ml small{font-size:.8rem;margin-left:1px}"
+        f".lm-vd .vd-bar{{position:relative;height:8px;border-radius:4px;background:{p['rule']};margin-top:6px;overflow:hidden}}"
+        ".lm-vd .vd-bar i{position:absolute;inset:0;transform-origin:left center;border-radius:4px}"
+        f".lm-vd .vd-bar u{{position:absolute;left:50%;top:-2px;bottom:-2px;width:2px;margin-left:-1px;background:{p['paper']};opacity:.9}}"
+        f".lm-vd .vd-side{{font-size:.74rem;color:{p['muted']};margin-top:3px}}"
+        f".lm-vd .vd-none{{font-size:.9rem;color:{p['muted']}}}"
+        "@media (max-width:720px){.lm-vd{grid-template-columns:minmax(0,1fr) auto}"
+        ".lm-vd .vd-p{grid-column:1 / -1}.lm-vd .vd-g{border-right:0;padding-right:0}"
+        ".lm-vd .vd-s{font-size:1.4rem}}"
+        "@media (max-width:480px){.lm-vd{grid-template-columns:minmax(0,1fr);padding:14px;gap:12px}"
+        f".lm-vd .vd-g{{display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:12px;border:0;"
+        f"border-top:1px solid {p['rule']};border-bottom:1px solid {p['rule']};padding:8px 0}}"
+        ".lm-vd .vd-g svg{width:104px;grid-row:span 2}.lm-vd .vd-gv{margin-top:0}"
+        ".lm-vd .vd-gl{justify-content:flex-start}.lm-vd .vd-s{font-size:1.45rem}}"
+        "@media (prefers-reduced-motion:no-preference){"
+        ".lm-meter-a{animation:lm-meter-a .9s var(--lm-ease) both}.lm-meter-b{animation:lm-meter-b .9s var(--lm-ease) both}"
+        ".vd-m+.vd-m .lm-meter-a,.vd-m+.vd-m .lm-meter-b{animation-delay:.12s}"
+        "@keyframes lm-meter-a{from{transform:scaleX(.03)}to{transform:scaleX(var(--v))}}"
+        "@keyframes lm-meter-b{from{transform:scaleX(.03)}to{transform:scaleX(var(--v))}}}"
+        "</style>")
+    dot = (f'<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" '
+           f'fill="{ink}" opacity=".18"/><circle cx="10" cy="10" r="5.5" fill="{ink}"/></svg>')
+    return (
+        css + f'<section class="lm-vd" aria-label="跨市判讀：{escape(status)}，參考現金 {escape(str(cash_band))}">'
+        f'<div class="vd-st"><div class="vd-s lm-done-{sphase}">{dot}{escape(status)}</div>'
+        f'<div class="vd-c">參考現金 <b>{escape(str(cash_band))}</b></div>'
+        '<div class="vd-n">跨市風險模型，與加權漲跌分開判讀。燈號另計標普 500 與日圓條件。</div></div>'
+        f'<div class="vd-g" role="img" aria-label="VIX {escape(vix_text)}">{svg}'
+        f'<div class="vd-gv"><small>VIX</small>{escape(vix_text)}</div><div class="vd-gl">{legend}</div></div>'
+        f'<div class="vd-p">{probs}<div class="vd-n">{escape(str(momentum))}</div></div>'
+        '</section>')
+
+
+# ---------- 瀏覽器原生細節與深色元件（R6） ----------
+
+def surface_css(dark=False):
+    """選取反白、捲軸、焦點框與數字等寬；深色主題另外覆寫 Streamlit 的輸入框、次要按鈕、開關、分頁與程式碼框。"""
+    if dark:
+        acc, sel_bg, sel_fg, thumb, track = "#38BDF8", "rgba(56,189,248,.32)", "#F8FAFC", "#2B3B52", "#0B1220"
+    else:
+        acc, sel_bg, sel_fg, thumb, track = "#0284C7", "rgba(2,132,199,.18)", "#0F172A", "#C3CFDD", "#EEF3F9"
+    css = [
+        f"::selection{{background:{sel_bg};color:{sel_fg}}}",
+        f"html{{scrollbar-color:{thumb} {track};accent-color:{acc};caret-color:{acc}}}",
+        f"::-webkit-scrollbar{{width:10px;height:10px}}::-webkit-scrollbar-track{{background:{track}}}",
+        f"::-webkit-scrollbar-thumb{{background:{thumb};border-radius:8px;border:2px solid {track}}}",
+        (f"button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,[role=tab]:focus-visible,"
+        f"[role=radio]:focus-visible,[role=switch]:focus-visible{{outline:2px solid {acc}!important;outline-offset:2px!important}}"),
+        "[data-testid=stMetricValue],[data-testid=stTable] td,[data-testid=stDataFrame],.wr-kpi-val,.wr-kpi-sub{font-variant-numeric:tabular-nums}",
+        "a{text-underline-offset:.18em}",
+    ]
+    if not dark:
+        # 分段按鈕選中時的紅字在淡粉底上只有 4.2:1，加深到 AA 以上
+        css.append("[data-testid=stButtonGroup] button[aria-checked=true] p{color:#A3182C}")
+    if dark:
+        css += [
+            # 輸入框與下拉選單
+            ("[data-testid=stTextInputRootElement],[data-testid=stNumberInputContainer],[data-baseweb=textarea],"
+            "[data-baseweb=select]>div{background:#0D1626!important;border-color:rgba(148,163,184,.30)!important}"),
+            ("[data-testid=stTextInputRootElement] input,[data-testid=stNumberInputContainer] input,textarea,"
+            "[data-baseweb=select] div{color:#F1F5F9!important;-webkit-text-fill-color:#F1F5F9}"),
+            "input::placeholder,textarea::placeholder{color:#8DA2BB!important;-webkit-text-fill-color:#8DA2BB}",
+            # 次要按鈕（例如「刷新」）
+            ("[data-testid=stBaseButton-secondary],[data-testid=stDownloadButton] button{background:#0F1A2C!important;"
+            "color:#E2E8F0!important;border-color:rgba(148,163,184,.34)!important}"),
+            "[data-testid=stBaseButton-secondary] p,[data-testid=stDownloadButton] button p{color:inherit!important}",
+            ("@media (hover:hover){[data-testid=stBaseButton-secondary]:hover,[data-testid=stDownloadButton] button:hover"
+            "{border-color:#38BDF8!important;color:#F8FAFC!important}}"),
+            # 開關
+            "[data-testid=stCheckbox] label>div:first-of-type{background:#243247!important}",
+            "[data-testid=stCheckbox] label>div:first-of-type>div{background:#CBD5E1!important}",
+            "[data-testid=stCheckbox] label:has(input:checked)>div:first-of-type{background:#0EA5E9!important}",
+            "[data-testid=stCheckbox] label:has(input:checked)>div:first-of-type>div{background:#F8FAFC!important}",
+            # 分頁（第一層維持實心，其餘選中改為深色可讀的淡色）
+            "[data-testid=stButtonGroup] button{color:#CBD5E1!important}[data-testid=stButtonGroup] button p{color:inherit!important}",
+            ("[data-testid=stButtonGroup] button:not([aria-checked=true]){background:#0F1A2C!important;"
+             "border-color:rgba(148,163,184,.30)!important}"),
+            ("[data-testid=stButtonGroup] button[aria-checked=true]{background:rgba(56,189,248,.16)!important;"
+            "color:#E0F2FE!important;border-color:rgba(56,189,248,.5)!important}"),
+            ('html body .block-container [class*="st-key-v113_sub_"] button[aria-checked=true]{'
+             "background:rgba(56,189,248,.16)!important;box-shadow:inset 0 -2px #38BDF8!important}"),
+            'html body .block-container [class*="st-key-v113_sub_"] button[aria-checked=true] *{color:#E0F2FE!important}',
+            'html body .block-container [class*="st-key-v113_sub_"] button:not([aria-checked=true]) *{color:#CBD5E1!important}',
+            # 程式碼框（LINE 複製框）
+            "[data-testid=stCode] pre,[data-testid=stCode] code{background:#0B1322!important;color:#E2E8F0!important}",
+            "[data-testid=stCode] pre{border:1px solid rgba(148,163,184,.22)!important}",
+            # 警示框文字
+            "[data-testid=stAlert] p{color:inherit!important}",
+        ]
+    return "<style>" + "".join(css) + "</style>"

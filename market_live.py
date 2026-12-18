@@ -20,7 +20,7 @@ INDEX = MIS + "getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0"
 TREND = MIS + "getChartOhlcStatis.jsp?ex=tse&ch=t00.tw&it=t"
 YAHOO = "https://{}/v8/finance/chart/TWD=X?range=1d&interval=5m"
 FX_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
-REFRESH_REVISION = "11120-r51"
+REFRESH_REVISION = "11120-r6"
 mis_sessions = local()
 MIS_HOST = "mis.twse.com.tw"
 
@@ -588,7 +588,7 @@ def header_html(snap, tsm="", sox="", state=None):
             label = (f'{escape(idx["source"])} · {escape(idx["day"][5:])} {clock_html} · {escape(idx["status"])}'
                      + motion.fresh_mark(t_prev, t_phase))
     head = (f'<div class="v113-topbar"><div class="v113-brand">'
-            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R5.1</span>'
+            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R6</span>'
             f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div>'
             '<a class="rd-link" href="https://stocks-two-omega.vercel.app/?openExternalBrowser=1" '
             'target="_blank" rel="noopener noreferrer" aria-label="外部風險站，另開分頁">外部風險站 '
@@ -749,7 +749,7 @@ def breadth_html(rows, idx, dark=False, state=None, show_tiles=True):
         cls, delay = "", ""
         if motion is not None:
             pct_s = motion.live_value(state, f'br_{r["code"]}', pct_s)
-            cls, delay = ' class="lm-in"', f"animation-delay:{min(i * 18, 540)}ms;"
+            cls, delay = ' class="lm-in"', f"animation-delay:{min(i * 36, 432)}ms;"
         tiles.append(f'<div{cls} style="{delay}background:rgba({rgb},{alpha});color:{color}">'
                      f'<small>{escape(str(r["code"]))} {escape(str(r.get("name","")))}</small>'
                      f'<b>{pct_s}</b><span>{r["close"]:,.2f} · {escape(str(r["src"])[-8:])}</span></div>')
