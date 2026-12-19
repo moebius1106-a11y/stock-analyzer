@@ -1,0 +1,321 @@
+"""R9：進場條件檢核。用個股日線逐項判斷，回答「現在處於什麼狀況、是否適合進場」。
+
+整合三個觀念：
+- 五個指標要互相確認（EMA 趨勢與回檔支撐、RSI、MACD、成交均價、布林壓縮），單看一個沒有用。
+- 拉高不追、等回測確認、先決定防守價（波段版本，不做當沖）。
+- K 棒看型態也看位置；別只看一根。
+
+這是條件檢核，不是買賣建議。不做空、不當沖、不使用融資融券槓桿。資料不足的項目標示待核對、不計分。
+"""
+from __future__ import annotations
+
+import math
+from html import escape
+
+REFRESH_REVISION = "11120-r9"
+
+OK, WARN, BAD, INFO, NA = "ok", "warn", "bad", "info", "na"
+
+
+def _ema(xs, n):
+    out, k, prev = [None] * len(xs), 2 / (n + 1), None
+    for i, x in enumerate(xs):
+        if i + 1 < n:
+            continue
+        prev = sum(xs[i + 1 - n:i + 1]) / n if prev is None else x * k + prev * (1 - k)
+        out[i] = prev
+    return out
+
+
+def _series(df):
+    vol = "volume_lots" if "volume_lots" in df.columns else "volume"
+    cols = [list(map(float, df[c])) for c in ("open", "high", "low", "close")]
+    v = [0.0 if math.isnan(float(x)) else float(x) for x in df[vol]] if vol in df.columns else [0.0] * len(df)
+    return (*cols, v)
+
+
+# ---------- K 棒（台股：紅漲綠跌） ----------
+
+CANDLES = {
+    "marubozu_up": ("光頭光腳紅 K", "幾乎沒有上下影線的長紅，買方全場主導，是最強勢的 K 棒。"),
+    "marubozu_dn": ("光頭光腳黑 K", "幾乎沒有影線的長黑，賣方全場主導。"),
+    "big_up": ("大陽線", "長紅實體，買方力道強。"),
+    "big_dn": ("大陰線", "長黑實體，賣方力道強。"),
+    "doji": ("十字線", "開盤與收盤幾乎相同，多空拔河，市場還沒選邊。"),
+    "dragonfly": ("蜻蜓十字", "賣方先壓低、買方再拉回，下方有人接（T 字形）。"),
+    "gravestone": ("墓碑十字", "買方先推高、賣方再砸回，上方被拒絕。"),
+    "hammer": ("鎚子線", "長下影線、小實體在上方。出現在下跌後，代表買方不認帳。"),
+    "hanging": ("吊人線", "形狀同鎚子線，但出現在上漲的頂部，代表上方賣壓開始進場。"),
+    "inv_hammer": ("倒鎚線", "長上影線、小實體在下方：買方往上推，但被賣方打回。"),
+    "spinning": ("紡錘線", "上下都有影線、中間小實體，多空都在猶豫。"),
+    "normal": ("一般 K 棒", "沒有明顯型態。"),
+}
+
+
+def classify_candle(o, h, l, c, prior_trend):
+    """回傳 (型態代碼, 狀態, 說明)。prior_trend：'up' / 'down' / 'flat'（前五根的方向）。"""
+    rng = h - l
+    if rng <= 0:
+        return "doji", INFO, CANDLES["doji"][1]
+    body = abs(c - o)
+    up_sh, dn_sh = h - max(o, c), min(o, c) - l
+    b, us, ds = body / rng, up_sh / rng, dn_sh / rng
+    if b < 0.1:
+        if ds > 0.6 and us < 0.1:
+            code = "dragonfly"
+        elif us > 0.6 and ds < 0.1:
+            code = "gravestone"
+        else:
+            code = "doji"
+    elif b >= 0.9:
+        code = "marubozu_up" if c > o else "marubozu_dn"
+    elif b >= 0.65:
+        code = "big_up" if c > o else "big_dn"
+    elif b <= 0.35 and ds >= 2 * body / rng and us <= 0.15:
+        code = "hanging" if prior_trend == "up" else "hammer"
+    elif b <= 0.35 and us >= 2 * body / rng and ds <= 0.15:
+        code = "inv_hammer"
+    elif b <= 0.35:
+        code = "spinning"
+    else:
+        code = "normal"
+    text = CANDLES[code][1]
+    state = INFO
+    if code in ("marubozu_up", "big_up"):
+        state = OK
+    elif code in ("marubozu_dn", "big_dn", "hanging"):
+        state = BAD if code != "hanging" else WARN
+    elif code in ("hammer", "dragonfly") and prior_trend == "down":
+        state, text = OK, text + "出現在下跌後，是偏多訊號，仍需下一根收高確認。"
+    elif code == "gravestone" and prior_trend == "up":
+        state, text = WARN, text + "出現在上漲後，留意頂部訊號。"
+    elif code == "inv_hammer" and prior_trend == "down":
+        state, text = INFO, text + "出現在下跌後，買方開始試探，需下一根確認。"
+    return code, state, text
+
+
+# ---------- 檢核 ----------
+
+def analyze(df):
+    """回傳 {'items': [...], 'verdict': (狀態, 標題, 說明), 'defense': ..., 'score': (符合, 計分項)}。"""
+    if df is None or len(df) < 30:
+        return None
+    o, h, l, c, v = _series(df)
+    n, px = len(c), c[-1]
+    e20, e50, e200 = _ema(c, 20), _ema(c, 50), _ema(c, 200)
+    from stock_analysis_v117 import momentum_series
+    rsi, _macd, _sig, hist = momentum_series(c)
+    tr = [h[0] - l[0]] + [max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1])) for i in range(1, n)]
+    atr = sum(tr[-14:]) / min(14, n)
+    items = []
+
+    def add(key, name, state, value, explain):
+        items.append({"key": key, "name": name, "state": state, "value": value, "explain": explain})
+
+    # 1 趨勢：200 日 EMA
+    if e200[-1]:
+        d = px / e200[-1] - 1
+        add("trend", "趨勢", OK if d > 0 else BAD, f"200 日 EMA {e200[-1]:,.2f}（{d:+.1%}）",
+            "價格在 200 日 EMA 之上，代表長期趨勢向上。" if d > 0 else
+            "價格在 200 日 EMA 之下，長期趨勢偏空，不適合新增部位。")
+    else:
+        add("trend", "趨勢", NA, "日線不足 200 根", "資料不足，無法判斷長期趨勢。")
+
+    # 2 位置：20 / 50 日 EMA，拉高不追
+    if e50[-1]:
+        d20 = px / e20[-1] - 1
+        far = max(0.08, 3 * atr / px)
+        if px < e50[-1]:
+            add("position", "位置", WARN, f"跌破 50 日 EMA {e50[-1]:,.2f}",
+                "跌破 50 日 EMA，回檔支撐轉弱，先等站回。")
+        elif d20 > far:
+            add("position", "位置", WARN, f"高於 20 日 EMA {d20:+.1%}",
+                f"離 20 日 EMA 太遠：拉高不追，等回測 20 日 EMA（約 {e20[-1]:,.2f}）附近再看。")
+        else:
+            add("position", "位置", OK, f"距 20 日 EMA {d20:+.1%}",
+                "在 20／50 日 EMA 支撐附近，位置不追高。")
+    else:
+        add("position", "位置", NA, "日線不足 50 根", "資料不足。")
+
+    # 3 RSI
+    r = rsi[-1]
+    if r is None:
+        add("rsi", "RSI", NA, "★待核對", "資料不足。")
+    elif r >= 70:
+        strong = bool(e200[-1] and px > e200[-1])
+        add("rsi", "RSI", WARN, f"{r:.0f}（超買）",
+            "70 以上叫超買。強勢趨勢裡 RSI 可以一直待在 70 以上，不要只因 70 就賣，但也不追高。" if strong else
+            "70 以上叫超買，追高風險高。")
+    elif r <= 30:
+        add("rsi", "RSI", WARN, f"{r:.0f}（超賣）", "30 以下叫超賣，可能反彈，但趨勢還沒確認前不急著接。")
+    elif r < 45:
+        add("rsi", "RSI", WARN, f"{r:.0f}（偏弱）", "動能偏弱，等回到 50 以上。")
+    else:
+        add("rsi", "RSI", OK, f"{r:.0f}", "介於 45～70，動能健康、未過熱。")
+
+    # 4 MACD
+    if hist[-1] is None:
+        add("macd", "MACD", NA, "★待核對", "資料不足。")
+    else:
+        up = hist[-1] > 0
+        k = 0
+        for i in range(n - 1, 0, -1):
+            if hist[i] is None or hist[i - 1] is None:
+                break
+            if (hist[i] > 0) != (hist[i - 1] > 0):
+                k = n - 1 - i
+                break
+        when = f"{k} 天前" if k else "今天"
+        add("macd", "MACD", OK if up else BAD, f"{'往上' if up else '往下'}交叉（{when}）",
+            "MACD 線在訊號線之上，動能向上。" if up else "MACD 線在訊號線之下，動能變弱。")
+
+    # 5 成本線：近 20 日量加權均價（成交均價的日線替代）
+    if sum(v[-20:]) > 0:
+        tp = [(h[i] + l[i] + c[i]) / 3 for i in range(n - 20, n)]
+        vw = sum(t * x for t, x in zip(tp, v[-20:])) / sum(v[-20:])
+        add("cost", "成本線", OK if px > vw else BAD, f"近 20 日量加權均價 {vw:,.2f}",
+            "價格在近 20 日的平均持有成本之上，買方占優。" if px > vw else
+            "價格在近 20 日的平均持有成本之下，多數買方套牢，上方有賣壓。")
+    else:
+        add("cost", "成本線", NA, "缺成交量", "資料不足。")
+
+    # 6 布林壓縮（只提醒，不計分）
+    bw = []
+    for i in range(19, n):
+        win = c[i - 19:i + 1]
+        m = sum(win) / 20
+        sd = math.sqrt(sum((x - m) ** 2 for x in win) / 20)
+        bw.append(4 * sd / m if m else 0)
+    if len(bw) >= 60:
+        recent = bw[-120:]
+        pct = sum(1 for x in recent if x <= bw[-1]) / len(recent)
+        add("squeeze", "布林通道", INFO, f"寬度位於近 {len(recent)} 日 {pct:.0%}",
+            "通道變窄叫壓縮，可能要出現大行情，但方向未定，要等突破方向。" if pct <= 0.2 else
+            "通道寬度正常，沒有壓縮訊號。")
+
+    # 7 K 棒型態與位置
+    prior = "flat"
+    if n >= 7:
+        chg = c[-2] / c[-7] - 1
+        prior = "up" if chg > 0.03 else "down" if chg < -0.03 else "flat"
+    code, cst, ctext = classify_candle(o[-1], h[-1], l[-1], c[-1], prior)
+    add("candle", "K 棒", cst, CANDLES[code][0], ctext + "別只看一根，要和前幾根一起看。")
+
+    # 8 支撐確認：近 20 日低點與測試次數
+    lo20 = min(l[-21:-1]) if n > 21 else min(l[:-1])
+    hi20 = max(h[-21:-1]) if n > 21 else max(h[:-1])
+    zone = lo20 * 1.015
+    tests = sum(1 for i in range(max(0, n - 21), n) if l[i] <= zone and c[i] >= lo20)
+    if px < lo20:
+        add("support", "支撐", BAD, f"跌破近 20 日低點 {lo20:,.2f}", "跌破支撐，價格行為轉弱。")
+    elif tests >= 3 and px <= lo20 * 1.06:
+        add("support", "支撐", OK, f"{lo20:,.2f} 附近守住 {tests} 次",
+            "支撐被測試多次都守住，價格行為確認支撐有效。")
+    else:
+        add("support", "支撐", INFO, f"支撐 {lo20:,.2f}（{px / lo20 - 1:+.1%}）・壓力 {hi20:,.2f}",
+            "距支撐還有距離或測試次數不足，支撐尚未確認。")
+
+    # 防守價：近 10 日大量 K 棒的低點與近 20 日低點，取較高者（移動停損的概念）
+    vol20 = sum(v[-20:]) / 20 if sum(v[-20:]) > 0 else 0
+    big_lows = [l[i] for i in range(max(0, n - 10), n) if vol20 and v[i] >= 1.5 * vol20 and l[i] < px]
+    defense = max([lo20] + big_lows) if lo20 < px else None
+    risk = (px - defense) / px if defense else None
+
+    # 分母固定為有資料的計分項（含「參考」），讓「幾項符合」的意義一致；待核對的項目不計入。
+    scored = [it for it in items if it["key"] in ("trend", "position", "rsi", "macd", "cost", "candle", "support")
+              and it["state"] in (OK, WARN, BAD, INFO)]
+    good = sum(1 for it in scored if it["state"] == OK)
+    by = {it["key"]: it["state"] for it in items}
+    if by.get("trend") == BAD:
+        verdict = (BAD, "趨勢向下：不新增部位", "價格在 200 日 EMA 之下。等趨勢翻多再評估，持股者依防守價控管。")
+    elif by.get("position") == WARN or (r is not None and r >= 75):
+        verdict = (WARN, "趨勢向上但位置偏高：拉高不追", f"等回測 20 日 EMA（約 {e20[-1]:,.2f}）並守住，再重新檢核。"
+                   if e20[-1] else "等回檔並守住支撐，再重新檢核。")
+    elif good >= 5 and not any(it["state"] == BAD for it in scored):
+        verdict = (OK, "條件多數符合：可依防守價規劃",
+                   "指標、支撐與價格行為互相確認。先決定防守價與部位大小，再決定是否進場。")
+    else:
+        verdict = (WARN, "訊號分歧：先觀望", "指標彼此不一致，單看一個指標沒有用，等更多條件確認。")
+    return {"items": items, "verdict": verdict, "defense": defense, "risk": risk, "score": (good, len(scored)),
+            "price": px, "candle": code}
+
+
+# ---------- 畫面 ----------
+
+def _icon(state, p):
+    color = {OK: p["up"], WARN: p["warn"], BAD: p["dn"], INFO: p["acc"], NA: p["mut"]}[state]
+    path = {OK: "M4 8.5l3 3 5-6.5", WARN: "M8 4v5M8 11.6v.4", BAD: "M5 5l6 6M11 5l-6 6",
+            INFO: "M8 7.5v4M8 4.6v.4", NA: "M5 8h6"}[state]
+    return (f'<svg width="20" height="20" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7.2" '
+            f'fill="{color}" opacity=".16"/><path d="{path}" stroke="{color}" stroke-width="1.9" fill="none" '
+            'stroke-linecap="round"/></svg>')
+
+
+STATE_WORD = {OK: "符合", WARN: "留意", BAD: "不符合", INFO: "參考", NA: "待核對"}
+
+
+def _pal(dark):
+    if dark:
+        return {"ink": "#EEF6FF", "sub": "#B8C7D9", "mut": "#8FA3BA", "rule": "#22324A", "card": "#0D1626",
+                    "up": "#FF7C83", "dn": "#42DCA0", "warn": "#F5B14C", "acc": "#38BDF8"}
+    return {"ink": "#10233D", "sub": "#3E5571", "mut": "#5F7590", "rule": "#D9E3EE", "card": "#FFFFFF",
+                "up": "#C8233F", "dn": "#037D58", "warn": "#B86B00", "acc": "#0369A1"}
+
+
+def checklist_html(state, slot, res, *, dark=False):
+    """進場條件檢核卡。res 為 analyze() 的結果；None 時顯示資料不足。"""
+    from desk_ui import motion
+    p = _pal(dark)
+    if not res:
+        return (f'<div style="border:1px solid {p["rule"]};border-radius:14px;padding:12px 14px;color:{p["mut"]}">'
+                '進場條件檢核：日線不足 30 根，★待核對</div>')
+    vstate, vtitle, vtext = res["verdict"]
+    vcol = {OK: p["up"], WARN: p["warn"], BAD: p["dn"]}[vstate]
+    good, total = res["score"]
+    _, phase = motion.step(state, slot, (vtitle, good, total, round(res["price"], 2)))
+    segs = "".join(
+        f'<i class="ec-seg lm-in" style="animation-delay:{i * 60}ms;background:'
+        f'{({OK: p["up"], WARN: p["warn"], BAD: p["dn"], INFO: p["rule"]}[it["state"]])}"></i>'
+        for i, it in enumerate(x for x in res["items"] if x["key"] in
+                               ("trend", "position", "rsi", "macd", "cost", "candle", "support")
+                               and x["state"] in (OK, WARN, BAD, INFO)))
+    rows = "".join(
+        f'<li class="ec-r ec-{it["state"]}">{_icon(it["state"], p)}<div><div class="ec-h"><b>{escape(it["name"])}</b>'
+        f'<span>{escape(STATE_WORD[it["state"]])}</span><em>{escape(it["value"])}</em></div>'
+        f'<div class="ec-x">{escape(it["explain"])}</div></div></li>' for it in res["items"])
+    if res["defense"]:
+        dfn = (f'<div class="ec-def"><b>防守價參考 {res["defense"]:,.2f}</b>'
+               f'<span>距現價 {res["risk"]:.1%}。跌破即依紀律離場；部位大小請以「可承受虧損 ÷ 這個距離」計算。'
+               '防守價取近 20 日低點與近 10 日大量 K 棒低點中較高者，會隨行情上移。</span></div>')
+    else:
+        dfn = '<div class="ec-def"><span>已跌破近 20 日低點，沒有有效的防守價可參考。</span></div>'
+    css = (
+        "<style>"
+        f".ec{{border:1px solid {p['rule']};border-radius:16px;background:{p['card']};color:{p['ink']};"
+        "padding:14px 16px;margin:8px 0 12px;font-variant-numeric:tabular-nums}"
+        ".ec-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}"
+        f".ec-v{{font-size:1.3rem;font-weight:800;color:{vcol};display:flex;align-items:center;gap:8px}}"
+        f".ec-v i{{width:12px;height:12px;border-radius:50%;background:{vcol};box-shadow:0 0 0 4px {vcol}22}}"
+        f".ec-vt{{font-size:.88rem;color:{p['sub']};margin:4px 0 0;line-height:1.55}}"
+        f".ec-sc{{text-align:right;font-size:.8rem;color:{p['mut']}}}.ec-sc b{{font-size:1.4rem;color:{p['ink']}}}"
+        ".ec-bar{display:flex;gap:4px;margin:10px 0 4px}.ec-seg{flex:1;height:7px;border-radius:4px}"
+        ".ec ul{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:8px}"
+        f".ec-r{{display:grid;grid-template-columns:22px 1fr;gap:8px;padding-top:8px;border-top:1px solid {p['rule']}}}"
+        ".ec-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;font-size:.92rem}"
+        f".ec-h span{{font-size:.76rem;font-weight:700;padding:1px 7px;border-radius:999px;background:{p['rule']}}}"
+        f".ec-ok .ec-h span{{color:{p['up']}}}.ec-warn .ec-h span{{color:{p['warn']}}}.ec-bad .ec-h span{{color:{p['dn']}}}"
+        f".ec-info .ec-h span{{color:{p['acc']}}}.ec-na .ec-h span{{color:{p['mut']}}}"
+        f".ec-h em{{font-style:normal;color:{p['sub']};font-size:.86rem}}"
+        f".ec-x{{font-size:.84rem;color:{p['sub']};line-height:1.55;margin-top:2px}}"
+        f".ec-def{{margin-top:12px;padding:10px 12px;border-radius:10px;border:1px dashed {p['rule']};font-size:.86rem;line-height:1.55}}"
+        f".ec-def b{{display:block;color:{p['ink']}}}.ec-def span{{color:{p['sub']}}}"
+        f".ec-foot{{font-size:.76rem;color:{p['mut']};margin-top:8px}}"
+        "@media (prefers-reduced-motion:no-preference){.ec-seg{transform-origin:left center}}"
+        "</style>")
+    return (css + f'<section class="ec" aria-label="進場條件檢核：{escape(vtitle)}，符合 {good}/{total} 項">'
+            f'<div class="ec-top"><div><div class="ec-v lm-done-{phase}"><i></i>{escape(vtitle)}</div>'
+            f'<div class="ec-vt">{escape(vtext)}</div></div>'
+            f'<div class="ec-sc">進場條件檢核<br><b>{good}</b> / {total} 項符合<br>計分項：趨勢、位置、RSI、MACD、成本線、K 棒、支撐</div></div>'
+            f'<div class="ec-bar" aria-hidden="true">{segs}</div><ul>{rows}</ul>{dfn}'
+            '<div class="ec-foot">依日線收盤計算，盤中會隨最新價變動。這是條件檢核，不是買賣建議；'
+            '不做空、不當沖、不使用融資融券槓桿。</div></section>')

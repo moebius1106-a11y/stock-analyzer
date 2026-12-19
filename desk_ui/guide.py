@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from html import escape
 
-REFRESH_REVISION = "11120-r81"
+REFRESH_REVISION = "11120-r9"
 
 # 每一步：標題、何時看、新手看什麼、怎麼讀、老手加看、在哪裡、前往的頁面
 STEPS = [
@@ -29,8 +29,8 @@ STEPS = [
     },
     {
         "key": "position", "title": "個股位置", "when": "盤中",
-        "look": "個股頁的大字報價、今日高低區間條與日 K。",
-        "read": "價格靠近區間上緣代表今天偏強，靠近下緣偏弱；收在開盤之上為紅 K。",
+        "look": "個股頁的「進場條件檢核」：最上方的結論、符合幾項，以及防守價。",
+        "read": "八項逐一確認趨勢、位置、RSI、MACD、成本線、布林、K 棒與支撐。單一指標不算數，多項一致才有意義；位置太高就拉高不追。",
         "pro": "對照 5 日、20 日、60 日均線的排列，以及分時五檔的委買委賣厚度。",
         "where": "即時 › 行動籌碼室 › 個股", "mode": "mobile_chip_live", "go": "開啟個股",
     },
@@ -63,7 +63,7 @@ MODE_STEP = {
     "forex": (0, "先看美元兌台幣方向，再看 VIX 位階。"),
     "events": (0, "先看今晚美股與法說時程，標出可能影響明天開盤的事件。"),
     "daily_warroom_report": (1, "先看最上方燈號與參考現金，再看機率量尺與 67 檔漲跌分布。"),
-    "mobile_chip_live": (2, "先看大字報價與今日高低區間，再看三大法人與 K 線。"),
+    "mobile_chip_live": (2, "先看進場條件檢核的結論與防守價，再看三大法人與 K 線。"),
     "tw_stock": (4, "先看綜合評分，再看各指標是否同向。"),
     "stock_analysis_v117": (4, "先看十大指標的多空數量，再看葛蘭碧位置。"),
     "us_stock": (4, "先看趨勢與估值，再看與台股相關供應鏈的連動。"),
@@ -266,3 +266,69 @@ def guide_html(dark=False):
             '<p>新手照順序往下捲，每一站都說明先看什麼、怎麼讀，以及在哪一頁。老手可直接點下方按鈕跳到需要的步驟。'
             '本站僅供研究，不構成投資建議；查無即時資料時一律標示 ★待核對。</p></div>')
     return css + f'<section class="sop-guide" aria-label="看盤 SOP 導覽">{head}<ol class="sg-route">{"".join(stations)}</ol></section>'
+
+
+# ---------- R9 指標教室：5 個指標與 10 種 K 棒（台股紅漲綠跌） ----------
+
+INDICATORS = [
+    ("RSI", "70 以上超買、30 以下超賣。強勢趨勢裡 RSI 可以一直在 70 以上，不要只因 70 就賣。"),
+    ("EMA 均線", "價格在 200 日 EMA 之上代表趨勢向上；20／50 日 EMA 是回檔時的支撐。"),
+    ("MACD", "MACD 線往上穿過訊號線，動能向上；往下穿過，動能變弱。"),
+    ("成交均價（VWAP）", "價格在成交均價之上，代表買方控制；之下代表多數買方套牢。"),
+    ("布林通道", "通道變窄叫壓縮，可能要出現大行情，但方向要等突破才知道。"),
+]
+
+LESSON_CANDLES = [
+    ("光頭光腳", "幾乎沒有影線的長實體，最強勢。", (10, 2, 2), "up"),
+    ("大陽線", "長紅實體，買方力道強。", (9, 4, 3), "up"),
+    ("大陰線", "長黑實體，賣方力道強。", (9, 3, 4), "dn"),
+    ("十字線", "開收幾乎相同，多空拔河。", (0.4, 12, 12), "flat"),
+    ("蜻蜓十字", "下方被強力拒絕，下面有人接。", (0.4, 0.5, 20), "flat"),
+    ("墓碑十字", "上方被拒絕，推上去又被砸回。", (0.4, 20, 0.5), "flat"),
+    ("吊人線", "長下影線出現在上漲頂部：頂部警訊。", (4, 1, 14), "up"),
+    ("鎚子線", "與吊人線形狀相同，但出現在下跌後：買方不認帳，偏多。", (4, 1, 14), "up"),
+    ("倒鎚線", "長上影線：上推被打回，要看位置與下一根。", (4, 14, 1), "up"),
+    ("紡錘線", "上下影線加小實體，多空猶豫。", (3, 9, 9), "up"),
+]
+
+
+def _candle_svg(body, upper, lower, tone, p):
+    col = p["up"] if tone == "up" else p["dn"] if tone == "dn" else p["mut"]
+    total = upper + body + lower
+    s = 60 / max(total, 1)
+    yu, yb, yl = 6, 6 + upper * s, 6 + (upper + body) * s
+    return (f'<svg viewBox="0 0 28 72" width="28" height="72" aria-hidden="true">'
+            f'<line class="g-draw" pathLength="1" x1="14" y1="{yu:.1f}" x2="14" y2="{yl + lower * s:.1f}" stroke="{col}" stroke-width="2"/>'
+            f'<rect class="g-grow-y" x="7" y="{yb:.1f}" width="14" height="{max(body * s, 2):.1f}" rx="1.5" fill="{col}"/></svg>')
+
+
+def lessons_html(dark=False):
+    """指標與 K 棒的圖解卡片。捲動進入畫面時畫出；不支援或減少動態時直接顯示。"""
+    p = _pal(dark)
+    ind = "".join(f'<li><b>{escape(n)}</b><span>{escape(t)}</span></li>' for n, t in INDICATORS)
+    cards = "".join(
+        f'<li class="lc">{_candle_svg(*shape, tone, p)}<div><b>{escape(n)}</b><span>{escape(t)}</span></div></li>'
+        for n, t, shape, tone in LESSON_CANDLES)
+    css = f"""<style>
+.sop-learn{{color:{p['ink']};margin:18px 0 6px}}
+.sop-learn .sl-t{{font-size:1.1rem;font-weight:800;margin:0 0 4px}}
+.sop-learn .sl-s{{font-size:.84rem;color:{p['sub']};margin:0 0 10px;line-height:1.55}}
+.sop-learn ul{{list-style:none;margin:0 0 14px;padding:0;display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}}
+.sop-learn ul.sl-ind li{{border:1px solid {p['rule']};border-radius:12px;background:{p['card']};padding:10px 12px;font-size:.86rem;line-height:1.5}}
+.sop-learn li b{{display:block;font-size:.95rem;margin-bottom:2px}}.sop-learn li span{{color:{p['sub']}}}
+.sop-learn .lc{{display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:center;border:1px solid {p['rule']};
+  border-radius:12px;background:{p['card']};padding:8px 12px;font-size:.86rem;line-height:1.5}}
+.sop-learn .sl-key{{font-size:.88rem;padding:10px 12px;border-radius:10px;background:{p['acc_soft']};line-height:1.6}}
+@supports (animation-timeline: view()) {{ @media (prefers-reduced-motion:no-preference) {{
+  .sop-learn li{{animation:sg-card linear both;animation-timeline:view();animation-range:entry 0% entry 70%}}
+  .sop-learn .g-draw{{stroke-dasharray:1;animation:sg-draw linear both;animation-timeline:view();animation-range:entry 20% cover 40%}}
+  .sop-learn .g-grow-y{{transform-box:fill-box;transform-origin:center;animation:sl-grow linear both;animation-timeline:view();animation-range:entry 20% cover 40%}}
+}} }}
+@keyframes sl-grow{{from{{transform:scaleY(.1)}}to{{transform:none}}}}
+</style>"""
+    return (css + '<section class="sop-learn" aria-label="看懂 5 個指標與 10 種 K 棒">'
+            '<div class="sl-t" role="heading" aria-level="3">看懂 5 個指標與 10 種 K 棒</div>'
+            '<p class="sl-s">個股頁的「進場條件檢核」就是用這些觀念逐項判斷。K 棒採台股配色：紅漲綠跌。</p>'
+            f'<ul class="sl-ind">{ind}</ul><ul>{cards}</ul>'
+            '<div class="sl-key"><b>最重要的一件事：</b>單看一個指標或一根 K 棒沒有用。'
+            '要「指標＋支撐壓力＋價格行為」互相確認；同一種形狀出現在不同位置，意義也不同。</div></section>')

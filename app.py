@@ -46,9 +46,9 @@ def _align_release():
     """A running Cloud process can retain imports across a source update."""
     import importlib
     with _release_lock():
-        for name in ("desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "market_live", "mobile_chip_hub", "daily_warroom_report"):
+        for name in ("desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r81":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r9":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -4747,6 +4747,7 @@ with st.expander("看盤 SOP　新手從這裡開始：六個步驟由淺入深"
     if _sop_panel.open:
         st.toggle("顯示新手提示（老手可關閉，只保留進度列）", key="sop_novice")
         st.markdown(_guide.guide_html(_sop_dark), unsafe_allow_html=True)
+        st.markdown(_guide.lessons_html(_sop_dark), unsafe_allow_html=True)
         # 逐列排三顆，手機折行時仍維持 1→6 的順序
         for _row in range(0, len(_guide.STEPS), 3):
             for _col, (_i, _s) in zip(st.columns(3), list(enumerate(_guide.STEPS))[_row:_row + 3]):

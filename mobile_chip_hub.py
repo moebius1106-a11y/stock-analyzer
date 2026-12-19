@@ -669,7 +669,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r81"
+REFRESH_REVISION = "11120-r9"
 
 
 def _refresh_ticks_if_due(
@@ -3357,6 +3357,12 @@ def render_mobile_chip_hub_mode(
                         unsafe_allow_html=True)
         else:
             st.caption(f"🏦 證交所三大法人（{t86_date}）：★待核對（上櫃／ETF 或非營業日）")
+
+        # ★ R9 進場條件檢核：用與 K 線圖相同的日線，逐項判斷目前狀況（條件檢核，不是買賣建議）
+        if frame is not None and not frame.empty:
+            from desk_ui import entry as _entry
+            st.markdown(_entry.checklist_html(st.session_state, f"ec_{sel_code}", _entry.analyze(frame),
+                                              dark=_is_dark_theme()), unsafe_allow_html=True)
 
         with st.expander("進階圖層　費波測距、量價與防線", expanded=False):
             if frame is not None:
