@@ -10,7 +10,7 @@
 
 硬性安全紅線：
 - 不建議做空、不建議放空、不建議當沖、零槓桿；純粹提供量化分析建議，非投資建議。
-- 台股紅漲綠跌；自動攔截永久禁區 (3443/3037/3374/5274) 與風險隔離 (2314/76101)。
+- 台股紅漲綠跌；R10 解禁 3443/3037/3374/5274/76101/00631L，2314 已下市不給買賣點。
 - 資料品管（data-quality-checker）：所有數據即時連線，缺失一律標註 ★待核對，絕不捏造。
 """
 
@@ -31,8 +31,11 @@ logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
 
-RESTRICTED_CODES = {"3443", "3037", "3374", "5274"}
-ISOLATED_CODES = {"2314", "76101"}
+from desk_ui import policy as _policy
+
+# R10：解禁 3443／3037／3374／5274／76101／00631L；只剩已下市代號不給買賣點
+RESTRICTED_CODES = set(_policy.PERMANENT_BAN)
+ISOLATED_CODES = set(_policy.BLOCKED_CODES)
 
 DIVIDEND_DEFENSE_UNIVERSE: list[tuple[str, str]] = [
     ("2603.TW", "2603 長榮"),
@@ -290,7 +293,7 @@ def compute_exit_and_vol_plan(raw_symbol: str, target_vol_pct: float = 15.0) -> 
     # volatility-target-sizer 純比例公式（不觸及個人金額）
     ref_vol = max(vol20 or 20.0, 5.0)
     raw_weight = min(100.0, round((target_vol_pct / ref_vol) * 100.0, 1))
-    # 針對 00631L 等槓桿 ETF 額外壓低建議權重參考並強制禁加碼提醒
+    # 針對 00631L 等槓桿 ETF 額外壓低建議權重參考（波動約為大盤兩倍）
     is_00631L = code == "00631L"
     if is_00631L:
         raw_weight = min(raw_weight, 10.0)
@@ -491,7 +494,7 @@ def render_tradermonty_suite_hub_mode() -> None:
         st.markdown("#### 🛡️ 下單前 6 項紀律檢核閘門（`pre-trade-discipline-gate`）")
         st.caption("規劃現股零股前逐項勾選，任一紅線未過即自動攔截提醒：")
         g1 = st.checkbox("✅ 1. 本次為「現股零股 ROD 限價單」（絕不做空、不放空、不當沖、零槓桿）", value=True, key="tm_g1")
-        g2 = st.checkbox("✅ 2. 標的已避開永久禁區（3443/3037/3374/5274）與隔離股（2314/76101）", value=True, key="tm_g2")
+        g2 = st.checkbox("✅ 2. 標的非已下市股（2314 台揚已於 2026/12/21 終止上市）", value=True, key="tm_g2")
         g3 = st.checkbox("✅ 3. 並非在 09:00～10:00 開盤衝動追高或接急跌刀", value=False, key="tm_g3")
         g4 = st.checkbox("✅ 4. 並非對 00631L（正2槓桿 ETF）進行加碼或攤平", value=True, key="tm_g4")
         g5 = st.checkbox("✅ 5. 保留防禦現金已達標（常態 25%～40%，紅燈 35%～40%）", value=True, key="tm_g5")
@@ -531,12 +534,10 @@ def render_tradermonty_suite_hub_mode() -> None:
         if not plan.get("ok"):
             st.warning(plan.get("error"))
         else:
-            if plan["is_restricted"]:
-                st.error("🚫 **永久絕對禁區警告**：3443/3037/3374/5274 全面禁碰，僅供數據檢視！")
-            elif plan["is_isolated"]:
-                st.error("⚠️ **風險隔離警告**：2314/76101 嚴禁買進與接刀！")
+            if plan["is_isolated"]:
+                st.error("🚫 " + _policy.blocked_text(st.session_state.tm_sym))
             elif plan["is_00631L"]:
-                st.warning("💎★ **00631L 特別監控紀律**：永遠嚴禁再加碼、嚴禁攤平！若反彈遇壓可依下方均線與 ATR 分批適度調節回收防禦現金。")
+                st.info("💎 **00631L 槓桿型 ETF**：波動約為加權兩倍，權重參考上限 10%；可依下方均線與 ATR 規劃分批 ROD 限價與防守價。")
 
             pct_cls = "tm-up" if plan["pct"] > 0 else "tm-dn"
             st.markdown(

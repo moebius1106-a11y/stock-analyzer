@@ -3,7 +3,7 @@
 設計原則：
 1. 100% 手機 RWD 防跑版：全站採用 CSS auto-fit 響應式網格與可橫向滑動表格，不擠壓不破版。
 2. 零捏造數據（data-quality-checker）：所有數字皆來自即時抓取（Yahoo Finance / FRED / TWSE），缺失一律標註 ★待核對。
-3. 硬性風控底線：台股紅漲綠跌；自動標示永久禁區 (3443/3037/3374/5274) 與風險隔離 (2314/76101)；絕不硬編個人持股張數。
+3. 硬性風控底線：台股紅漲綠跌；R10 解禁 3443/3037/3374/5274/76101，2314 已下市標示不給買賣點；絕不硬編個人持股張數。
 4. 支援「一句話換股票 Skill」：讀取 data/research_desk_focus.json 自動連動最新指定研究標的。
 """
 
@@ -34,8 +34,11 @@ logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 BASE_DIR = Path(__file__).resolve().parent
 TAIPEI_TZ = timezone(timedelta(hours=8))
 
-RESTRICTED_CODES = {"3443", "3037", "3374", "5274"}
-ISOLATED_CODES = {"2314", "76101"}
+from desk_ui import policy as _policy
+
+# R10：解禁 3443／3037／3374／5274／76101／00631L；只剩已下市代號不給買賣點
+RESTRICTED_CODES = set(_policy.PERMANENT_BAN)
+ISOLATED_CODES = set(_policy.BLOCKED_CODES)
 
 SECTOR_ETFS: list[tuple[str, str]] = [
     ("SOXX", "半導體 (SOXX)"),
@@ -481,6 +484,7 @@ def _fetch_stock_research_pack(raw_symbol: str) -> dict[str, Any]:
         "target_mean": _safe_float(info.get("targetMeanPrice")),
         "is_restricted": code_clean in RESTRICTED_CODES,
         "is_isolated": code_clean in ISOLATED_CODES,
+        "code": code_clean,
         "updated_at": datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M:%S CST"),
     }
 
@@ -744,10 +748,8 @@ def render_research_desk_hub_mode() -> None:
         if not pack.get("ok"):
             st.error(pack.get("error", "查無資料"))
         else:
-            if pack["is_restricted"]:
-                st.error("🚫 **V10.25 永久絕對禁區警告**：此標的屬於全面禁碰清單（3443/3037/3374/5274），僅供數據檢視，嚴禁交易！")
-            elif pack["is_isolated"]:
-                st.error("⚠️ **風險隔離警告**：此標的具下市或極低流動性風險（2314/76101），嚴禁買進或接刀！")
+            if pack["is_isolated"]:
+                st.error("🚫 " + _policy.blocked_text(pack.get("code") or ""))
 
             ma_trend = "🔺 多頭排列" if (pack["price"] > pack["ma20"] > pack["ma60"]) else (
                 "🔻 空頭壓抑" if (pack["price"] < pack["ma20"] < pack["ma60"]) else "⚖️ 均線震盪整理"

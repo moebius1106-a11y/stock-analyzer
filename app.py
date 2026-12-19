@@ -46,9 +46,9 @@ def _align_release():
     """A running Cloud process can retain imports across a source update."""
     import importlib
     with _release_lock():
-        for name in ("desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "market_live", "mobile_chip_hub", "daily_warroom_report"):
+        for name in ("desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r91":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r10":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -763,7 +763,9 @@ def validate_and_sanitize_settings(data, default_s=None):
     sanitized["font_scale"] = raw_scale if raw_scale in valid_scales else "標準字體 (100%)"
 
     raw_theme = str(data.get("ui_theme", default_s.get("ui_theme", "極淨白・科技終端 (亮白高質感・推薦)")))
-    if "深空" in raw_theme:
+    if "Muse" in raw_theme:
+        sanitized["ui_theme"] = "深空曜石・Muse 玻璃流光"
+    elif "深空" in raw_theme:
         sanitized["ui_theme"] = "深空曜石 (機構深色)"
     else:
         sanitized["ui_theme"] = "極淨白・科技終端 (亮白高質感・推薦)"
@@ -4598,6 +4600,16 @@ _install_desk()
 from desk_ui import motion as _motion
 st.markdown(_motion.motion_css("深空曜石" in curr_ui_theme) + _motion.surface_css("深空曜石" in curr_ui_theme),
             unsafe_allow_html=True)
+# ★ R10 Muse 視覺：主題選 Muse 時疊加玻璃流光；提示列與導覽卡樣式各主題共用
+from desk_ui import muse as _muse, mylist as _mylist
+_is_muse = _muse.is_muse(curr_ui_theme)
+st.markdown((_muse.muse_css() if _is_muse else "") + _muse.common_css("深空曜石" in curr_ui_theme),
+            unsafe_allow_html=True)
+_store_cmd = st.session_state.pop("mqd_store_cmd", None) or {}
+if st.session_state.pop("_mqd_guide_save", False):
+    _store_cmd["guide_done"] = True
+_mqd_stored = _muse.store(**_store_cmd)
+_mylist.restore_from_browser(_mqd_stored)
 _market_top = st.empty()
 _market_strip = st.empty()
 
@@ -4633,7 +4645,8 @@ _NAV_GROUPS = {
         ("📢 外電法說", "events"),
     ],
     "⚡ 一鍵戰報": [
-        ("📋 全67檔LINE戰報", "daily_warroom_report"),
+        ("📋 全78檔LINE戰報", "daily_warroom_report"),
+        ("⭐ 我的清單", "my_list"),
     ],
     "🔍 診斷": [
         ("🇹🇼 台股診斷", "tw_stock"),
@@ -4644,7 +4657,7 @@ _NAV_GROUPS = {
         ("📈 美股期貨", "us_futures"),
     ],
     "🧠 量化": [
-        ("⚡ 67檔DCF", "quant_suite"),
+        ("⚡ 78檔DCF", "quant_suite"),
         ("🔎 全市場選股", "twse_screener"),
         ("🏛️ 跨市研究台", "research_desk"),
         ("🧠 AI研究總部", "ai_agents"),
@@ -4690,12 +4703,11 @@ else:
         label_visibility="collapsed",
     )
 
-# 若點擊置頂『⚡ 一鍵戰報』，免點第二層直接 1 秒啟動全 67 檔即時戰報模式！
-if _picked_grp == "⚡ 一鍵戰報":
-    if st.session_state.main_mode != "daily_warroom_report":
-        st.session_state.main_mode = "daily_warroom_report"
-        st.session_state["_v113_synced_mode"] = "daily_warroom_report"
-        st.rerun()
+# 點擊置頂『⚡ 一鍵戰報』即直達 78 檔戰報；R10 起同組多一頁「⭐ 我的清單」，已在組內時不再強制跳轉
+if _picked_grp == "⚡ 一鍵戰報" and st.session_state.main_mode not in ("daily_warroom_report", "my_list"):
+    st.session_state.main_mode = "daily_warroom_report"
+    st.session_state["_v113_synced_mode"] = "daily_warroom_report"
+    st.rerun()
 else:
     _sub_items = _NAV_GROUPS.get(_picked_grp, _NAV_GROUPS["📡 即時"])
     _sub_labels = [lbl for lbl, _ in _sub_items]
@@ -4736,12 +4748,44 @@ else:
                         st.session_state.main_mode = _mkey
                         st.rerun()
 
+# ★ R10 導覽列：三路徑導覽、名詞白話、粒子特效（Muse 主題；檔位存在瀏覽器 mqd_fx，預設低）
+_fx_level = st.session_state.get("mqd_fx_select") if st.session_state.get("_mqd_fx_user") else None
+_fx_reported = _muse.particles(_fx_level, muse=_is_muse)
+if _fx_reported is not None and not st.session_state.get("_mqd_fx_user"):
+    st.session_state["mqd_fx_select"] = max(0, min(3, int(_fx_reported)))
+    st.session_state["_mqd_fx_user"] = True
+_tool_row = st.container(key="mqd_toolrow")
+_tool_cols = _tool_row.columns([1, 1, 1.2] if _is_muse else [1, 1])
+if _tool_cols[0].button("🧭 導覽", key="mqd_tour_open", use_container_width=True):
+    st.session_state["mqd_welcome"] = True
+with _tool_cols[1]:
+    _muse.glossary_popover()
+if _is_muse:
+    st.session_state.setdefault("mqd_fx_select", 1)
+    with _tool_cols[2].popover(f"✨ 粒子：{_muse.FX_LEVELS[int(st.session_state['mqd_fx_select'])]}",
+                               use_container_width=True):
+        st.radio("粒子特效", range(4), format_func=lambda i: _muse.FX_LEVELS[i], key="mqd_fx_select",
+                 horizontal=True, on_change=lambda: st.session_state.update(_mqd_fx_user=True))
+        st.caption("紅綠粒子只是背景氛圍，不代表行情；選擇存在這台瀏覽器，覺得干擾可關閉。")
+if (isinstance(_mqd_stored, dict) and not _mqd_stored.get("guide_done")
+        and not st.session_state.get("_mqd_welcomed")):
+    st.session_state["_mqd_welcomed"] = True
+    st.session_state["mqd_welcome"] = True
+if st.session_state.get("mqd_guide_done") and not st.session_state.get("_mqd_guide_saved"):
+    st.session_state["_mqd_guide_saved"] = True
+    st.session_state["_mqd_guide_save"] = True
+if st.session_state.pop("mqd_welcome", False):
+    _muse.welcome_dialog()
+_muse.render_tour()
+
 # ★ R7 看盤 SOP：每頁一條 6 步驟進度列（新手多一行「這頁先看什麼」），以及可展開的捲動式導覽
 from desk_ui import guide as _guide
 _sop_dark = "深空曜石" in curr_ui_theme
 st.session_state.setdefault("sop_novice", True)
 st.markdown(_guide.stepper_html(st.session_state.main_mode, novice=st.session_state["sop_novice"], dark=_sop_dark),
             unsafe_allow_html=True)
+if st.session_state.get("sop_novice", True):
+    st.markdown(_muse.hint_html(st.session_state.main_mode), unsafe_allow_html=True)
 with st.expander("看盤 SOP　新手從這裡開始：六個步驟由淺入深", expanded=False, key="sop_guide_panel",
                  on_change="rerun") as _sop_panel:
     if _sop_panel.open:
@@ -4794,7 +4838,7 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
 
     with sys_tab_cfg:
         st.caption(f"📌 本機參數檔：`{SETTINGS_FILE}`（雲端建議搭配「備份還原」保存個人設定）")
-        theme_opts = ["極淨白・科技終端 (亮白高質感・推薦)", "深空曜石 (機構深色)"]
+        theme_opts = ["極淨白・科技終端 (亮白高質感・推薦)", "深空曜石 (機構深色)", "深空曜石・Muse 玻璃流光"]
         saved_theme = user_memory.get("ui_theme", "極淨白・科技終端 (亮白高質感・推薦)")
         def_theme_idx = theme_opts.index(saved_theme) if saved_theme in theme_opts else 0
         u_theme = st.selectbox("🎨 終端顯示主題", options=theme_opts, index=def_theme_idx, key="prof_ui_theme_choice")
@@ -5931,6 +5975,10 @@ with _primary_workspace:
     # ================= 模式 15：🤖 V11.6 本機模擬自動交易唯讀監控面板 =================
     elif st.session_state.main_mode == "sim_monitor":
         render_sim_monitor_panel_mode()
+
+    # ================= 模式 19：⭐ R10 我的清單（瀏覽器保存，一鍵戰報連動） =================
+    elif st.session_state.main_mode == "my_list":
+        _mylist.render(stock_names=GLOBAL_STOCK_NAMES)
 
     # ================= 模式 16：🔬 V11.7 深度個股技術分析 × 葛蘭碧八大法則 =================
     elif st.session_state.main_mode == "stock_analysis_v117":

@@ -47,8 +47,12 @@ COLOR_FLAT = "#94A3B8"     # 平盤中性
 COLOR_DEFENSE = "#F59E0B"  # 防守線／費波警示琥珀色
 COLOR_ACCENT = "#38BDF8"   # 科技藍高亮
 
-RESTRICTED_CODES = {"3443", "3037", "3374", "5274"}
-ISOLATED_CODES = {"2314", "76101"}
+from desk_ui import policy as _policy
+
+# R10：解禁 3443／3037／3374／5274／76101／00631L；只剩已下市代號不給買賣點
+# 行動籌碼室：已下市代號不切換、不查即時行情（原禁區檢查沿用於已下市）
+RESTRICTED_CODES = set(_policy.BLOCKED_CODES)
+ISOLATED_CODES = set(_policy.BLOCKED_CODES)
 
 DEFAULT_MOBILE_UNIVERSE: list[tuple[str, str]] = [
     ("2330.TW", "台積電"),
@@ -669,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r91"
+REFRESH_REVISION = "11120-r10"
 
 
 def _refresh_ticks_if_due(
@@ -1506,18 +1510,18 @@ def _render_hero_radar_card(
     pct = symbol_info.get("pct_change")
     tags = list(symbol_info.get("tags", []))
 
-    if code in RESTRICTED_CODES:
+    if code in ISOLATED_CODES:
         st.markdown(
-            f'<div class="v11-ban-alert">⛔ 永久禁區攔截：{code} {name}（3443 / 3037 / 3374 / 5274），僅供數據觀察，嚴禁任何進場操作。</div>',
+            f'<div class="v11-ban-alert">🚫 {escape(_policy.blocked_text(code))}</div>',
             unsafe_allow_html=True,
         )
-    elif code in ISOLATED_CODES:
+    elif code in _policy.CONVERTIBLE:
         st.markdown(
-            f'<div class="v11-ban-alert">⚠️ 風險隔離警示：{code} {name}（2314 / 76101），請嚴格隔離風險、切勿追價接刀。</div>',
+            f'<div class="v11-ban-alert">★待核對：{escape(_policy.convertible_text(code))}</div>',
             unsafe_allow_html=True,
         )
     elif code == "00631L":
-        tags = ["💎★禁加碼攤平"] + [t for t in tags if "00631L" not in t]
+        tags = ["💎槓桿 ETF"] + [t for t in tags if "00631L" not in t]
 
     if live_price is None or float(live_price) <= 0:
         px_str, pct_cls, pct_str = "★待核對", "v11-fl", "★待核對"
@@ -2039,7 +2043,7 @@ def _validate_switch_code(raw_input: str, current_code: str) -> tuple[str | None
         )
     if cleaned in RESTRICTED_CODES:
         return None, (
-            f"代號「{cleaned}」屬站內隔離標的，禁止切換與查詢；目前仍檢視 {current_code}。"
+            f"代號「{cleaned}」已下市，無法查詢即時行情；目前仍檢視 {current_code}。"
         )
     return cleaned, None
 
@@ -2455,7 +2459,7 @@ def parse_portfolio_rows(frame: pd.DataFrame | None) -> tuple[list[dict[str, Any
             continue
         code, err = _validate_switch_code(str(raw_code or ""), "")
         if err:
-            problems.append(f"第 {i} 列代號「{str(raw_code)[:12]}」無效或屬隔離標的")
+            problems.append(f"第 {i} 列代號「{str(raw_code)[:12]}」無效或已下市")
             continue
         try:
             if isinstance(raw_shares, bool):
@@ -2686,7 +2690,7 @@ def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any], focus:
         f'<div style="font-size:0.7rem;color:{c["sub"]};white-space:nowrap;">漲 {pulse["up"]}・平 {pulse["flat"]}・跌 {pulse["down"]}</div>'
         f'</div></div>'
         f'<div class="rd-mini" style="{mini}margin-top:8px;">'
-        f'{cell("持股市值", f"{pulse["value"]:,.0f}", c["txt"])}'
+        f'{cell("持股市值", format(pulse["value"], ",.0f"), c["txt"])}'
         f'{cell("未實現損益", unreal_s, unreal_col)}'
         f'{cell("比大盤", bench_big, bench_col)}'
         f'</div>'
@@ -3032,7 +3036,7 @@ def render_mobile_chip_hub_mode(
         entry = next((r for r in st.session_state["mc_watchlist"] if r["code"] == selected), {})
         symbol = entry.get("yf_ticker") or _to_yf_ticker(selected, stock_names)
         if selected in RESTRICTED_CODES or selected in ISOLATED_CODES:
-            st.warning("此標的已隔離，暫停查詢。")
+            st.warning("此標的已下市，暫停查詢（僅保留歷史紀錄）。")
         elif section == "財務":
             reader.financial(selected, symbol)
         else:
@@ -3270,7 +3274,7 @@ def render_mobile_chip_hub_mode(
         if section == "分時五檔":
             st.subheader(f"{cur.get('name') or sel_code}　{sel_code} · 分時五檔")
             if sel_code in RESTRICTED_CODES or sel_code in ISOLATED_CODES:
-                st.warning("此標的已隔離，暫停盤口顯示。")
+                st.warning("此標的已下市，暫停盤口顯示。")
                 return
             st.caption(badge or "行情待核對")
             from desk_ui import minutes
@@ -3309,7 +3313,7 @@ def render_mobile_chip_hub_mode(
         ew_res = analyze_elliott_wave_v11(frame, reversal_pct=rev_pct)
         restricted = sel_code in RESTRICTED_CODES or sel_code in ISOLATED_CODES
         if restricted or sel_code == "00631L":
-            st.warning("隔離或風險限制標的，僅供觀察，禁止進場或加碼。")
+            st.warning("已下市標的，僅保留歷史紀錄，不給買賣點。")
         shown = not restricted and render_desk(
             frame, ew_res, note, "daily_desk_"+yf_tk, name=cur.get("name") or sel_code,
             symbol=yf_tk, status=badge, price=cur.get("price"), pct=cur.get("pct_change"),

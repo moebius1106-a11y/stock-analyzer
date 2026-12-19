@@ -9,8 +9,8 @@
 6. 葛蘭碧八大法則三均線分頁（月線 20MA ±8%、季線 60MA ±12%、年線 200MA ±20% 含 20 日量比）
 7. 多子圖 Plotly 互動 K 線圖（7 項顯示切換：SMA / BBANDS / VOLUME / MACD / RSI / KD / ATR）
 
-合規紅線：純輔助分析、非投資建議；嚴守永久禁區（3443/3037/3374/5274）、隔離股（2314/76101）、
-00631L 禁加碼提醒、台股紅漲綠跌、無券商連線與下單功能。
+合規紅線：純輔助分析、非投資建議；R10 起解禁 3443/3037/3374/5274/76101/00631L，2314 台揚已下市不給買賣點；
+台股紅漲綠跌、無券商連線與下單功能。
 """
 
 from __future__ import annotations
@@ -61,8 +61,26 @@ try:
 except ImportError:  # pragma: no cover
     yf = None  # type: ignore[assignment]
 
-RESTRICTED_CODES = {"3443", "3037", "3374", "5274"}
-ISOLATED_CODES = {"2314", "76101"}
+def _load_policy():
+    """Load desk_ui/policy.py without running desk_ui/__init__ (which imports this module)."""
+    import importlib.util
+    import sys as _sys
+    from pathlib import Path as _Path
+    mod = _sys.modules.get("desk_ui.policy")
+    if mod is None:
+        spec = importlib.util.spec_from_file_location(
+            "desk_ui.policy", _Path(__file__).resolve().parent / "desk_ui" / "policy.py")
+        mod = importlib.util.module_from_spec(spec)
+        _sys.modules["desk_ui.policy"] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
+_policy = _load_policy()
+
+# R10：解禁 3443／3037／3374／5274／76101／00631L；只剩已下市代號不給買賣點
+RESTRICTED_CODES = set(_policy.PERMANENT_BAN)
+ISOLATED_CODES = set(_policy.BLOCKED_CODES)
 
 INDUSTRY_WEIGHTS = {
     "半導體/電子/科技": {"^SOX": 0.45, "^IXIC": 0.30, "TSM": 0.25},
@@ -726,7 +744,7 @@ def _recent_closes(frame, n):
 def _fetch_stock_ohlcv_and_valuation(code: str) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
     if yf is None or pd is None:
         return [], {}, "未安裝 yfinance/pandas"
-    if code in RESTRICTED_CODES or code == "76101":
+    if code in RESTRICTED_CODES or code in _policy.BLOCKED_CODES or code in _policy.CONVERTIBLE:
         return [], {}, ""
     for suffix in ((".TWO", ".TW") if code in {"3324", "8042"} else (".TW", ".TWO")):
         sym = f"{code}{suffix}"
@@ -967,16 +985,13 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     if not code:
         st.warning("請輸入台股代號，可附 .TW 或 .TWO。")
         return
-    if code in RESTRICTED_CODES:
-        st.error(f"⛔ `{code}` 屬於系統永久禁區標的（3443/3037/3374/5274），依風控紅線攔截分析與進場建議。")
+    if code in _policy.BLOCKED_CODES:
+        st.warning("🚫 " + _policy.blocked_text(code))   # 顯示歷史結構，進出場訊號暫停
+    if code in _policy.CONVERTIBLE:
+        st.warning("★待核對：" + _policy.convertible_text(code))
         return
-    if code == "76101":
-        st.warning("此代號屬隔離清單，個股分析不套用普通股行情。")
-        return
-    if code in ISOLATED_CODES:
-        st.warning(f"⚠️ `{code}` 屬於風險隔離標的（2314/76101），僅供結構觀察，嚴禁加碼攤平。")
     if code == "00631L":
-        st.warning("⚠️ `00631L` 為槓桿型商品，嚴守禁加碼攤平與嚴控部位上限紀律。")
+        st.info("`00631L` 為槓桿型 ETF，單日波動約為加權指數兩倍；部位大小請依防守價距離計算。")
 
     if submitted or st.session_state.get("v117_last_code") == code:
         st.session_state["v117_last_code"] = code
@@ -1010,7 +1025,7 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
                    "以下分數僅供結構檢視，★待核對，不可視為今日訊號。")
     paused = stale or code in ISOLATED_CODES or (use_vix and dec["vix_status"] == "★待核對")
     if paused and not stale:
-        reason = "隔離標的，僅供結構觀察" if code in ISOLATED_CODES else "啟用的 VIX 濾網缺少有效資料"
+        reason = "已下市，僅保留歷史紀錄" if code in ISOLATED_CODES else "啟用的 VIX 濾網缺少有效資料"
         dec = dict(dec, suggested_pos_pct=0, badge="暫停判讀",
                    banner=f"⏸️ {reason}，暫停方向與部位建議（★待核對）")
     st.info(f"**{dec['banner']}** ｜ `{disp_name}（{code}）` ｜ 資料日期：`{bars[-1]['date']}`")

@@ -95,7 +95,7 @@ def public_panel(code, watch, kind, blocked):
         else "報表交易單位（餘額與增減沿用證交所資券報表）"
     )
     st.caption(
-        f"[證交所 {source}]({LINKS[kind]})　·　僅涵蓋該報表收錄的上市證券，排除站內隔離標的。"
+        f"[證交所 {source}]({LINKS[kind]})　·　僅涵蓋該報表收錄的上市證券，排除已下市標的。"
     )
     today = cr.taipei_today()
     custom = st.checkbox("指定交易日", key="c45_custom_" + kind)
@@ -413,7 +413,7 @@ def chart_panel(code, hp):
 
 def render(code, watch, history_provider, blocked):
     if not cr.SYMBOL.fullmatch(code) or code in blocked:
-        st.warning("代號無效或屬隔離標的，停止研究。")
+        st.warning("代號無效或已下市，停止研究。")
         return
     st.subheader(f"籌碼研究　{code}")
     st.caption("模組 45　·　唯讀研究　·　資料日期依各來源分開顯示")

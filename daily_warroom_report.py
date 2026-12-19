@@ -1,4 +1,4 @@
-"""V11.5 一鍵全 67 檔跨市場即時戰報 × 全日 54 時段 5 分鐘預測 × LINE 純文字自動切篇引擎（單檔扁平架構）.
+"""R10 一鍵全 78 檔跨市場即時戰報 × 全日 54 時段 5 分鐘預測 × LINE 純文字自動切篇引擎（單檔扁平架構）.
 
 核心模組（模組 41 & 42）：
 - 模組 41｜⚡ 一鍵跨市連線與全日 54 時段（09:00–13:30）每 5 分鐘規則式情境估算引擎（未經回測校準）：
@@ -40,11 +40,13 @@ try:
 except Exception:
     analyze_elliott_wave_v11 = None
 
+from desk_ui import policy as _policy
+
 try:
     from quant_enhancer import FULL_WATCHLIST_67, RESTRICTED_CODES
 except Exception:
-    FULL_WATCHLIST_67 = []
-    RESTRICTED_CODES = {"3443", "3037", "3374", "5274", "2314", "76101"}
+    FULL_WATCHLIST_67 = list(_policy.WATCHLIST_78)
+    RESTRICTED_CODES = set(_policy.BLOCKED_CODES)
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
 DISCLAIMER_LINE = "⚠️ 僅供量化研究參考，非投資建議，最終決策由使用者自行負責。"
@@ -73,25 +75,28 @@ WALL_STREET_TARGETS: list[tuple[str, str, str]] = [
     ("WTX", "WTX=F", "台指期貨"),
 ]
 
-# 67 檔群組顯示順序與標題
+# R10：78 檔群組顯示順序與標題（來源 desk_ui/policy.py）
+DELISTED_GROUP = "🚫已下市"
 GROUP_DISPLAY_ORDER: list[tuple[str, str]] = [
-    ("⭐重點星號", "1. ⭐ 新增重點星號（1 檔）"),
-    ("💎五大重點", "2. 💎★ 五大重點關注（5 檔）"),
-    ("🏭台積電擴廠", "3. 🏭 台積電擴廠重要供應鏈模組（6 檔）"),
-    ("🏛️核心權值", "4. 🏛️ 核心原型與大型權值（8 檔）"),
-    ("⚡AI科技供應鏈", "5. ⚡ AI／PCB／光通訊／散熱與設備（24 檔）"),
-    ("🚢傳產記憶體ETF", "6. 🚢 傳產／航運／軍工／記憶體／主動 ETF（19 檔）"),
-    ("⚠️高波動警戒", "7. ⚠️ 高波動警戒（3 檔）"),
-    ("📌我的自選", "8. 📌 我的自選股（不在內建清單者）"),
-    ("⛔風險隔離", "9. ⛔ 風險隔離與永久禁區攔截"),
+    *[(k, f"{n}. {t}") for n, (k, t) in enumerate(_policy.GROUP_TITLES, 1)],
+    ("📌我的自選", f"{len(_policy.GROUP_TITLES) + 1}. 📌 我的自選股（不在內建清單者）"),
+    (DELISTED_GROUP, f"{len(_policy.GROUP_TITLES) + 2}. 🚫 已下市（保留歷史紀錄，不給買賣點）"),
 ]
 MY_GROUP = "📌我的自選"
 _CODE_RE = re.compile(r"[0-9]{4,6}[A-Z]?")
 
 
-def build_watchlist_specs(extra_symbols=None) -> list[tuple[str, str, str, str, str]]:
-    """內建清單加上使用者自選股（去重；隔離代號不另加）。extra_symbols 為 [(yf 代號, 名稱), ...]。"""
-    specs = list(FULL_WATCHLIST_67)
+def build_watchlist_specs(extra_symbols=None, base_codes=None) -> list[tuple[str, str, str, str, str]]:
+    """內建清單加上使用者自選股（去重；已下市代號歸入已下市組）。extra_symbols 為 [(yf 代號, 名稱), ...]。
+
+    R10：base_codes 為「⭐ 我的清單」的代號順序；給定時只保留清單內的內建標的，清單外的代號當自選股加入。"""
+    builtin = {s[0]: s for s in FULL_WATCHLIST_67}
+    if base_codes:
+        order = [str(c).strip().upper() for c in base_codes if str(c).strip()]
+        specs = [builtin[c] for c in dict.fromkeys(order) if c in builtin]
+        extra_symbols = [(c, c) for c in order if c not in builtin] + list(extra_symbols or [])
+    else:
+        specs = list(FULL_WATCHLIST_67)
     seen = {s[0] for s in specs}
     for item in extra_symbols or []:
         try:
@@ -105,8 +110,8 @@ def build_watchlist_specs(extra_symbols=None) -> list[tuple[str, str, str, str, 
         if not sym.endswith((".TW", ".TWO")):
             sym = f"{code}.TW"
         clean = re.sub(r"[<>\"'`\x00-\x1f]", "", str(name or code))[:16] or code
-        # 隔離代號仍列出（歸入風險隔離組，只顯示攔截說明，不查價）
-        specs.append((code, sym, clean, "⛔風險隔離" if code in RESTRICTED_CODES else MY_GROUP, "個股"))
+        # 已下市代號仍列出（歸入已下市組，只顯示下市說明，不查價）
+        specs.append((code, sym, clean, DELISTED_GROUP if code in RESTRICTED_CODES else MY_GROUP, "個股"))
         seen.add(code)
     return specs
 
@@ -604,7 +609,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None, hist_map=None)
                     "type": asset_type,
                     "ok": False,
                     "restricted": True,
-                    "note": "⛔ 隔離／禁區攔截（嚴禁進場）",
+                    "note": "🚫 " + (_policy.blocked_text(code) or "已下市，不給買賣點"),
                 }
             )
             continue
@@ -647,7 +652,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None, hist_map=None)
         atr_pct = float(tr.tail(14).mean() / max(c1, 0.01) * 100.0) if len(tr) >= 5 else 2.8
         atr_pct = max(1.0, min(atr_pct, 6.5))
 
-        beta_mult = 1.85 if code == "00631L" else (1.25 if group_lbl in ("🏭台積電擴廠", "⚡AI科技供應鏈", "⭐重點星號") else 0.95)
+        beta_mult = 1.85 if code == "00631L" else (1.25 if group_lbl in ("🏭台積電擴廠", "⚡AI科技供應鏈", "⭐重點星號", "⭐特殊星號觀察", "🔥解禁高波動焦點") else 0.95)
         expected_mid = max(-4.5, min(4.5, lead_bias_pct * beta_mult + (0.35 if above_ma20 else -0.25)))
         est_lo = round(max(-9.5, expected_mid - 0.65 * atr_pct), 1)
         est_hi = round(min(9.5, expected_mid + 0.85 * atr_pct), 1)
@@ -658,7 +663,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None, hist_map=None)
         up_prob = max(32, min(84, raw_prob))
 
         if code == "00631L":
-            tag = "禁加碼攤平・反彈遇壓調節"
+            tag = "槓桿 ETF・反彈遇壓分批調節"
         elif above_ma20 and v_ratio >= 1.1:
             tag = "站穩月線量增・ROD分批觀察"
         elif above_ma20:
@@ -1060,7 +1065,7 @@ def build_warroom_report_parts(
         f"- 當前燈號：{light_tag}（VIX {vix_disp}｜跨市領先動能 {lead_bias:+.2f}%｜華爾街費半 {_q_str('SOX', ',.1f')}）。",
         f"- 防禦現金水位：建議保留 {cash_band} 防禦現金（已扣 T+2 交割款）。",
         "- 升級 🔴 紅燈觸發條件：若標普 500 有效跌破 7,000 點，或 VIX 重新站上 25，立即升格紅燈（現金拉高至 35%～40%、暫停進場）。",
-        "- 硬性風控紅線：僅限現股零股（ROD 限價單）、09:00～10:00 嚴禁衝動追高或接急跌刀；不做空、不當沖、零槓桿；💎★ 00631L 永遠嚴禁再加碼與攤平；永久禁區 3443/3037/3374/5274 與風險隔離 2314/76101 全面攔截。",
+        "- 硬性風控紅線：僅限現股零股（ROD 限價單）、09:00～10:00 嚴禁衝動追高或接急跌刀；不做空、不當沖、零槓桿；2314 台揚已於 2026/12/21 終止上市，不給買賣點；76101 可轉債無日 K 時標 ★待核對。",
     ])
     if direct:
         if not model_ready:
@@ -1169,14 +1174,15 @@ def build_warroom_report_parts(
 
     for grp_key, grp_title in target_groups:
         items = by_grp.get(grp_key, [])
-        if not items and grp_key != "⛔風險隔離":
+        if not items and grp_key != DELISTED_GROUP:
             continue
         grp_lines = [f"▸ {grp_title}"]
         for it in items:
             if it.get("restricted"):
                 grp_lines.append(f"  - {it['code']} {it['name']}：{it['note']}")
             elif not it.get("ok"):
-                grp_lines.append(f"  - {it['code']} {it['name']}：★待核對（查無即時成交與日線資料）")
+                why = _policy.convertible_text(it["code"]) or "查無即時成交與日線資料"
+                grp_lines.append(f"  - {it['code']} {it['name']}：★待核對（{why}）")
             else:
                 px_lbl = "現" if it.get("live") else "收"
                 src = f"｜{it['src']}" if it.get("src") else ""
@@ -1186,8 +1192,8 @@ def build_warroom_report_parts(
                     f"  - {it['code']} {it['name']}（{px_lbl} {it['close']:,.2f} / {it['chg_pct']:+.2f}%{src}）"
                     f"{est}｜{it['tag']}"
                 )
-        if grp_key == "⛔風險隔離":
-            grp_lines.append("  - 永久禁區全面攔截：3443 創意、3037 欣興、3374 精材、5274 信驊、2314 台揚（嚴禁買進）。")
+        if grp_key == DELISTED_GROUP and not items:
+            grp_lines.extend(f"  - {_policy.blocked_text(c)}" for c in _policy.DELISTED)
         sections.append("\n".join(grp_lines))
 
     sec_contra = "\n".join([
@@ -1263,7 +1269,10 @@ def render_daily_warroom_report_mode(
                           max_chars=300)
     pooled = collect_extra_symbols(stock_names=stock_names, session=st.session_state, typed=typed)
     extra = tuple((str(a), str(b)) for a, b in list(extra_symbols or []) + pooled)
-    specs = build_watchlist_specs(extra)
+    my_codes = st.session_state.get("mqd_watch_codes")
+    specs = build_watchlist_specs(extra, base_codes=my_codes if isinstance(my_codes, list) and my_codes else None)
+    if my_codes:
+        st.caption(f"⭐ 依「我的清單」{len(my_codes)} 檔產出（到「⚡ 一鍵戰報 → ⭐ 我的清單」可還原完整 78 檔）")
     n_total = len(specs)
 
     c_top1, c_top2 = st.columns([1.45, 1.0])
@@ -1324,7 +1333,7 @@ def render_daily_warroom_report_mode(
         _finish_report()
 
 
-REFRESH_REVISION = "11120-r91"
+REFRESH_REVISION = "11120-r10"
 FILL_TRIES = 3
 FILL_EVERY = 4
 
@@ -1371,8 +1380,9 @@ def _cached_extra_histories(extra_specs: tuple) -> dict:
 class _MergedJob:
     """共用資料包＋自選股日線兩個工作合併成一個可等待的結果。"""
 
-    def __init__(self, base, extra, extra_specs):
+    def __init__(self, base, extra, extra_specs, keep=None):
         self.base, self.extra, self.extra_specs = base, extra, extra_specs
+        self.keep = keep  # R10：我的清單的代號順序；None 表示完整內建清單
 
     def _jobs(self):
         return [j for j in (self.base, self.extra) if j is not None]
@@ -1394,6 +1404,10 @@ class _MergedJob:
             extra_rows = _fetch_67_watchlist_metrics(bundle.get("lead_bias_pct", 0.0),
                                                      specs=list(self.extra_specs), hist_map=hist)
             bundle["watchlist_67"] = list(bundle["watchlist_67"]) + extra_rows
+        if self.keep is not None:
+            rank = {c: i for i, c in enumerate(self.keep)}
+            rows = [r for r in bundle["watchlist_67"] if r.get("code") in rank]
+            bundle["watchlist_67"] = sorted(rows, key=lambda r: rank[r.get("code")])
         return bundle
 
 
@@ -1405,7 +1419,9 @@ def warroom_bundle_job(specs) -> _MergedJob:
     jobs = _report_jobs()
     base = jobs.submit("base", fetch_full_warroom_bundle, ())
     extra = jobs.submit(("extra",) + extra_specs, _cached_extra_histories, extra_specs) if extra_specs else None
-    return _MergedJob(base, extra, extra_specs)
+    codes = [s[0] for s in specs]
+    keep = None if set(codes) >= base_codes else codes
+    return _MergedJob(base, extra, extra_specs, keep)
 
 
 def prefetch_shared_bundle() -> None:
@@ -1422,7 +1438,7 @@ def report_progress_html(live_done: bool, live_count: int, base_done: bool, extr
     ink, hint, track, ok, run = (("#e6eefb", "#9fb3cc", "#1b2a40", "#42dca0", "#69e8d6") if dark
                                  else ("#102b49", "#506783", "#e3ebf5", "#027252", "#1060bf"))
     steps = [("證交所成交", live_done, f"當日 {live_count} 檔" if live_done else "查詢中"),
-             ("海外與 67 檔日線", base_done, "完成" if base_done else "整理中")]
+             ("海外與 78 檔日線", base_done, "完成" if base_done else "整理中")]
     if extra_total:
         steps.append(("自選股補抓", extra_done, f"{extra_total} 檔" if extra_done else "下載中"))
     items = []
@@ -1473,7 +1489,7 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
             count = watchlist_counts(rows)
             snap = market_fn() if market_fn else {"index": None, "fx": None}
             st.markdown(f'<div class="wr-live-ready">報價查詢 {live_at} · 當日成交 {count["live"]} 檔'
-                        f' · 待核對 {count["pending"]} 檔 · 隔離 {count["restricted"]} 檔</div>',
+                        f' · 待核對 {count["pending"]} 檔 · 已下市 {count["restricted"]} 檔</div>',
                         unsafe_allow_html=True)
             if job.done() and job.exception():
                 st.warning("跨市或日線來源暫時無法取得，保留已核對的成交。請稍後刷新。")
@@ -1560,7 +1576,7 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
         tiles = market.breadth_html(bundle["watchlist_67"], snap["index"], _is_dark_mode(), state=st.session_state)
         if tiles:
             with st.expander(f"自選股漲跌分布　{built['counts']['live']} 檔當日成交", expanded=False):
-                st.caption("依漲跌幅排序，格內為成交價與最後成交時間。日線、隔離與缺報價者均未計入。")
+                st.caption("依漲跌幅排序，格內為成交價與最後成交時間。日線、已下市與缺報價者均未計入。")
                 st.markdown(tiles, unsafe_allow_html=True)
     parts = built["parts"]
     momentum = (f"跨市動能 {bundle['lead_bias_pct']:+.2f}% · 非大盤漲跌"
@@ -1600,7 +1616,7 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
             <div class="wr-kpi">
                 <div class="wr-kpi-lbl">全 {built['total_67_cnt']} 檔價格來源</div>
                 <div class="wr-kpi-val">當日成交 {kpi_live}｜日線 {kpi_daily}</div>
-                <div class="wr-kpi-sub">待核對 {built['counts']['pending']}｜隔離 {built['counts']['restricted']}｜報價 {escape_txt(bundle.get('live_at') or '★待核對')}</div>
+                <div class="wr-kpi-sub">待核對 {built['counts']['pending']}｜已下市 {built['counts']['restricted']}｜報價 {escape_txt(bundle.get('live_at') or '★待核對')}</div>
             </div>
         </div>
         """,
