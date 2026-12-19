@@ -49,12 +49,14 @@ except Exception:
     RESTRICTED_CODES = set(_policy.BLOCKED_CODES)
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
-DISCLAIMER_LINE = "⚠️ 僅供量化研究參考，非投資建議，最終決策由使用者自行負責。"
+DISCLAIMER_LINE = "⚠️ 僅供量化研究參考，非投資建議，最終決策由使用者自行負責。不做空、不當沖、零槓桿。"
 DIVIDER = "━━━━━━━━━━━━━━"
 
 # 華爾街核心連線清單
 WALL_STREET_TARGETS: list[tuple[str, str, str]] = [
+    ("DJI", "^DJI", "道瓊"),
     ("SPX", "^GSPC", "標普500"),
+    ("IXIC", "^IXIC", "那斯達克"),
     ("SOX", "^SOX", "費城半導體"),
     ("AVGO", "AVGO", "博通"),
     ("MU", "MU", "美光"),
@@ -66,6 +68,8 @@ WALL_STREET_TARGETS: list[tuple[str, str, str]] = [
     ("VIX", "^VIX", "VIX恐慌"),
     ("TNX", "^TNX", "10Y美債"),
     ("DXY", "DX-Y.NYB", "美元指數"),
+    ("EUR", "EURUSD=X", "歐元兌美元"),
+    ("US2Y", "2YY=F", "2Y美債"),
     ("JPY", "JPY=X", "美元兌日圓"),
     ("TWD", "TWD=X", "美元兌台幣"),
     ("GOLD", "GC=F", "黃金期貨"),
@@ -74,6 +78,31 @@ WALL_STREET_TARGETS: list[tuple[str, str, str]] = [
     ("BTC", "BTC-USD", "BTC比特幣"),
     ("WTX", "WTX=F", "台指期貨"),
 ]
+
+# R10：戰報日曆（台灣時間）。來源已查證：美國 12/23 公布 PCE 與第三季 GDP；12/24 美股美東 13:00 提前收盤、
+# 12/25 聖誕節休市；台股 12/25（五）行憲紀念日休市；2027/1/1 台美股皆休市。過期事件自動不顯示。
+WARROOM_CALENDAR: list[dict[str, str]] = [
+    {"dt": "2026-12-23 21:30", "label": "12/23 (三) 21:30", "event": "🇺🇸 美國 PCE 物價與第三季 GDP", "impact": "高"},
+    {"dt": "2026-12-25 02:00", "label": "12/25 (五) 02:00", "event": "🇺🇸 美股平安夜提前收盤（美東 13:00）", "impact": "中"},
+    {"dt": "2026-12-25 09:00", "label": "12/25 (五)", "event": "🇹🇼 台股休市（行憲紀念日）＋🇺🇸 美股聖誕節休市", "impact": "休市"},
+    {"dt": "2027-01-01 09:00", "label": "1/1 (五)", "event": "🇹🇼 台股・🇺🇸 美股元旦休市", "impact": "休市"},
+]
+
+
+def upcoming_events(now_tw: datetime | None = None) -> list[dict[str, str]]:
+    """合併週報事件與戰報日曆，只留尚未結束者（事件時間後 2 小時內仍列出），依時間排序。"""
+    now_tw = (now_tw or datetime.now(TAIPEI_TZ)).astimezone(TAIPEI_TZ)
+    out, seen = [], set()
+    for e in [*UPCOMING_MACRO_EVENTS, *WARROOM_CALENDAR]:
+        try:
+            at = datetime.strptime(e["dt"], "%Y-%m-%d %H:%M").replace(tzinfo=TAIPEI_TZ)
+        except (KeyError, ValueError):
+            continue
+        if at + timedelta(hours=2) >= now_tw and e["event"] not in seen:
+            seen.add(e["event"])
+            out.append((at, e))
+    return [e for _, e in sorted(out, key=lambda x: x[0])]
+
 
 # R10：78 檔群組顯示順序與標題（來源 desk_ui/policy.py）
 DELISTED_GROUP = "🚫已下市"
@@ -673,6 +702,11 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None, hist_map=None)
         else:
             tag = "月線下方整理・防禦觀望"
 
+        atr_abs = float(tr.tail(14).mean()) if len(tr) >= 5 else c1 * 0.028
+        low20 = float(lows.tail(20).min())
+        v20_line = vols.rolling(20, min_periods=5).mean()
+        big = (vols.tail(10) >= 1.5 * v20_line.tail(10)) & (lows.tail(10) < c1)
+        vk_low = float(lows.tail(10)[big].max()) if bool(big.any()) else None
         try:
             bar_date = pd.Timestamp(closes.index[-1]).strftime("%m/%d")
         except Exception:
@@ -697,6 +731,9 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None, hist_map=None)
                 "est_hi": est_hi,
                 "up_prob": up_prob,
                 "tag": tag,
+                "atr": round(atr_abs, 4),
+                "low20": round(low20, 2),
+                "vk_low": None if vk_low is None else round(vk_low, 2),
             }
         )
 
@@ -772,6 +809,107 @@ def fetch_full_warroom_bundle(extra_symbols: tuple = ()) -> dict[str, Any]:
 # ==============================================================================
 # 二、 54 時段 5 分鐘規則式情境估算表 ＆ 完整 LINE 純文字自動切篇組裝器
 # ==============================================================================
+def _tick(price: float, code: str = "") -> float:
+    """台股升降單位（ETF 與股票分開）。"""
+    if str(code).startswith("00"):
+        return 0.01 if price < 50 else 0.05
+    for cap, t in ((10, 0.01), (50, 0.05), (100, 0.1), (500, 0.5), (1000, 1.0)):
+        if price < cap:
+            return t
+    return 5.0
+
+
+def _to_tick(price: float, code: str = "", up: bool = False) -> float:
+    t = _tick(price, code)
+    n = math.ceil(price / t - 1e-9) if up else math.floor(price / t + 1e-9)
+    return round(n * t, 2)
+
+
+def _px(v: float) -> str:
+    return f"{v:,.2f}" if v < 100 else f"{v:,.1f}" if v < 1000 else f"{v:,.0f}"
+
+
+def prob_light(up_prob) -> str:
+    """漲機率 ≥55 🔴（偏漲）、≤45 🟢（偏跌）、其餘 ⚪（震盪）；台股紅漲綠跌。"""
+    if up_prob is None:
+        return "⚪"
+    return "🔴" if up_prob >= 55 else "🟢" if up_prob <= 45 else "⚪"
+
+
+def trade_plan(row: dict[str, Any]) -> dict[str, Any]:
+    """R10 短線買賣點（規則式，未經回測校準）：ROD 買點區間、停利區間、防守價.
+
+    防守價 = max(近 20 日低點, 近 10 日量 ≥1.5×20 日均量且低於現價之 K 棒低點)。
+    位置：跌破防守價不進場；站不上 20 日均線等站回；離 20 日均線超過 max(8%, 3×ATR/價) 拉高不追。
+    買點：20 日均線與「現價−1 ATR」較高者 ～ 現價−0.2 ATR；停利：買點中值 +1R ～ +2R
+    （R＝買點中值−防守價，至少 1 個 ATR）。拉高時回測區間不低於防守價。
+    """
+    code = str(row.get("code", ""))
+    px, ma20, atr, low20 = (row.get(k) for k in ("close", "ma20", "atr", "low20"))
+    if not row.get("ok") or row.get("restricted") or not px or not ma20 or not atr or low20 is None:
+        return {"state": "pending", "text": "買賣點 ★待核對（日線或均線不足）"}
+    px, ma20, atr = float(px), float(ma20), float(atr)
+    vk = row.get("vk_low")
+    defense = max(float(low20), float(vk)) if vk is not None and float(vk) < px else float(low20)
+    defense = _to_tick(defense, code)
+    if px <= defense:
+        return {"state": "broken", "defense": defense,
+                "text": f"跌破防守 {_px(defense)}・不進場，等止穩"}
+    stretch = max(0.08, 3 * atr / px)
+    if px > ma20 * (1 + stretch):
+        lo = _to_tick(max(ma20, defense + _tick(defense, code)), code)
+        hi = max(lo, _to_tick(max(ma20, defense) + 0.5 * atr, code))
+        return {"state": "stretched", "defense": defense, "buy": (lo, hi),
+                "text": f"拉高不追・等回測 {_px(lo)}~{_px(hi)}｜防守 {_px(defense)}"}
+    if px < ma20:
+        return {"state": "below", "defense": defense,
+                "text": f"月線下・站回 {_px(_to_tick(ma20, code, up=True))} 再評估｜防守 {_px(defense)}"}
+    hi = _to_tick(px - 0.2 * atr, code)
+    lo = _to_tick(max(ma20, px - atr, defense + _tick(defense, code)), code)
+    if lo > hi:
+        lo = hi
+    mid = (lo + hi) / 2
+    risk = mid - defense
+    if risk <= 0:
+        return {"state": "pending", "defense": defense, "text": f"防守 {_px(defense)}・買點空間不足，觀望"}
+    r_eff = max(risk, atr)  # 防守貼近時，停利至少以 1 個 ATR 為單位，避免停利落在買點旁
+    t1, t2 = _to_tick(mid + r_eff, code, up=True), _to_tick(mid + 2 * r_eff, code, up=True)
+    return {"state": "buy", "defense": defense, "buy": (lo, hi), "take": (t1, t2),
+            "risk_pct": round(risk / mid * 100, 1), "tight": risk < 0.5 * atr,
+            "text": f"買 {_px(lo)}~{_px(hi)} ROD｜停利 {_px(t1)}~{_px(t2)}｜防守 {_px(defense)}"}
+
+
+def top6_candidates(rows: list[dict[str, Any]]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """零股可入手 Top 6：站上月線、未拉高、防守距離 ≤8% 且不小於半個 ATR（太貼近易被雜訊掃出）者，
+    依漲機率高、風險距離小排序（規則式篩選）。槓桿 ETF 與可轉債不列入。"""
+    picks = []
+    for r in rows:
+        if r.get("type") == "可轉債" or r.get("code") == "00631L" or r.get("up_prob") is None:
+            continue
+        plan = trade_plan(r)
+        if plan["state"] == "buy" and plan["risk_pct"] <= 8.0 and not plan["tight"]:
+            picks.append((r, plan))
+    picks.sort(key=lambda x: (-int(x[0]["up_prob"]), x[1]["risk_pct"]))
+    return picks[:6]
+
+
+def _m46_phase(hm0: str) -> str:
+    """模組 46：盤中主力真實成本線三步驟對應的盤勢節奏。"""
+    if hm0 < "09:15":
+        return "S1 鎖定成本線・不進場"
+    if hm0 < "10:00":
+        return "S2 拉高不追・等回測"
+    if hm0 < "10:05":
+        return "10點確認・首踩不買"
+    if hm0 < "11:30":
+        return "S2 三波賣壓不破才 ROD"
+    if hm0 < "12:30":
+        return "S3 10分鐘動能檢核"
+    if hm0 < "13:25":
+        return "S3 大量K低移動護利"
+    return "尾盤集合競價・不追價"
+
+
 def _build_54_slots_5min_table(
     base_idx: float,
     lead_bias_pct: float,
@@ -781,6 +919,7 @@ def _build_54_slots_5min_table(
 
     V11.7 說明：本表由「開盤偏向」與「收紅機率」兩個輸入，依固定形狀（前段 ±6、中段正弦、尾段餘弦）
     展開成 54 格，區間寬度固定為 ±max(45 點, 0.22%)。不是統計模型，未經回測校準，不可稱為精準機率。
+    R10 格式：時間｜燈號（漲機率 ≥55 🔴、≤45 🟢、其餘 ⚪）｜漲/跌機率｜預估點位區間｜模組 46 盤勢節奏。
     """
     lines: list[str] = []
     start_dt = datetime(2026, 1, 1, 9, 0)
@@ -798,33 +937,28 @@ def _build_54_slots_5min_table(
             frac = slot_i / 12.0
             drift = open_shift * (1.05 - 0.20 * frac)
             prob = min(94, max(20, base_close_up_prob + (6 if open_shift >= 0 else -6)))
-            tag = "🔴禁追高" if slot_i < 11 else "⚡10點前"
         elif slot_i == 12:
             drift = mid_shift
             prob = min(90, max(22, base_close_up_prob))
-            tag = "⭐10點確認"
         elif slot_i < 30:
             frac = (slot_i - 12) / 18.0
             drift = mid_shift + (close_shift - mid_shift) * 0.4 * math.sin(frac * math.pi)
             prob = min(88, max(24, base_close_up_prob - 2 + int(round(2 * math.sin(frac * math.pi)))))
-            tag = "🟡驗量能"
         elif slot_i < 42:
             frac = (slot_i - 30) / 12.0
             drift = mid_shift + (close_shift - mid_shift) * (0.5 + 0.35 * frac)
             prob = min(88, max(25, base_close_up_prob + 1))
-            tag = "🟢午盤攻防"
         else:
             frac = (slot_i - 42) / 12.0
             drift = close_shift * (0.98 + 0.04 * math.cos(frac * math.pi))
             prob = min(88, max(25, base_close_up_prob - (2 if slot_i >= 50 else 0)))
-            tag = "🟡尾盤結算"
 
         est_pt = base_idx * (1.0 + drift / 100.0)
         band = max(45.0, base_idx * 0.0022)
         lo_pt = int(round(est_pt - band))
         hi_pt = int(round(est_pt + band))
         dn_prob = 100 - prob
-        lines.append(f"{hm0}-{hm1}｜{tag}｜漲{prob:2d}%/跌{dn_prob:2d}%｜估{lo_pt:,}~{hi_pt:,}")
+        lines.append(f"{hm0}-{hm1}｜{prob_light(prob)}｜漲{prob:2d}%/跌{dn_prob:2d}%｜{lo_pt:,}~{hi_pt:,}｜{_m46_phase(hm0)}")
 
     return lines
 
@@ -963,7 +1097,8 @@ def split_line_memo_parts(
         ftr = (
             f"\n{DIVIDER}\n⬇️ 請接續複製【第 {idx + 1} 篇／共 {total_parts} 篇】"
             if idx < total_parts
-            else f"\n{DIVIDER}\n✅ V11.5 全模組戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
+            else (f"\n{DIVIDER}\n✅ V11.12.0 R10.1 一鍵戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
+                  f"\n{DISCLAIMER_LINE}")
         )
         part_txt = hdr + "\n" + "\n".join(ch_lines) + ftr
         final_parts.append(part_txt)
@@ -1027,7 +1162,7 @@ def build_warroom_report_parts(
         light_tag = "🔴 紅燈高防禦"
         cash_band = "35%～40%"
     elif (vix_px is not None and vix_px >= 20.0) or (jpy_px is not None and jpy_px >= 160.0):
-        light_tag = "🟡 黃燈警戒"
+        light_tag = "🟡 黃燈高警戒"
         cash_band = "30%～35%"
     else:
         light_tag = "🟢 綠燈穩健"
@@ -1056,15 +1191,21 @@ def build_warroom_report_parts(
     sections: list[str] = []
 
     vix_disp = f"{vix_px:.2f}" if vix_px is not None else "★待核對"
+    _hm = now_tw.strftime("%H:%M")
+    us_phase = (f"美股盤中・台北 {_hm} 取得" if (_hm >= "21:30" or _hm < "05:00") and now_tw.weekday() < 6
+                else f"前一交易日收盤・台北 {_hm} 取得")
     context98 = (f"證交所 {index['day']} {index['time']} {index['status']}　"
                  f"{index['price']:,.2f}（{index['pct']:+.2f}%） 昨收 {index['prev']:,.2f}"
                  if index else "證交所加權暫缺")
     fx98 = (f"USD/TWD {fx['price']:.3f}（{market.view_meta(fx)}）" if fx else "USD/TWD 待核對")
     sec1 = "\n".join([
-        f"🚨【跨市風險模型（與加權漲跌分列）（V11.5 全模組標準｜{session_phase}）】",
+        f"🚨【一、防禦燈號・現金水位・美股與台指夜盤實核（{session_phase}）】",
         f"- 當前燈號：{light_tag}（VIX {vix_disp}｜跨市領先動能 {lead_bias:+.2f}%｜華爾街費半 {_q_str('SOX', ',.1f')}）。",
         f"- 防禦現金水位：建議保留 {cash_band} 防禦現金（已扣 T+2 交割款）。",
         "- 升級 🔴 紅燈觸發條件：若標普 500 有效跌破 7,000 點，或 VIX 重新站上 25，立即升格紅燈（現金拉高至 35%～40%、暫停進場）。",
+        f"- 美股最新（{us_phase}）：道瓊 {_q_str('DJI', ',.0f')}｜標普 {_q_str('SPX', ',.1f')}｜那指 {_q_str('IXIC', ',.0f')}｜費半 {_q_str('SOX', ',.1f')}",
+        f"- 焦點股：TSM ADR {_q_str('TSM', ',.2f', '$')}｜輝達 {_q_str('NVDA', ',.2f', '$')}｜美光 {_q_str('MU', ',.2f', '$')}｜博通 {_q_str('AVGO', ',.2f', '$')}｜超微 {_q_str('AMD', ',.2f', '$')}",
+        f"- 期指實核：那指期 {_q_str('NQ', ',.1f')}｜台指期（含夜盤，以期交所為準）{_q_str('WTX', ',.0f')}",
         "- 硬性風控紅線：僅限現股零股（ROD 限價單）、09:00～10:00 嚴禁衝動追高或接急跌刀；不做空、不當沖、零槓桿；2314 台揚已於 2026/12/21 終止上市，不給買賣點；76101 可轉債無日 K 時標 ★待核對。",
     ])
     if direct:
@@ -1073,30 +1214,26 @@ def build_warroom_report_parts(
         sec1 = context98 + "\n" + fx98 + "\n" + sec1
     sections.append(sec1)
 
-    ws_line1 = f"費半 {_q_str('SOX', ',.1f')}｜博通 {_q_str('AVGO', ',.2f', '$')}｜美光 {_q_str('MU', ',.2f', '$')}｜輝達 {_q_str('NVDA', ',.2f', '$')}"
-    ws_line2 = f"TSM ADR {_q_str('TSM', ',.2f', '$')}｜超微 {_q_str('AMD', ',.2f', '$')}｜谷哥 {_q_str('GOOGL', ',.2f', '$')}｜那指期 {_q_str('NQ', ',.1f')}"
-    ws_line3 = f"標普 {_q_str('SPX', ',.1f')}｜10Y美債 {_q_str('TNX', '.2f', '%', False)}｜DXY {_q_str('DXY', '.2f', '', False)}｜日圓 {_q_str('JPY', '.2f', '', False)}｜美元兌台幣 {_q_str('TWD', '.3f', '', False)}"
-    ws_line4 = f"黃金 {_q_str('GOLD', ',.1f', '$')}｜WTI {_q_str('WTI', '.2f', '$')}｜布蘭特 {_q_str('BRENT', '.2f', '$')}｜BTC {_q_str('BTC', ',.0f', '$')}｜台指期 {_q_str('WTX', ',.0f')}"
-
     shock_d = macro_snap["shock_diag"] if macro_snap else "★待核對"
     div_d = macro_snap["div_signal"] if macro_snap else "★待核對"
     flow_d = macro_snap["flow_diag"] if macro_snap else "★待核對"
     spx_g = macro_snap["spx_guard"][0] if macro_snap else "★待核對"
     btc_g = macro_snap["btc_guard"][0] if macro_snap else "★待核對"
 
-    ev_lines = [f"  - {e['label']}｜{e['event']}（衝擊：{e['impact']}）" for e in UPCOMING_MACRO_EVENTS]
+    cal_lines = [f"  - {e['label']}｜{e['event']}（衝擊：{e['impact']}）" for e in upcoming_events(now_tw)]
     sec2 = "\n".join([
-        "🌍【一、華爾街最新終盤連線 ✕ 全球五維度週報雷達】",
-        f"- 科技四巨頭與晶片：{ws_line1}",
-        f"- ADR 與期指連動：{ws_line2}",
-        f"- 利率匯率與商品：{ws_line3}",
-        f"- 避險與加密流動性：{ws_line4}",
-        f"1. 維度一・衝擊集中度：{shock_d}",
-        f"2. 維度二・利率油價背離：{div_d}",
-        f"3. 維度三・資金避險象限：{flow_d}",
-        f"4. 維度四・雙核心防線：標普（7,000/7,037）{spx_g}｜BTC（46,000/46,400）{btc_g}",
-        "5. 維度五・近期超級央行與宏觀事件（台灣時間）：",
-        *ev_lines,
+        "🌍【二、全球全維度總經重點（原油・黃金・外匯・美債・外電・央行・休市）】",
+        f"- 原油與黃金：WTI {_q_str('WTI', '.2f', '$')}｜布蘭特 {_q_str('BRENT', '.2f', '$')}｜黃金 {_q_str('GOLD', ',.1f', '$')}",
+        f"- 外匯：DXY {_q_str('DXY', '.2f', '', False)}｜美元兌台幣 {_q_str('TWD', '.3f', '', False)}"
+        f"｜美元兌日圓 {_q_str('JPY', '.2f', '', False)}｜歐元兌美元 {_q_str('EUR', '.4f', '', False)}",
+        f"- 美債殖利率：10Y {_q_str('TNX', '.2f', '%', False)}｜2Y {_q_str('US2Y', '.2f', '%', False)}｜VIX {vix_disp}｜BTC {_q_str('BTC', ',.0f', '$')}",
+        f"1. 衝擊集中度：{shock_d}",
+        f"2. 利率油價背離：{div_d}",
+        f"3. 資金避險象限：{flow_d}",
+        f"4. 雙核心防線：標普（7,000/7,037）{spx_g}｜BTC（46,000/46,400）{btc_g}",
+        "5. 央行・經濟數據・休市日曆（台灣時間）：",
+        *(cal_lines or ["  - 近期日曆 ★待更新（已列事件皆已過期）"]),
+        "6. 重要外電、財報與法說會：見「即時 → 外電法說」頁；未列入者 ★待核對，不在此補估。",
     ])
     sections.append(sec2)
 
@@ -1113,7 +1250,7 @@ def build_warroom_report_parts(
 
         o_mid = max(-1.8, min(2.2, lead_bias * 0.85))
         sec3 = "\n".join([
-            f"🔮【二、{target_wd_str} 台股漲跌情境估算（規則式・未經回測校準｜基準 {tw_base:,.2f} / {tw_base_pct:+.2f}%）】",
+            f"🔮【三、{target_wd_str} 台股開盤／收盤漲跌機率與四大劇本（規則式情境估算，未經回測校準｜基準 {tw_base:,.2f} / {tw_base_pct:+.2f}%）】",
             f"- 大盤 60 日波浪費波防線（區間 {lo60:,.1f}～{hi60:,.1f}｜月線 20MA {ma20_tw:,.1f}）：",
             f"  - 上檔反壓：0.236 {f236:,.0f} ➔ 0.382 {f382:,.0f} ➔ 0.500 中軸 {f500:,.0f}",
             f"  - 下檔防守：{lo60:,.0f}（60日低點鐵底）➔ 2.0×ATR 防插針 {tw_base - 2*tw_pack['atr14']:,.0f}",
@@ -1130,53 +1267,65 @@ def build_warroom_report_parts(
             "  4. 12:30～13:30 🟡 尾盤結算微調：防當沖獲利回吐，依 5MA 與月線確認留倉強度。",
         ])
     else:
-        sec3 = f"🔮【二、{target_wd_str} 台股預測】\n- 加權或跨市資料不足，暫停情境估算"
+        sec3 = f"🔮【三、{target_wd_str} 台股開盤／收盤漲跌機率】\n- 加權或跨市資料不足，暫停情境估算（★待核對）"
     sections.append(sec3)
 
     if not compact_mode and tw_base > 0 and model_ready:
         slot_lines = _build_54_slots_5min_table(tw_base, lead_bias, close_up_prob)
         sec4 = "\n".join([
-            f"⏱️【三、{target_wd_str} 全日 54 時段（09:00–13:30）每 5 分鐘規則式情境估算表】",
-            "（說明：由開盤偏向與收紅機率兩個輸入依固定形狀展開，非統計模型、未經回測校準，僅供情境參考，不可作為下單依據）",
+            f"⏱️【四、{target_wd_str} 09:00–13:30 全 54 時段每 5 分鐘預測漲跌燈號表】",
+            "（規則式情境估算，未經回測校準：由開盤偏向與收紅機率依固定形狀展開，不可作為下單依據）",
+            "格式：時間｜燈號（🔴偏漲／🟢偏跌／⚪震盪）｜漲/跌機率｜預估點位區間｜模組46盤勢節奏",
             *slot_lines,
         ])
         sections.append(sec4)
 
     sec5_2330 = _format_leader_wave_section(
         code="2330",
-        title_label="四之一、2330 台積電",
+        title_label="六之一、2330 台積電",
         pack=p2330,
         adr_note=adr_note,
         extra_guard="09:00 嚴禁市價追高，待 10:00 後拉回守穩以 ROD 限價每次 1～2 股分批觀察。",
     )
-    sections.append(sec5_2330)
 
     sec5_8039 = _format_leader_wave_section(
         code="8039",
-        title_label="四之二、★ 8039 台虹",
+        title_label="六之二、★ 8039 台虹",
         pack=p8039,
         adr_note="重點星號追蹤股（FCCL 與先進封裝膜題材；若跌破 0.618 嚴禁因便宜重壓攤平）。",
         extra_guard="09:00～09:30 禁接急跌刀；須見爆量止穩且隔日縮量不破低再小額 ROD（1,000～3,000 元）觀察。",
     )
-    sections.append(sec5_8039)
 
     by_grp: dict[str, list[dict[str, Any]]] = {}
     for row in wl67:
         by_grp.setdefault(row["group"], []).append(row)
 
     target_groups = GROUP_DISPLAY_ORDER[:4] if compact_mode else GROUP_DISPLAY_ORDER
-    wl_header_title = (
-        f"📌【五、{target_wd_str} 核心重點股即時連線預測（精簡版）】"
-        if compact_mode
-        else f"📌【五、{target_wd_str} 全 {len(wl67)} 檔自選股即時連線完整戰報】"
-    )
-    sections.append(wl_header_title)
+    top6 = top6_candidates(wl67)
+    top_lines = [f"💎【五之一、{target_wd_str} 零股可入手 Top 6（規則式篩選：站上月線、未拉高、防守距離 0.5 ATR～8%；非推薦）】"]
+    for n, (it, plan) in enumerate(top6, 1):
+        top_lines.append(f"{n}. {it['code']} {it['name']}（{'現' if it.get('live') else '收'} {_px(float(it['close']))}"
+                         f" / {it['chg_pct']:+.2f}%）{prob_light(it.get('up_prob'))}漲{it['up_prob']}%"
+                         f"｜{plan['text']}｜風險 {plan['risk_pct']:.1f}%")
+    if not top6:
+        top_lines.append("- 今日無符合條件標的：保留現金、等回測，不勉強進場。")
+    top_lines.append("- 進場依模組 46：09:00–09:15 不進場；回測成本線且三波賣壓不破才 ROD 零股分批；跌破防守價即出場。")
+    sections.append("\n".join(top_lines))
 
+    wl_header_title = (
+        f"📌【五之二、{target_wd_str} 核心重點股短線買賣點（精簡版）】"
+        if compact_mode
+        else f"📌【五之二、{target_wd_str} 全 {len(wl67)} 檔自選股短線買賣點總表】"
+    )
+    sections.append(wl_header_title + "\n格式：代號 名稱（現/收 價 / 漲跌%）燈號 漲機率｜買點（ROD）｜停利｜防守價｜位階")
+
+    shown = 0
     for grp_key, grp_title in target_groups:
         items = by_grp.get(grp_key, [])
         if not items and grp_key != DELISTED_GROUP:
             continue
-        grp_lines = [f"▸ {grp_title}"]
+        shown += 1
+        grp_lines = [f"▸ {shown}. {re.sub(r'^[0-9]+[.] ', '', grp_title)}"]
         for it in items:
             if it.get("restricted"):
                 grp_lines.append(f"  - {it['code']} {it['name']}：{it['note']}")
@@ -1186,18 +1335,22 @@ def build_warroom_report_parts(
             else:
                 px_lbl = "現" if it.get("live") else "收"
                 src = f"｜{it['src']}" if it.get("src") else ""
-                est = (f"｜估 {it['est_lo']:+.1f}%～{it['est_hi']:+.1f}%（漲{it['up_prob']}%）"
-                       if it.get("est_lo") is not None else "")
+                # 只有即時價、沒有日線者不給機率與買賣點（標籤已寫明均線資料不足）
+                plan = (f"{prob_light(it['up_prob'])}漲{it['up_prob']}%｜{trade_plan(it)['text']}"
+                        if it.get("up_prob") is not None else "")
                 grp_lines.append(
                     f"  - {it['code']} {it['name']}（{px_lbl} {it['close']:,.2f} / {it['chg_pct']:+.2f}%{src}）"
-                    f"{est}｜{it['tag']}"
+                    f"{plan}｜{it['tag']}"
                 )
         if grp_key == DELISTED_GROUP and not items:
             grp_lines.extend(f"  - {_policy.blocked_text(c)}" for c in _policy.DELISTED)
         sections.append("\n".join(grp_lines))
 
+    sections.append(sec5_2330)
+    sections.append(sec5_8039)
+
     sec_contra = "\n".join([
-        "🛡️【六、反方審查失效邊界總結（V11.5 紀律閘門）】",
+        "🛡️【七、反方審查失效邊界總結（紀律閘門）】",
         f"- 若 {target_wd_str} 開盤受美股跳空走高，最大風險為 09:00 衝動追高買在壓力缺口，隨後遭遇前波套牢與量縮拉回。",
         f"- 請嚴格保留 {cash_band} 防禦現金，09:00～10:00 讓市場先完成換手，確認 10:00 後量能與月線支撐有效再執行現股零股 ROD 限價分批紀律！",
     ])
@@ -1210,7 +1363,7 @@ def build_warroom_report_parts(
                  f"｜台指期：{wtx_str}｜台股紅漲綠跌")
     if direct:
         meta_line = (f"{context98}｜個股查詢 {live_at}｜背景資料 {bundle['generated_at']}｜台股紅漲綠跌")
-    report_title = f"V11.12.0 全模組戰報｜跨市五維度 ✕ 54時段預測 ✕ 全{len(wl67)}檔（{target_wd_str}）"
+    report_title = f"V11.12.0 R10.1 一鍵戰報｜燈號 ✕ 總經 ✕ 54時段 ✕ Top6 ✕ 全{len(wl67)}檔買賣點（{target_wd_str}）"
 
     parts = split_line_memo_parts(
         report_title=report_title,
@@ -1333,7 +1486,7 @@ def render_daily_warroom_report_mode(
         _finish_report()
 
 
-REFRESH_REVISION = "11120-r10"
+REFRESH_REVISION = "11120-r101"
 FILL_TRIES = 3
 FILL_EVERY = 4
 

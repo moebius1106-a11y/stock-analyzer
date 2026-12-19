@@ -8,7 +8,7 @@
 """
 from __future__ import annotations
 
-REFRESH_REVISION = "11120-r10"
+REFRESH_REVISION = "11120-r101"
 
 G_SPECIAL = "⭐特殊星號觀察"
 G_STAR = "⭐重點星號"
