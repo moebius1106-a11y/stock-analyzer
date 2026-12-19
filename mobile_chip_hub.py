@@ -669,7 +669,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r9"
+REFRESH_REVISION = "11120-r91"
 
 
 def _refresh_ticks_if_due(

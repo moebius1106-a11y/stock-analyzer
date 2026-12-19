@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from html import escape
 
-REFRESH_REVISION = "11120-r9"
+REFRESH_REVISION = "11120-r91"
 
 OK, WARN, BAD, INFO, NA = "ok", "warn", "bad", "info", "na"
 
@@ -103,6 +103,8 @@ def analyze(df):
     o, h, l, c, v = _series(df)
     n, px = len(c), c[-1]
     e20, e50, e200 = _ema(c, 20), _ema(c, 50), _ema(c, 200)
+    # 日線不足 200 根時，以 120 日 EMA 代替長期趨勢並明確標示；不足 120 根則不判斷趨勢。
+    long_n, e_long = (200, e200) if e200[-1] else (120, _ema(c, 120))
     from stock_analysis_v117 import momentum_series
     rsi, _macd, _sig, hist = momentum_series(c)
     tr = [h[0] - l[0]] + [max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1])) for i in range(1, n)]
@@ -112,14 +114,15 @@ def analyze(df):
     def add(key, name, state, value, explain):
         items.append({"key": key, "name": name, "state": state, "value": value, "explain": explain})
 
-    # 1 趨勢：200 日 EMA
-    if e200[-1]:
-        d = px / e200[-1] - 1
-        add("trend", "趨勢", OK if d > 0 else BAD, f"200 日 EMA {e200[-1]:,.2f}（{d:+.1%}）",
-            "價格在 200 日 EMA 之上，代表長期趨勢向上。" if d > 0 else
-            "價格在 200 日 EMA 之下，長期趨勢偏空，不適合新增部位。")
+    # 1 趨勢：200 日 EMA（不足時以 120 日 EMA 代替並標示）
+    if e_long[-1]:
+        d = px / e_long[-1] - 1
+        sub = "" if long_n == 200 else f"日線僅 {n} 根，以 120 日 EMA 代替 200 日 EMA。"
+        add("trend", "趨勢", OK if d > 0 else BAD, f"{long_n} 日 EMA {e_long[-1]:,.2f}（{d:+.1%}）",
+            sub + (f"價格在 {long_n} 日 EMA 之上，代表長期趨勢向上。" if d > 0 else
+                   f"價格在 {long_n} 日 EMA 之下，長期趨勢偏空，不適合新增部位。"))
     else:
-        add("trend", "趨勢", NA, "日線不足 200 根", "資料不足，無法判斷長期趨勢。")
+        add("trend", "趨勢", NA, f"日線僅 {n} 根", "日線不足 120 根，無法判斷長期趨勢，結論不採用趨勢方向。")
 
     # 2 位置：20 / 50 日 EMA，拉高不追
     if e50[-1]:
@@ -128,9 +131,11 @@ def analyze(df):
         if px < e50[-1]:
             add("position", "位置", WARN, f"跌破 50 日 EMA {e50[-1]:,.2f}",
                 "跌破 50 日 EMA，回檔支撐轉弱，先等站回。")
+            items[-1]["kind"] = "below50"
         elif d20 > far:
             add("position", "位置", WARN, f"高於 20 日 EMA {d20:+.1%}",
                 f"離 20 日 EMA 太遠：拉高不追，等回測 20 日 EMA（約 {e20[-1]:,.2f}）附近再看。")
+            items[-1]["kind"] = "stretched"
         else:
             add("position", "位置", OK, f"距 20 日 EMA {d20:+.1%}",
                 "在 20／50 日 EMA 支撐附近，位置不追高。")
@@ -142,7 +147,7 @@ def analyze(df):
     if r is None:
         add("rsi", "RSI", NA, "★待核對", "資料不足。")
     elif r >= 70:
-        strong = bool(e200[-1] and px > e200[-1])
+        strong = bool(e_long[-1] and px > e_long[-1])
         add("rsi", "RSI", WARN, f"{r:.0f}（超買）",
             "70 以上叫超買。強勢趨勢裡 RSI 可以一直待在 70 以上，不要只因 70 就賣，但也不追高。" if strong else
             "70 以上叫超買，追高風險高。")
@@ -226,12 +231,19 @@ def analyze(df):
               and it["state"] in (OK, WARN, BAD, INFO)]
     good = sum(1 for it in scored if it["state"] == OK)
     by = {it["key"]: it["state"] for it in items}
+    pos_kind = next((it.get("kind") for it in items if it["key"] == "position"), None)
+    trend_up = by.get("trend") == OK
     if by.get("trend") == BAD:
-        verdict = (BAD, "趨勢向下：不新增部位", "價格在 200 日 EMA 之下。等趨勢翻多再評估，持股者依防守價控管。")
-    elif by.get("position") == WARN or (r is not None and r >= 75):
-        verdict = (WARN, "趨勢向上但位置偏高：拉高不追", f"等回測 20 日 EMA（約 {e20[-1]:,.2f}）並守住，再重新檢核。"
+        verdict = (BAD, "趨勢向下：不新增部位",
+                   f"價格在 {long_n} 日 EMA 之下。等趨勢翻多再評估，持股者依防守價控管。")
+    elif pos_kind == "below50":
+        verdict = (WARN, "跌破 50 日 EMA：支撐轉弱，先觀望",
+                   f"等站回 50 日 EMA（約 {e50[-1]:,.2f}）並守住，再重新檢核。")
+    elif pos_kind == "stretched" or (r is not None and r >= 75):
+        lead = "趨勢向上但位置偏高" if trend_up else "位置偏高"
+        verdict = (WARN, f"{lead}：拉高不追", f"等回測 20 日 EMA（約 {e20[-1]:,.2f}）並守住，再重新檢核。"
                    if e20[-1] else "等回檔並守住支撐，再重新檢核。")
-    elif good >= 5 and not any(it["state"] == BAD for it in scored):
+    elif good >= 5 and trend_up and not any(it["state"] == BAD for it in scored):
         verdict = (OK, "條件多數符合：可依防守價規劃",
                    "指標、支撐與價格行為互相確認。先決定防守價與部位大小，再決定是否進場。")
     else:
