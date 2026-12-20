@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from html import escape
 
-REFRESH_REVISION = "11120-r101"
+REFRESH_REVISION = "11120-r11"
 
 OK, WARN, BAD, INFO, NA = "ok", "warn", "bad", "info", "na"
 
@@ -204,7 +204,19 @@ def analyze(df):
         chg = c[-2] / c[-7] - 1
         prior = "up" if chg > 0.03 else "down" if chg < -0.03 else "flat"
     code, cst, ctext = classify_candle(o[-1], h[-1], l[-1], c[-1], prior)
-    add("candle", "K 棒", cst, CANDLES[code][0], ctext + "別只看一根，要和前幾根一起看。")
+    ctx = ""
+    try:  # R11：補上結構與圖表型態的白話（不改變計分）
+        from desk_ui import kbar as _kbar
+        kb = _kbar.analyze([dict(open=o[i], high=h[i], low=l[i], close=c[i], volume=v[i], date=str(i))
+                            for i in range(max(0, n - 120), n)])
+        if kb.get("ok"):
+            ctx = kb["summary"]["lines"][1].replace("② 結構（日 K）：", "結構：")
+            if kb.get("patterns"):
+                p0 = kb["patterns"][0]
+                ctx += f"型態：{p0['name']}，頸線 {p0['neck']:,.2f}（{ {'forming': '形成中，等收盤突破', 'broken': '已突破' if p0['tone'] == 'bull' else '已跌破', 'fake': '假突破，不追'}[p0['status']] }）。"
+    except Exception:
+        ctx = ""
+    add("candle", "K 棒", cst, CANDLES[code][0], ctext + "別只看一根，要和前幾根一起看；形態不是進場理由，要等下一根收盤確認。" + ctx)
 
     # 8 支撐確認：近 20 日低點與測試次數
     lo20 = min(l[-21:-1]) if n > 21 else min(l[:-1])

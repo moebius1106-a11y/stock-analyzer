@@ -135,7 +135,12 @@ def payload(frame, wave, note, *, name, symbol, status="", price=None, pct=None,
             continue
         pivots.append(dict(i=dates[d],kind=p["kind"],value=number(p["price"]),
                            label=labeled.get(d,""),pending=bool(p.get("is_provisional",False))))
-    return dict(bars=rows, pivots=pivots, symbol=str(symbol), name=str(name), status=str(status),
+    from desk_ui import kbar as _kbar  # R11：K 棒白話解讀（型態・結構・缺口・頸線）
+    try:
+        kb = _kbar.analyze(rows)
+    except Exception:  # 解讀失敗不影響圖表本身
+        kb = None
+    return dict(bars=rows, pivots=pivots, symbol=str(symbol), name=str(name), status=str(status), kbar=kb,
                 unit=unit, price=number(price), pct=number(pct), note=note, feed=feed, mode=mode,
                 dark=bool(dark), inst_day=str(inst_day or ""),
                 institutions=[number(institutions.get(k)) for k in

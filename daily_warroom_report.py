@@ -663,6 +663,16 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None, hist_map=None)
         highs = pd.to_numeric(df["High"], errors="coerce").reindex(closes.index).fillna(closes)
         lows = pd.to_numeric(df["Low"], errors="coerce").reindex(closes.index).fillna(closes)
         vols = pd.to_numeric(df["Volume"], errors="coerce").reindex(closes.index).fillna(0.0)
+        kb_note = ""
+        if "Open" in df.columns:   # R11：K 棒白話一行（型態・結構事件・圖表型態）
+            try:
+                from desk_ui import kbar as _kbar
+                opens = pd.to_numeric(df["Open"], errors="coerce").reindex(closes.index).fillna(closes)
+                tail = closes.index[-120:]
+                kb_note = _kbar.brief([dict(open=opens[t], high=highs[t], low=lows[t], close=closes[t], volume=vols[t],
+                                            date=pd.Timestamp(t).strftime("%y/%m/%d")) for t in tail])
+            except Exception:
+                kb_note = ""
 
         c1 = float(closes.iloc[-1])
         c0 = float(closes.iloc[-2])
@@ -734,6 +744,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None, hist_map=None)
                 "atr": round(atr_abs, 4),
                 "low20": round(low20, 2),
                 "vk_low": None if vk_low is None else round(vk_low, 2),
+                "kbar": kb_note,
             }
         )
 
@@ -809,6 +820,25 @@ def fetch_full_warroom_bundle(extra_symbols: tuple = ()) -> dict[str, Any]:
 # ==============================================================================
 # 二、 54 時段 5 分鐘規則式情境估算表 ＆ 完整 LINE 純文字自動切篇組裝器
 # ==============================================================================
+def preopen_line(us: dict[str, Any]) -> str:
+    """R11：08:45 開盤前四項檢查表（美股收漲跌、VIX 是否超過 20、試撮漲跌家數、台指夜盤紅黑）。"""
+    def pct(k):
+        q = (us or {}).get(k) or {}
+        return q.get("pct") if q.get("ok") else None
+    ix, dj, vix_q, wtx = pct("IXIC"), pct("DJI"), (us or {}).get("VIX") or {}, pct("WTX")
+    if ix is None and dj is None:
+        a = "① 美股 ★待核對"
+    else:
+        ref = ix if ix is not None else dj
+        a = f"① 美股{'收漲→台股易開高' if ref > 0 else '收跌→台股易開低' if ref < 0 else '平盤'}（那指 {ix:+.2f}%）" if ix is not None \
+            else f"① 美股{'收漲' if dj > 0 else '收跌'}（道瓊 {dj:+.2f}%）"
+    vp = vix_q.get("price") if vix_q.get("ok") else None
+    b = "② VIX ★待核對" if vp is None else f"② VIX {vp:.2f}（{'超過 20：今天波動大' if vp > 20 else '20 以下：盤勢相對穩'}）"
+    c = "③ 試撮漲跌家數：08:30 後看「即時 → 大盤分時」，上漲家數多＝氣氛偏多"
+    d = "④ 台指夜盤 ★待核對" if wtx is None else f"④ 台指夜盤{'收紅' if wtx > 0 else '收黑' if wtx < 0 else '平盤'}（{wtx:+.2f}%，開盤方向重要參考）"
+    return f"- 08:45 開盤前檢查表：{a}｜{b}｜{c}｜{d}"
+
+
 def _tick(price: float, code: str = "") -> float:
     """台股升降單位（ETF 與股票分開）。"""
     if str(code).startswith("00"):
@@ -1097,7 +1127,7 @@ def split_line_memo_parts(
         ftr = (
             f"\n{DIVIDER}\n⬇️ 請接續複製【第 {idx + 1} 篇／共 {total_parts} 篇】"
             if idx < total_parts
-            else (f"\n{DIVIDER}\n✅ V11.12.0 R10.1 一鍵戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
+            else (f"\n{DIVIDER}\n✅ V11.12.0 R11 一鍵戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
                   f"\n{DISCLAIMER_LINE}")
         )
         part_txt = hdr + "\n" + "\n".join(ch_lines) + ftr
@@ -1206,6 +1236,7 @@ def build_warroom_report_parts(
         f"- 美股最新（{us_phase}）：道瓊 {_q_str('DJI', ',.0f')}｜標普 {_q_str('SPX', ',.1f')}｜那指 {_q_str('IXIC', ',.0f')}｜費半 {_q_str('SOX', ',.1f')}",
         f"- 焦點股：TSM ADR {_q_str('TSM', ',.2f', '$')}｜輝達 {_q_str('NVDA', ',.2f', '$')}｜美光 {_q_str('MU', ',.2f', '$')}｜博通 {_q_str('AVGO', ',.2f', '$')}｜超微 {_q_str('AMD', ',.2f', '$')}",
         f"- 期指實核：那指期 {_q_str('NQ', ',.1f')}｜台指期（含夜盤，以期交所為準）{_q_str('WTX', ',.0f')}",
+        preopen_line(us),
         "- 硬性風控紅線：僅限現股零股（ROD 限價單）、09:00～10:00 嚴禁衝動追高或接急跌刀；不做空、不當沖、零槓桿；2314 台揚已於 2026/12/21 終止上市，不給買賣點；76101 可轉債無日 K 時標 ★待核對。",
     ])
     if direct:
@@ -1306,7 +1337,7 @@ def build_warroom_report_parts(
     for n, (it, plan) in enumerate(top6, 1):
         top_lines.append(f"{n}. {it['code']} {it['name']}（{'現' if it.get('live') else '收'} {_px(float(it['close']))}"
                          f" / {it['chg_pct']:+.2f}%）{prob_light(it.get('up_prob'))}漲{it['up_prob']}%"
-                         f"｜{plan['text']}｜風險 {plan['risk_pct']:.1f}%")
+                         f"｜{plan['text']}｜風險 {plan['risk_pct']:.1f}%{('｜K:' + it['kbar']) if it.get('kbar') else ''}")
     if not top6:
         top_lines.append("- 今日無符合條件標的：保留現金、等回測，不勉強進場。")
     top_lines.append("- 進場依模組 46：09:00–09:15 不進場；回測成本線且三波賣壓不破才 ROD 零股分批；跌破防守價即出場。")
@@ -1340,7 +1371,7 @@ def build_warroom_report_parts(
                         if it.get("up_prob") is not None else "")
                 grp_lines.append(
                     f"  - {it['code']} {it['name']}（{px_lbl} {it['close']:,.2f} / {it['chg_pct']:+.2f}%{src}）"
-                    f"{plan}｜{it['tag']}"
+                    f"{plan}｜{it['tag']}{('｜K:' + it['kbar']) if it.get('kbar') else ''}"
                 )
         if grp_key == DELISTED_GROUP and not items:
             grp_lines.extend(f"  - {_policy.blocked_text(c)}" for c in _policy.DELISTED)
@@ -1363,7 +1394,7 @@ def build_warroom_report_parts(
                  f"｜台指期：{wtx_str}｜台股紅漲綠跌")
     if direct:
         meta_line = (f"{context98}｜個股查詢 {live_at}｜背景資料 {bundle['generated_at']}｜台股紅漲綠跌")
-    report_title = f"V11.12.0 R10.1 一鍵戰報｜燈號 ✕ 總經 ✕ 54時段 ✕ Top6 ✕ 全{len(wl67)}檔買賣點（{target_wd_str}）"
+    report_title = f"V11.12.0 R11 一鍵戰報｜燈號 ✕ 總經 ✕ 54時段 ✕ Top6 ✕ 全{len(wl67)}檔買賣點（{target_wd_str}）"
 
     parts = split_line_memo_parts(
         report_title=report_title,
@@ -1486,7 +1517,7 @@ def render_daily_warroom_report_mode(
         _finish_report()
 
 
-REFRESH_REVISION = "11120-r101"
+REFRESH_REVISION = "11120-r11"
 FILL_TRIES = 3
 FILL_EVERY = 4
 

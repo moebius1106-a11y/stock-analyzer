@@ -208,3 +208,9 @@ button,select,.step button{min-height:44px}.picks{gap:1px}.picks button,.picks s
  .tw .spark-jump{grid-column:1/-1;grid-row:3;display:flex;min-height:44px;justify-content:center;gap:12px;background:var(--paper)}
  .tw .spark-jump .spark{display:block;width:100px;height:34px}
 }
+/* R11 K 棒解讀面板 */
+.tw .kread>b{display:block;font-size:15px;margin-bottom:6px}
+.tw .kread ol{margin:0;padding-left:0;list-style:none;display:grid;gap:5px}
+.tw .kread li{line-height:1.65;font-size:13.5px;text-wrap:pretty}
+.tw .kread .knext{margin-top:8px;padding:8px 10px;border-radius:10px;border:1px dashed currentColor;opacity:.92;line-height:1.6;font-size:13.5px}
+.tw [data-kb]{font-weight:700}

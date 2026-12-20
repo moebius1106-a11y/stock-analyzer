@@ -46,9 +46,9 @@ def _align_release():
     """A running Cloud process can retain imports across a source update."""
     import importlib
     with _release_lock():
-        for name in ("desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "market_live", "mobile_chip_hub", "daily_warroom_report"):
+        for name in ("desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r101":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r11":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 

@@ -22,7 +22,8 @@ export default function({parentElement:root,data:d}){
  if(same&&previous===old.host&&old.signature===signature&&old.attach)return old.attach();
  const focused=previous?.querySelector(':focus');
  const focusKey=focused&&[...previous.querySelectorAll('button,select,.plot')].indexOf(focused);
- const s=same?old:{symbol:d.symbol,init:d.mode,mode:d.mode==='technical'?'candle':d.mode,count:d.mode==='wave'?120:60,metric:'volume',date:null};
+ const K=d.kbar&&d.kbar.ok?d.kbar:null;
+ const s=same?old:{symbol:d.symbol,init:d.mode,mode:d.mode==='technical'?'candle':d.mode,count:d.mode==='wave'?120:60,metric:'volume',date:null,guide:K?'kbar':null,kb:true};
  root.__desk=s;
  const choice=bars.findIndex(b=>b.date===s.date);
  let selected=choice<0?last:choice;
@@ -55,10 +56,10 @@ export default function({parentElement:root,data:d}){
  recentTrend()+'<div class="quote '+(changed?'changed '+tone(q-prevPrice):'')+'"><b>'+fmt(q)+'</b><span class="'+tone(change)+'">'+(valid(change)?(change>0?'▲ ':change<0?'▼ ':'＝ ')+sign(change)+'%':'待核對')+'</span></div>'+
  '<div class="facts">'+fact('日 K',esc(lastBar.date).slice(-5))+fact('最高',fmt(lastBar.high))+fact('最低',fmt(lastBar.low))+fact('成交'+d.unit,fmt(lastBar.volume,0))+'</div></div>'+
  '<div class="reader"><div class="brief"></div><div class="choices" role="group" aria-label="新手導讀">'+
- btn('guide','compare','多空對照')+(d.mode==='technical'?'':btn('guide','flow','三大法人'))+btn('guide','help','怎麼看圖')+'</div></div><div class="explainer" hidden></div>'+
+ (K?btn('guide','kbar','K棒解讀'):'')+btn('guide','compare','多空對照')+(d.mode==='technical'?'':btn('guide','flow','三大法人'))+btn('guide','help','怎麼看圖')+'</div></div><div class="explainer" hidden></div>'+
  '<div class="grid"><div class="art"><div class="tools"><div class="tabset" role="group" aria-label="圖形">'+
  btn('mode','candle',icon('candle')+'日 K')+btn('mode','line',icon('line')+'收盤線')+(d.mode==='technical'?'':btn('mode','wave',icon('wave')+'波浪'))+
- '</div><div class="period" role="group" aria-label="顯示交易日">'+[20,60,120].map(c=>btn('count',c,c+'日')).join('')+'</div></div>'+
+ '</div><div class="period" role="group" aria-label="顯示交易日">'+[20,60,120].map(c=>btn('count',c,c+'日')).join('')+(K?btn('kb','1','K棒標記','在圖上標出 K 棒型態、缺口與頸線'):'')+'</div></div>'+
  '<div class="legend"></div><div class="point-read"></div>'+
  '<div class="session-range"><div class="range-title"><b></b><span></span></div>'+
  '<div class="range-row"><span class="low"></span><div class="track" aria-hidden="true"><i class="range-fill"></i><i class="range-open"></i><i class="range-close"></i></div><span class="high"></span></div></div>'+
@@ -131,12 +132,71 @@ export default function({parentElement:root,data:d}){
      return '<div>'+label+'<b class="'+tone(n)+'">'+(valid(n)?sign(n,3):'待核對')+'</b><div class="flowbar"><i style="background:'+(n>0?red:green)+';width:'+(valid(n)?Math.abs(n)/peak*100:0)+'%"></i></div></div>';
    }).join('')+'</div><div class="ex-note">單位為張。正值是買超，負值是賣超。此為最近取得的證交所日報，不隨日 K 選點改變。</div>';
    else text+='<div class="ex-note">此標的暫無可核對的上市法人日報。可到「籌碼研究」查看來源與涵蓋範圍。</div>';
+  }else if(s.guide==='kbar'){
+   const sm=K.summary, cls=sm.tone==='bull'?'rise':sm.tone==='bear'?'fall':'';
+   text='<div class="kread"><b class="'+cls+'">'+esc(sm.title)+'</b><ol>'+sm.lines.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ol>'+
+     '<div class="knext">'+esc(sm.next)+'</div><div class="ex-note">模組 47 價格行為與 SMC 聰明錢。圖上標記：紅色標籤＝偏多訊號、綠色標籤＝轉弱警示（台股紅漲綠跌）；HH／HL＝高點、低點越墊越高，LH／LL＝越來越低；青／金色塊＝缺口（FVG）支撐／壓力，藍色塊＝訂單塊（OB）；虛線＝頸線。'+
+     '形態不是進場理由，要等下一根收盤確認；位置比形狀重要。規則式判讀，未經回測校準，條件檢核，不是買賣建議。</div></div>';
   }else{
    text='<div class="learn"><div><b>01　看日期</b>上方是最近報價。點圖或用左右鍵，讀取該日的開、高、低、收。</div>'+
         '<div><b>02　看形狀</b>紅 K 代表收高於開盤，綠 K 代表收低。細線兩端是當天高低點，收盤線連起每日收價。</div>'+
         '<div><b>03　看變化</b>MA20 是 20 天平均價。下方柱高代表成交量。'+(d.mode==='technical'?'切換副圖可讀指標說明。':'切到波浪，點金色轉折看說明，問號是暫定點。')+'</div></div>';
   }
   if(box.innerHTML!==text)box.innerHTML=text;
+ }
+ // R11：K 棒解讀疊圖（缺口色塊、頸線、HH/HL、型態標籤、突破與掃流動性）。所有標籤共用避讓，不互相蓋住。
+ function kOverlay(a,x,y,step,L,R,T,B,txt,line,rect){
+  let g='',labels='';const used=[], bull=red,bear=green,clip=v=>Math.max(T+2,Math.min(B-2,v));
+  const view=bars.slice(a);   // 先保留圖上原本的區間最高、最低價標籤位置
+  for(const hi of [true,false]){
+   const p=hi?Math.max(...view.map(b=>b.high)):Math.min(...view.map(b=>b.low)),k=view.findIndex(b=>(hi?b.high:b.low)===p);
+   if(k>=0)used.push([x(a+k)+(x(a+k)>R*.6?-30:30),y(p)+(hi?-21:5),70]);
+  }
+  const tw=t=>Math.max(26,[...String(t)].reduce((n,ch)=>n+(ch.charCodeAt(0)>255?11.5:6.5),0)+12);
+  function pill(u,v,text,col,dir,ax,ay){
+   const w=tw(text),u0=u;u=Math.max(L+w/2,Math.min(R-w/2,u));
+   const hit=vv=>used.some(z=>Math.abs(z[0]-u)<(z[2]+w)/2+2&&Math.abs(z[1]-vv)<19), lo=T-16, hi=B+4, v0=Math.max(lo,Math.min(hi,v));
+   v=v0;
+   for(let k=0;k<10&&hit(v);k++){v+=dir*19;if(v<lo||v>hi){dir=-dir;v=v0+dir*19*(k+1)}}   // 碰到邊界就改往另一邊找空位
+   v=Math.max(lo,Math.min(hi,v));used.push([u,v,w]);
+   if(valid(ay)&&Math.abs(v-v0)>=19)labels+=line(valid(ax)?ax:u0,ay,u,v<ay?v+17:v,col,'2 2',1);   // 標籤被擠開時拉一條細線指回原位
+   labels+=rect(u-w/2,v,w,17,(day?'#ffffffee':'#0b1626ee'),8)+'<rect x="'+(u-w/2)+'" y="'+v+'" width="'+w+'" height="17" rx="8" fill="none" stroke="'+col+'" stroke-width="1.2"/>'+txt(u,v+12.5,text,col,'middle',10.5);
+  }
+  for(const z of K.fvg||[]){
+   const x0=Math.max(L,x(Math.max(a,z.i0))-step/2),y1=clip(y(z.hi)),y2=clip(y(z.lo));
+   if(y2-y1<1)continue;
+   const col=z.role==='support'?cyan:gold;
+   g+='<rect x="'+x0+'" y="'+y1+'" width="'+(R-x0)+'" height="'+Math.max(2,y2-y1)+'" fill="'+col+'" opacity=".13"/>'+line(x0,y1,R,y1,col,'2 3',.8)+line(x0,y2,R,y2,col,'2 3',.8);
+   pill(x0+tw(z.label)/2+2,z.role==='support'?y2+3:y1-20,z.label,col,z.role==='support'?1:-1);
+  }
+  const ob=K.smc&&K.smc.ob;
+  if(ob&&ob.i0>=a-60){   // 訂單塊 OB：用力突破前的最後一根綠 K
+   const x0=Math.max(L,x(Math.max(a,ob.i0))-step/2),y1=clip(y(ob.hi)),y2=clip(y(ob.lo));
+   if(y2-y1>=1){g+='<rect x="'+x0+'" y="'+y1+'" width="'+(R-x0)+'" height="'+Math.max(2,y2-y1)+'" fill="'+blue+'" opacity=".12"/>';pill(x0+30,y2+3,'訂單塊 OB',blue,1)}
+  }
+  for(const v of K.levels||[]){
+   const yy=y(v.value);if(yy<T||yy>B)continue;
+   const x0=Math.max(L,x(Math.max(a,v.i0)));
+   g+=line(x0,yy,R,yy,gold,'6 4',1.6);pill(x0+tw(v.label)/2+2,yy-20,v.label,gold,-1);
+  }
+  for(const e of K.events||[]){
+   if(e.i<a)continue;
+   const xx=x(e.i),yy=y(e.level),col=e.tone==='bull'?bull:bear,x0=Math.max(L,x(Math.max(a,e.i-6)));
+   g+=line(x0,yy,xx+step/2,yy,col,'3 3',1.4)+'<circle cx="'+xx+'" cy="'+yy+'" r="4.5" fill="'+col+'"/>';
+   pill(xx,e.tone==='bull'?yy+8:yy-25,e.label,col,e.tone==='bull'?1:-1,xx,yy);
+  }
+  for(const m of (K.marks||[]).filter(m=>m.i>=a&&(m.important||m.i>=last-2))){
+   const b=bars[m.i],above=m.tone!=='bull',col=m.tone==='bull'?bull:m.tone==='bear'?bear:gold;
+   const mark=m.confirm==='confirmed'?'✓':m.confirm==='failed'?'✗':m.confirm==='pending'?'?':'';
+   pill(x(m.i),above?y(b.high)-24:y(b.low)+8,m.short+mark,col,above?-1:1,x(m.i),above?y(b.high):y(b.low));
+  }
+  for(const sw of K.swings||[]){
+   if(sw.i<a||!sw.label)continue;
+   const u=x(sw.i),v=y(sw.value)+(sw.kind==='H'?-8:16);
+   if(used.some(z=>Math.abs(z[0]-u)<(z[2]+20)/2&&Math.abs(z[1]+8-v)<16))continue;
+   g+=txt(u,v,sw.label,(sw.label==='HH'||sw.label==='HL')?bull:bear,'middle',10);
+  }
+  return g+labels;
  }
  function render(){
   const W=Math.floor(plot.getBoundingClientRect().width);
@@ -191,6 +251,7 @@ export default function({parentElement:root,data:d}){
     const xx=x(i),yy=y(p),dir=xx>R*.6?-1:1,ty=yy+(high?-13:13);
     over+=path('M'+xx+' '+yy+'v'+(ty-yy)+'h'+dir*8,muted,1)+txt(xx+11*dir,ty+4,fmt(p),(day?'#233d5c':'#e1eefc'),dir===1?'start':'end',11);
    }
+   if(K&&s.kb&&s.mode==='candle')over=kOverlay(a,x,y,step,L,R,T,B,txt,line,rect)+over;
   }else{
    const occupied=[];
    ps.forEach((p,k)=>{
@@ -232,13 +293,14 @@ export default function({parentElement:root,data:d}){
   force=false;
   layout={a,x,y,D,B,V,L,R,T,step,txt,line,rect,W,ps,curves,wave};
   plot.setAttribute('aria-valuemin',a+1);plot.setAttribute('aria-valuemax',N);
+  const kbb=$('[data-kb]');if(kbb){kbb.classList.toggle('on',s.kb);kbb.setAttribute('aria-pressed',String(s.kb))}
   host.querySelectorAll('[data-mode],[data-count],[data-metric]').forEach(b=>{
    const k=Object.keys(b.dataset)[0],active=String(s[k])===b.dataset[k];
    b.classList.toggle('on',active);b.setAttribute('aria-pressed',String(active))
   });
   const more=$('select');more.value=first.includes(m)?'':m;more.classList.toggle('active',!!more.value);
   $('.waves').innerHTML=wave?(ps.length?'<div class="wave-list" role="group" aria-label="波浪轉折點">'+ps.slice(-8).map((p,j)=>'<button class="'+(p.pending?'pending':'')+'" data-pivot="'+p.i+'" aria-label="'+esc(bars[p.i].date)+' '+(p.kind==='H'?'高點':'低點')+'">'+esc(p.label||barDate(bars[p.i].date))+(p.pending?' ?':'')+'</button>').join('')+'</div>':'<div class="flag">'+esc(d.reason||'這段期間沒有轉折，請切換較長區間。')+'</div>'):'';
-  $('.extra').textContent=wave?'實線為歷史轉折，虛線與 ? 為暫定點，後續資料可能改變。':s.mode==='line'?'連線表示各交易日的收盤價格。':'紅棒收高於開盤，綠棒收低於開盤。漲跌幅以昨收為準。';
+  $('.extra').textContent=wave?'實線為歷史轉折，虛線與 ? 為暫定點，後續資料可能改變。':s.mode==='line'?'連線表示各交易日的收盤價格。':'紅棒收高於開盤，綠棒收低於開盤。漲跌幅以昨收為準。'+(K&&s.kb?'標籤 ✓＝已確認、?＝待確認、✗＝失敗；點標籤那一天看白話說明。':'');
   inspect(selected);
  }
  function inspect(i,mark=false){
@@ -263,6 +325,9 @@ export default function({parentElement:root,data:d}){
   let title=bodyDiff>0?'紅 K · 收高於開盤':bodyDiff<0?'綠 K · 收低於開盤':'十字線 · 開收相同';
   let desc='實體價差 '+fmt(Math.abs(bodyDiff))+'，上影 '+fmt(b.high-Math.max(b.open,b.close))+'、下影 '+fmt(Math.min(b.open,b.close)-b.low)+'。';
   if(valid(delta))desc+='較前一交易日 '+sign(delta)+'%。';
+  const km=K&&s.mode==='candle'?(K.marks||[]).find(m=>m.i===i):null, ke=K&&s.mode==='candle'?(K.events||[]).find(e=>e.i===i):null;
+  if(km){title=km.name+' · '+({confirmed:'已確認',failed:'訊號失敗',pending:'待確認',open:'未確認'})[km.confirm];desc=km.text+' '+desc}
+  if(ke){if(!km)title=ke.label;desc=ke.text+' '+desc}
   if(s.mode==='line'){title='收盤走勢 · '+fmt(b.close);desc=(valid(delta)?'較前一交易日 '+sign(delta)+'%。':'')+(valid(b.ma20)?'收盤位於 20 日均線'+(b.close>=b.ma20?'上':'下')+'方，相距 '+sign(pct(b.close,b.ma20))+'%。':'20 日均線樣本不足。')}
   if(wave){
    if(pivot){
@@ -339,6 +404,7 @@ export default function({parentElement:root,data:d}){
    s.guide=s.guide===el.dataset.guide?null:el.dataset.guide;
    guide(selected);return
   }
+  if(el.dataset.kb){s.kb=!s.kb;render();return}
   const {step,pivot,mode,count,metric}=el.dataset;
   if(step!==undefined){
    let target=+step?selected+(+step):last;
