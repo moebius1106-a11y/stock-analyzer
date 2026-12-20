@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from html import escape
 
-REFRESH_REVISION = "11120-r111"
+REFRESH_REVISION = "11120-r112"
 
 # 每一步：標題、何時看、新手看什麼、怎麼讀、老手加看、在哪裡、前往的頁面
 STEPS = [
@@ -62,7 +62,7 @@ MODE_STEP = {
     "live_watch": (0, "先看盤勢脈動的分數與漲跌家數，再看委買委賣力道與指數在今日區間的位置。"),
     "forex": (0, "先看美元兌台幣方向，再看 VIX 位階。"),
     "events": (0, "先看今晚美股與法說時程，標出可能影響明天開盤的事件。"),
-    "daily_warroom_report": (1, "先看最上方燈號與參考現金，再看機率量尺與 78 檔漲跌分布。"),
+    "daily_warroom_report": (1, "先看最上方燈號與參考現金，再看機率量尺與 101 檔漲跌分布。"),
     "my_list": (1, "先決定要監控哪些股票，一鍵戰報會依這份清單產出。"),
     "mobile_chip_live": (2, "先看進場條件檢核的結論與防守價，再看三大法人與 K 線。"),
     "tw_stock": (4, "先看綜合評分，再看各指標是否同向。"),

@@ -14,7 +14,7 @@ from __future__ import annotations
 import datetime as _dt
 import math
 
-REFRESH_REVISION = "11120-r111"
+REFRESH_REVISION = "11120-r112"
 
 BULL, BEAR, NEUTRAL = "bull", "bear", "neutral"
 
@@ -70,6 +70,23 @@ def _atr(bars, i, n=14):
         pc = seg[k - 1]["c"] if k else b["o"]
         trs.append(max(b["h"] - b["l"], abs(b["h"] - pc), abs(b["l"] - pc)))
     return sum(trs) / len(trs) if trs else 0.0
+
+
+def _atr_series(bars, n=14):
+    """一次算好每一根的 ATR（與 _atr 結果相同，但不用每根重算）。"""
+    out, trs, prev = [0.0] * len(bars), [], None
+    for i, b in enumerate(bars):
+        if not b:
+            trs = []                 # 遇到缺資料就重新起算，和 _atr 只取連續有效 K 的行為一致
+            prev = None
+            continue
+        pc = prev["c"] if prev else b["o"]
+        trs.append(max(b["h"] - b["l"], abs(b["h"] - pc), abs(b["l"] - pc)))
+        if len(trs) > n:
+            trs.pop(0)
+        out[i] = sum(trs) / len(trs)
+        prev = b
+    return out
 
 
 def _trend_before(bars, i, atr):
@@ -533,11 +550,12 @@ def analyze(rows):
     bodies = [abs(b["c"] - b["o"]) for b in bars[max(0, last - 20):last + 1] if b]
     avg_body = sum(bodies) / len(bodies) if bodies else atr * 0.5
 
+    atr_at = _atr_series(bars)
     marks = []
     for i in idx:
         if i == 0:
             continue
-        a_i = _atr(bars, i) or atr
+        a_i = atr_at[i] or atr
         trend = _trend_before(bars, i, a_i)
         code = classify(bars[i], bars[i - 1], trend)
         if not code:

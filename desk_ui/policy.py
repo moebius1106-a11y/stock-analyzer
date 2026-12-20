@@ -1,6 +1,8 @@
 """R10：觀察清單與標的規則的唯一來源（Muse 規格 v2.0 第 2.2、7 章）。
 
-- 78 檔預設清單：(代號, yfinance 代號, 名稱, 分組, 類型)，順序即呈現順序。
+- 101 檔預設清單（R11.2：新增資安防禦應變專區 22 檔＋電信母體 2412 中華電＝23 檔，加上原 78 檔）：
+  (代號, yfinance 代號, 名稱, 分組, 類型)，順序即呈現順序。市場別已查證（上櫃用 .TWO）；
+  7974 數聯資安為興櫃，免費行情源通常沒有報價，會標 ★待核對。
 - 解禁：3443、3037、3374、5274、76101、00631L 不再攔截，統一輸出檢核與買賣點。
 - 已下市：2314 台揚因淨值轉負，證交所公告 2026-12-21 終止上市（最後交易日 2026-12-18），
   保留歷史紀錄、不給買賣點。
@@ -8,8 +10,12 @@
 """
 from __future__ import annotations
 
-REFRESH_REVISION = "11120-r111"
+REFRESH_REVISION = "11120-r112"
 
+G_CY_A = "🛡️資安・體質優先"
+G_CY_B = "🛡️資安・強勢等回測"
+G_CY_C = "🛡️資安・題材系統整合"
+G_CY_D = "📡電信資安母體"
 G_SPECIAL = "⭐特殊星號觀察"
 G_STAR = "⭐重點星號"
 G_FIVE = "💎五大重點"
@@ -25,7 +31,17 @@ def _s(code, name, group, otc=False, kind="個股"):
     return (code, f"{code}.TWO" if otc else f"{code}.TW", name, group, kind)
 
 
-WATCHLIST_78: list[tuple[str, str, str, str, str]] = [
+WATCHLIST: list[tuple[str, str, str, str, str]] = [
+    _s("6811", "宏碁資訊", G_CY_A, True), _s("6214", "精誠", G_CY_A), _s("7714", "創泓科技", G_CY_A, True),
+    _s("6752", "叡揚", G_CY_A, True), _s("2471", "資通", G_CY_A), _s("6416", "瑞祺電通", G_CY_A),
+    _s("6561", "是方", G_CY_A, True), _s("3529", "力旺", G_CY_A, True),
+    _s("2480", "敦陽科", G_CY_B), _s("3029", "零壹", G_CY_B), _s("6183", "關貿", G_CY_B),
+    _s("8272", "全景軟體", G_CY_B, True), _s("6245", "立端", G_CY_B, True),
+    _s("7974", "數聯資安", G_CY_B, True, kind="興櫃"),
+    _s("7823", "奧義賽博-KY創", G_CY_C), _s("6865", "偉康科技", G_CY_C, True), _s("7767", "仁大資訊", G_CY_C, True),
+    _s("6112", "邁達特", G_CY_C), _s("6614", "資拓宏宇", G_CY_C), _s("6689", "伊雲谷", G_CY_C),
+    _s("6163", "華電網", G_CY_C, True), _s("2468", "華經", G_CY_C),
+    _s("2412", "中華電", G_CY_D),
     _s("2313", "★華通", G_SPECIAL), _s("3189", "★景碩", G_SPECIAL), _s("4971", "★IET-KY", G_SPECIAL, True),
     _s("4991", "★環宇-KY", G_SPECIAL, True), _s("6223", "★旺矽", G_SPECIAL, True), _s("6274", "★台燿", G_SPECIAL, True),
     _s("6515", "★穎崴", G_SPECIAL),
@@ -55,11 +71,15 @@ WATCHLIST_78: list[tuple[str, str, str, str, str]] = [
 ]
 
 GROUP_TITLES: list[tuple[str, str]] = [
+    (G_CY_A, "🛡️ 資安防禦應變專區・體質優先（8 檔）"),
+    (G_CY_B, "🛡️ 資安防禦應變專區・強勢／等回測（6 檔）"),
+    (G_CY_C, "🛡️ 資安防禦應變專區・虧損題材／低占比系統整合追蹤（8 檔）"),
+    (G_CY_D, "📡 電信與資安集團母體（1 檔）"),
     (G_SPECIAL, "⭐ 特殊星號觀察（7 檔）"),
     (G_STAR, "⭐ 重點星號（1 檔）"),
     (G_FIVE, "💎 五大重點（5 檔）"),
-    (G_TSMC, "🏭 台積電擴廠供應鏈（6 檔）"),
     (G_CORE, "🏛️ 核心權值與 ETF（8 檔）"),
+    (G_TSMC, "🏭 台積電擴廠供應鏈（6 檔）"),
     (G_UNBAN, "🔥 解禁高波動焦點（4 檔）"),
     (G_AI, "⚡ AI 科技供應鏈（24 檔）"),
     (G_TRAD, "🚢 傳產／航運／軍工／記憶體／主動 ETF（19 檔）"),
@@ -98,8 +118,14 @@ def convertible_text(code: str) -> str:
     return f"{code} 為可轉債，無日 K 來源：K 線與檢核標 ★待核對，價格連動母股 {parent} 計算折溢價。"
 
 
+# 舊名保留相容（R10 起的程式與測試以 WATCHLIST_78 取用；內容已是 101 檔）
+WATCHLIST_101 = WATCHLIST_78 = WATCHLIST
+COUNT = len(WATCHLIST)
+EMERGING: frozenset[str] = frozenset(c for c, _, _, _, k in WATCHLIST if k == "興櫃")
+
+
 def codes() -> list[str]:
-    return [c for c, *_ in WATCHLIST_78]
+    return [c for c, *_ in WATCHLIST]
 
 
-assert len(WATCHLIST_78) == 78 and len(set(codes())) == 78
+assert COUNT == 101 and len(set(codes())) == 101

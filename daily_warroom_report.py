@@ -1,4 +1,4 @@
-"""R10 一鍵全 78 檔跨市場即時戰報 × 全日 54 時段 5 分鐘預測 × LINE 純文字自動切篇引擎（單檔扁平架構）.
+"""R10 一鍵全 101 檔跨市場即時戰報 × 全日 54 時段 5 分鐘預測 × LINE 純文字自動切篇引擎（單檔扁平架構）.
 
 核心模組（模組 41 & 42）：
 - 模組 41｜⚡ 一鍵跨市連線與全日 54 時段（09:00–13:30）每 5 分鐘規則式情境估算引擎（未經回測校準）：
@@ -104,7 +104,7 @@ def upcoming_events(now_tw: datetime | None = None) -> list[dict[str, str]]:
     return [e for _, e in sorted(out, key=lambda x: x[0])]
 
 
-# R10：78 檔群組顯示順序與標題（來源 desk_ui/policy.py）
+# R10：101 檔群組顯示順序與標題（來源 desk_ui/policy.py）
 DELISTED_GROUP = "🚫已下市"
 GROUP_DISPLAY_ORDER: list[tuple[str, str]] = [
     *[(k, f"{n}. {t}") for n, (k, t) in enumerate(_policy.GROUP_TITLES, 1)],
@@ -498,7 +498,16 @@ def _fetch_leader_deep_pack(yf_sym: str) -> dict[str, Any]:
         dif_last = float(wave_df["dif"].iloc[-1]) if (wave_df is not None and pd.notna(wave_df["dif"].iloc[-1])) else None
         osc_last = float(wave_df["osc"].iloc[-1]) if (wave_df is not None and pd.notna(wave_df["osc"].iloc[-1])) else None
 
+        try:  # R11.2：大盤 K 棒／型態／SMC 白話（模組 47）
+            from desk_ui import kbar as _kbar
+            tail = df.tail(120)
+            kb_idx = _kbar.analyze([dict(open=float(r.Open), high=float(r.High), low=float(r.Low), close=float(r.Close),
+                                         volume=float(getattr(r, "Volume", 0) or 0), date=pd.Timestamp(i).strftime("%y/%m/%d"))
+                                    for i, r in tail.iterrows()]) if "Open" in tail.columns else None
+        except Exception:
+            kb_idx = None
         return {
+            "kbar": kb_idx,
             "ok": True,
             "symbol": yf_sym,
             "last_date": str(df.index[-1])[:10],
@@ -669,8 +678,10 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None, hist_map=None)
                 from desk_ui import kbar as _kbar
                 opens = pd.to_numeric(df["Open"], errors="coerce").reindex(closes.index).fillna(closes)
                 tail = closes.index[-120:]
-                kb_note = _kbar.brief([dict(open=opens[t], high=highs[t], low=lows[t], close=closes[t], volume=vols[t],
-                                            date=pd.Timestamp(t).strftime("%y/%m/%d")) for t in tail])
+                arr = [x.to_numpy(dtype=float)[-120:] for x in (opens, highs, lows, closes, vols)]  # 都已對齊收盤索引
+                dts = [f"{y % 100:02d}/{m:02d}/{d:02d}" for y, m, d in zip(tail.year, tail.month, tail.day)]
+                kb_note = _kbar.brief([dict(open=arr[0][k], high=arr[1][k], low=arr[2][k], close=arr[3][k],
+                                            volume=arr[4][k], date=dts[k]) for k in range(len(tail))])
             except Exception:
                 kb_note = ""
 
@@ -820,6 +831,16 @@ def fetch_full_warroom_bundle(extra_symbols: tuple = ()) -> dict[str, Any]:
 # ==============================================================================
 # 二、 54 時段 5 分鐘規則式情境估算表 ＆ 完整 LINE 純文字自動切篇組裝器
 # ==============================================================================
+def index_kbar_lines(tw_pack: dict[str, Any]) -> list[str]:
+    """R11.2：大盤（加權）K 棒／型態／SMC 白話三件事（模組 47 強制輸出）。"""
+    kb = (tw_pack or {}).get("kbar") if (tw_pack or {}).get("ok") else None
+    if not kb or not kb.get("ok"):
+        return ["- 大盤 K 棒白話（模組 47）：日 K 資料不足 ★待核對"]
+    sm = kb["summary"]
+    pick = [ln for ln in sm["lines"] if ln.startswith(("② 結構", "③ 最新 K 棒", "④ 圖表型態", "⑥ SMC"))]
+    return [f"- 大盤 K 棒白話（模組 47｜加權日 K）：{sm['title']}", *[f"  {ln}" for ln in pick], f"  {sm['next']}"]
+
+
 def preopen_line(us: dict[str, Any]) -> str:
     """R11：08:45 開盤前四項檢查表（美股收漲跌、VIX 是否超過 20、試撮漲跌家數、台指夜盤紅黑）。"""
     def pct(k):
@@ -910,17 +931,17 @@ def trade_plan(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def top6_candidates(rows: list[dict[str, Any]]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
-    """零股可入手 Top 6：站上月線、未拉高、防守距離 ≤8% 且不小於半個 ATR（太貼近易被雜訊掃出）者，
+    """零股可入手 Top 8：站上月線、未拉高、防守距離 ≤8% 且不小於半個 ATR（太貼近易被雜訊掃出）者，
     依漲機率高、風險距離小排序（規則式篩選）。槓桿 ETF 與可轉債不列入。"""
     picks = []
     for r in rows:
-        if r.get("type") == "可轉債" or r.get("code") == "00631L" or r.get("up_prob") is None:
+        if r.get("type") in ("可轉債", "興櫃") or r.get("code") == "00631L" or r.get("up_prob") is None:
             continue
         plan = trade_plan(r)
         if plan["state"] == "buy" and plan["risk_pct"] <= 8.0 and not plan["tight"]:
             picks.append((r, plan))
     picks.sort(key=lambda x: (-int(x[0]["up_prob"]), x[1]["risk_pct"]))
-    return picks[:6]
+    return picks[:8]
 
 
 def _m46_phase(hm0: str) -> str:
@@ -928,11 +949,11 @@ def _m46_phase(hm0: str) -> str:
     if hm0 < "09:15":
         return "S1 鎖定成本線・不進場"
     if hm0 < "10:00":
-        return "S2 拉高不追・等回測"
+        return "S2 拉高不追・等回測（47：掃低收回才算）"
     if hm0 < "10:05":
         return "10點確認・首踩不買"
     if hm0 < "11:30":
-        return "S2 三波賣壓不破才 ROD"
+        return "S2 回踩缺口/成本線不破才 ROD"
     if hm0 < "12:30":
         return "S3 10分鐘動能檢核"
     if hm0 < "13:25":
@@ -1127,7 +1148,7 @@ def split_line_memo_parts(
         ftr = (
             f"\n{DIVIDER}\n⬇️ 請接續複製【第 {idx + 1} 篇／共 {total_parts} 篇】"
             if idx < total_parts
-            else (f"\n{DIVIDER}\n✅ V11.12.0 R11.1 一鍵戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
+            else (f"\n{DIVIDER}\n✅ V11.12.0 R11.2 一鍵戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
                   f"\n{DISCLAIMER_LINE}")
         )
         part_txt = hdr + "\n" + "\n".join(ch_lines) + ftr
@@ -1265,6 +1286,8 @@ def build_warroom_report_parts(
         "5. 央行・經濟數據・休市日曆（台灣時間）：",
         *(cal_lines or ["  - 近期日曆 ★待更新（已列事件皆已過期）"]),
         "6. 重要外電、財報與法說會：見「即時 → 外電法說」頁；未列入者 ★待核對，不在此補估。",
+        "7. 突發產業事件（如重大資安事件、駭客攻擊、停工）：見「即時 → 外電法說」頁；"
+        "資安防禦應變專區 23 檔常隨事件異動，事件未經查證一律 ★待核對，不據以追價。",
     ])
     sections.append(sec2)
 
@@ -1285,6 +1308,7 @@ def build_warroom_report_parts(
             f"- 大盤 60 日波浪費波防線（區間 {lo60:,.1f}～{hi60:,.1f}｜月線 20MA {ma20_tw:,.1f}）：",
             f"  - 上檔反壓：0.236 {f236:,.0f} ➔ 0.382 {f382:,.0f} ➔ 0.500 中軸 {f500:,.0f}",
             f"  - 下檔防守：{lo60:,.0f}（60日低點鐵底）➔ 2.0×ATR 防插針 {tw_base - 2*tw_pack['atr14']:,.0f}",
+            *index_kbar_lines(tw_pack),
             f"- ⚖️ 總機率定調：開盤收紅 {open_up_prob}%｜終場收紅 {close_up_prob}.0% vs. 收黑 {close_dn_prob}.0%",
             "- 四版本條件機率矩陣：",
             f"  - 【版本一・順應美股跳空後消化賣壓守穩收紅（機率 {p_v1}%）】開估 {_rng(o_mid-0.3, o_mid+0.3)}｜收估 {_rng(o_mid-0.5, o_mid+0.4)}",
@@ -1298,7 +1322,9 @@ def build_warroom_report_parts(
             "  4. 12:30～13:30 🟡 尾盤結算微調：防當沖獲利回吐，依 5MA 與月線確認留倉強度。",
         ])
     else:
-        sec3 = f"🔮【三、{target_wd_str} 台股開盤／收盤漲跌機率】\n- 加權或跨市資料不足，暫停情境估算（★待核對）"
+        sec3 = "\n".join([f"🔮【三、{target_wd_str} 大盤 K 棒白話＋台股開盤／收盤漲跌機率】",
+                          *index_kbar_lines(tw_pack),
+                          "- 加權或跨市資料不足，暫停機率情境估算（★待核對）"])
     sections.append(sec3)
 
     if not compact_mode and tw_base > 0 and model_ready:
@@ -1306,7 +1332,7 @@ def build_warroom_report_parts(
         sec4 = "\n".join([
             f"⏱️【四、{target_wd_str} 09:00–13:30 全 54 時段每 5 分鐘預測漲跌燈號表】",
             "（規則式情境估算，未經回測校準：由開盤偏向與收紅機率依固定形狀展開，不可作為下單依據）",
-            "格式：時間｜燈號（🔴偏漲／🟢偏跌／⚪震盪）｜漲/跌機率｜預估點位區間｜模組46盤勢節奏",
+            "格式：時間｜燈號（🔴偏漲／🟢偏跌／⚪震盪）｜漲/跌機率｜預估點位區間｜模組46/47盤勢節奏",
             *slot_lines,
         ])
         sections.append(sec4)
@@ -1332,8 +1358,8 @@ def build_warroom_report_parts(
         by_grp.setdefault(row["group"], []).append(row)
 
     target_groups = GROUP_DISPLAY_ORDER[:4] if compact_mode else GROUP_DISPLAY_ORDER
-    top6 = top6_candidates(wl67)
-    top_lines = [f"💎【五之一、{target_wd_str} 零股可入手 Top 6（規則式篩選：站上月線、未拉高、防守距離 0.5 ATR～8%；非推薦）】"]
+    top6 = top6_candidates(wl67)  # R11.2：Top 8
+    top_lines = [f"💎【五之一、{target_wd_str} 零股可入手 Top 8（規則式篩選：站上月線、未拉高、防守距離 0.5 ATR～8%；非推薦）】"]
     for n, (it, plan) in enumerate(top6, 1):
         top_lines.append(f"{n}. {it['code']} {it['name']}（{'現' if it.get('live') else '收'} {_px(float(it['close']))}"
                          f" / {it['chg_pct']:+.2f}%）{prob_light(it.get('up_prob'))}漲{it['up_prob']}%"
@@ -1372,6 +1398,7 @@ def build_warroom_report_parts(
                 grp_lines.append(
                     f"  - {it['code']} {it['name']}（{px_lbl} {it['close']:,.2f} / {it['chg_pct']:+.2f}%{src}）"
                     f"{plan}｜{it['tag']}{('｜K:' + it['kbar']) if it.get('kbar') else ''}"
+                    f"{'｜興櫃：無漲跌幅限制、量小價差大，僅供觀察' if it.get('type') == '興櫃' else ''}"
                 )
         if grp_key == DELISTED_GROUP and not items:
             grp_lines.extend(f"  - {_policy.blocked_text(c)}" for c in _policy.DELISTED)
@@ -1394,7 +1421,7 @@ def build_warroom_report_parts(
                  f"｜台指期：{wtx_str}｜台股紅漲綠跌")
     if direct:
         meta_line = (f"{context98}｜個股查詢 {live_at}｜背景資料 {bundle['generated_at']}｜台股紅漲綠跌")
-    report_title = f"V11.12.0 R11.1 一鍵戰報｜燈號 ✕ 總經 ✕ 54時段 ✕ Top6 ✕ 全{len(wl67)}檔買賣點（{target_wd_str}）"
+    report_title = f"V11.12.0 R11.2 一鍵戰報｜燈號 ✕ 總經 ✕ 54時段 ✕ Top6 ✕ 全{len(wl67)}檔買賣點（{target_wd_str}）"
 
     parts = split_line_memo_parts(
         report_title=report_title,
@@ -1456,7 +1483,7 @@ def render_daily_warroom_report_mode(
     my_codes = st.session_state.get("mqd_watch_codes")
     specs = build_watchlist_specs(extra, base_codes=my_codes if isinstance(my_codes, list) and my_codes else None)
     if my_codes:
-        st.caption(f"⭐ 依「我的清單」{len(my_codes)} 檔產出（到「⚡ 一鍵戰報 → ⭐ 我的清單」可還原完整 78 檔）")
+        st.caption(f"⭐ 依「我的清單」{len(my_codes)} 檔產出（到「⚡ 一鍵戰報 → ⭐ 我的清單」可還原完整 101 檔）")
     n_total = len(specs)
 
     c_top1, c_top2 = st.columns([1.45, 1.0])
@@ -1517,7 +1544,7 @@ def render_daily_warroom_report_mode(
         _finish_report()
 
 
-REFRESH_REVISION = "11120-r111"
+REFRESH_REVISION = "11120-r112"
 FILL_TRIES = 3
 FILL_EVERY = 4
 
@@ -1622,7 +1649,7 @@ def report_progress_html(live_done: bool, live_count: int, base_done: bool, extr
     ink, hint, track, ok, run = (("#e6eefb", "#9fb3cc", "#1b2a40", "#42dca0", "#69e8d6") if dark
                                  else ("#102b49", "#506783", "#e3ebf5", "#027252", "#1060bf"))
     steps = [("證交所成交", live_done, f"當日 {live_count} 檔" if live_done else "查詢中"),
-             ("海外與 78 檔日線", base_done, "完成" if base_done else "整理中")]
+             ("海外與 101 檔日線", base_done, "完成" if base_done else "整理中")]
     if extra_total:
         steps.append(("自選股補抓", extra_done, f"{extra_total} 檔" if extra_done else "下載中"))
     items = []

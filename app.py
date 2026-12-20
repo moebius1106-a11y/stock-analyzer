@@ -48,7 +48,7 @@ def _align_release():
     with _release_lock():
         for name in ("desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r111":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r112":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -4645,7 +4645,7 @@ _NAV_GROUPS = {
         ("📢 外電法說", "events"),
     ],
     "⚡ 一鍵戰報": [
-        ("📋 全78檔LINE戰報", "daily_warroom_report"),
+        ("📋 全101檔LINE戰報", "daily_warroom_report"),
         ("⭐ 我的清單", "my_list"),
     ],
     "🔍 診斷": [
@@ -4657,7 +4657,7 @@ _NAV_GROUPS = {
         ("📈 美股期貨", "us_futures"),
     ],
     "🧠 量化": [
-        ("⚡ 78檔DCF", "quant_suite"),
+        ("⚡ 101檔DCF", "quant_suite"),
         ("🔎 全市場選股", "twse_screener"),
         ("🏛️ 跨市研究台", "research_desk"),
         ("🧠 AI研究總部", "ai_agents"),
@@ -4703,7 +4703,7 @@ else:
         label_visibility="collapsed",
     )
 
-# 點擊置頂『⚡ 一鍵戰報』即直達 78 檔戰報；R10 起同組多一頁「⭐ 我的清單」，已在組內時不再強制跳轉
+# 點擊置頂『⚡ 一鍵戰報』即直達 101 檔戰報；R10 起同組多一頁「⭐ 我的清單」，已在組內時不再強制跳轉
 if _picked_grp == "⚡ 一鍵戰報" and st.session_state.main_mode not in ("daily_warroom_report", "my_list"):
     st.session_state.main_mode = "daily_warroom_report"
     st.session_state["_v113_synced_mode"] = "daily_warroom_report"

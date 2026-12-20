@@ -67,7 +67,7 @@ DEFAULT_CORE_UNIVERSE: list[tuple[str, str]] = [
     ("1560.TW", "1560 中砂"),
 ]
 
-# R10 全 78 檔核心觀察清單（來源 desk_ui/policy.py；保留舊名 FULL_WATCHLIST_67 供既有模組相容）
+# R10 全 101 檔核心觀察清單（來源 desk_ui/policy.py；保留舊名 FULL_WATCHLIST_67 供既有模組相容）
 # 格式：(code, yf_symbol, name, category_group, asset_type)
 FULL_WATCHLIST_78: list[tuple[str, str, str, str, str]] = list(_policy.WATCHLIST_78)
 FULL_WATCHLIST_67 = FULL_WATCHLIST_78
@@ -1124,9 +1124,9 @@ def render_single_stock_quant_expander(
 # ==============================================================================
 def render_quant_enhancer_hub_mode() -> None:
     """渲染整合八大核心 SKILL 的獨立戰情與選股風控中心."""
-    st.subheader("⚡ 八大核心量化選股、78 檔 DCF 估值與熔斷風控中心 (R10)")
+    st.subheader("⚡ 八大核心量化選股、101 檔 DCF 估值與熔斷風控中心 (R10)")
     st.caption(
-        "完整整合 8 大核心量化模組：全 78 檔即時平行 DCF 估值總表（免外掛 JSON 檔）、VCP 波動收縮選股、CANSLIM 動能排行、"
+        "完整整合 8 大核心量化模組：全 101 檔即時平行 DCF 估值總表（免外掛 JSON 檔）、VCP 波動收縮選股、CANSLIM 動能排行、"
         "跨資產宏觀體制、FinRL 亂流指數、回撤熔斷閘門、14 日 ATR 防插針緩衝與 IS/OOS 樣本外壓測回測。"
     )
 
@@ -1140,7 +1140,7 @@ def render_quant_enhancer_hub_mode() -> None:
         st.success(f"{cb_now['badge']}（可於第 4 頁籤設定個人帳戶回撤紀錄即時測試熔斷保護）")
 
     q_tabs = st.tabs([
-        "💰 DCF 估值 & 78檔總表",
+        "💰 DCF 估值 & 101檔總表",
         "🎯 VCP & CANSLIM 選股",
         "🌍 宏觀體制 & 亂流指數",
         "🛡️ 熔斷閘門 & ATR 部位",
@@ -1176,14 +1176,14 @@ def render_quant_enhancer_hub_mode() -> None:
         st.write("---")
         hdr_dcf1, hdr_dcf2 = st.columns([2.2, 1.0])
         with hdr_dcf1:
-            st.markdown("#### 📋 2. 核心觀察清單（78 檔自選股）DCF 財務估值模型全表")
+            st.markdown("#### 📋 2. 核心觀察清單（101 檔自選股）DCF 財務估值模型全表")
         with hdr_dcf2:
             if st.button("🔄 重算全表 DCF", use_container_width=True, key="hub_dcf67_refresh"):
                 load_dcf_58_raw.clear()
                 compute_live_dcf_watchlist_raw.clear()
                 st.rerun()
 
-        with st.spinner("正在平行同步全 78 檔核心觀察清單之即時報價與 DCF 估值（快取 1 小時，首次載入約需數秒）..."):
+        with st.spinner("正在平行同步全 101 檔核心觀察清單之即時報價與 DCF 估值（快取 1 小時，首次載入約需數秒）..."):
             dcf_58 = load_dcf_58_summary()
 
         if dcf_58.get("has_data"):

@@ -1,4 +1,4 @@
-"""R10「⭐ 我的清單」：把內建 78 檔變成自己的監控清單（Muse 規格第 18 章）。
+"""R10「⭐ 我的清單」：把內建 101 檔變成自己的監控清單（Muse 規格第 18 章）。
 
 - 清單只放代號順序（session_state["mqd_watch_codes"]），並寫入瀏覽器 localStorage 的 mqd_watch，
   下次開站自動帶回；伺服器端不保存。
@@ -14,7 +14,7 @@ import streamlit as st
 
 from desk_ui import policy
 
-REFRESH_REVISION = "11120-r111"
+REFRESH_REVISION = "11120-r112"
 KEY = "mqd_watch_codes"
 APP = "stock-analyzer"
 MAX_CODES = 200
@@ -106,7 +106,7 @@ def render(stock_names=None) -> None:
     codes = current()
     builtin = {s[0]: s for s in policy.WATCHLIST_78}
     st.markdown(f"### ⭐ 我的清單　<span style='opacity:.7;font-size:1rem'>{len(codes)} 檔"
-                f"{'（自訂）' if is_custom() else '（預設 78 檔）'}</span>", unsafe_allow_html=True)
+                f"{'（自訂）' if is_custom() else '（預設 101 檔）'}</span>", unsafe_allow_html=True)
     st.caption("清單存在你這台瀏覽器（localStorage），伺服器不保存；換裝置請用下方匯出／匯入。"
                "一鍵戰報會依這份清單產出。")
 
@@ -144,12 +144,12 @@ def render(stock_names=None) -> None:
     if d1.button(f"刪除已選 {len(drop)} 檔", key="ml_drop_btn", disabled=not drop, use_container_width=True):
         left = [c for c in codes if c not in drop]
         if not left:
-            st.warning("清單至少要留一檔；想重來請按「還原預設 78 檔」。")
+            st.warning("清單至少要留一檔；想重來請按「還原預設 101 檔」。")
         else:
             save(left)
             st.session_state.pop("ml_drop", None)
             st.rerun()
-    if d2.button("還原預設 78 檔", key="ml_reset", disabled=not is_custom(), use_container_width=True):
+    if d2.button("還原預設 101 檔", key="ml_reset", disabled=not is_custom(), use_container_width=True):
         save(default_codes())
         st.rerun()
 
