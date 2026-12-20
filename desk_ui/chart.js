@@ -162,6 +162,19 @@ export default function({parentElement:root,data:d}){
    if(valid(ay)&&Math.abs(v-v0)>=19)labels+=line(valid(ax)?ax:u0,ay,u,v<ay?v+17:v,col,'2 2',1);   // 標籤被擠開時拉一條細線指回原位
    labels+=rect(u-w/2,v,w,17,(day?'#ffffffee':'#0b1626ee'),8)+'<rect x="'+(u-w/2)+'" y="'+v+'" width="'+w+'" height="17" rx="8" fill="none" stroke="'+col+'" stroke-width="1.2"/>'+txt(u,v+12.5,text,col,'middle',10.5);
   }
+  const fl=K.flag;
+  if(fl&&fl.i1>=a){   // 牛旗：旗桿（左側括號）＋旗子上下緣（斜線）＋停損與目標
+   const px0=x(Math.max(a,fl.pole_i0))-step*.8, t0=x(Math.max(a,fl.i0)), t1=x(fl.i1);
+   const yy=v=>y(v);
+   g+=line(px0,yy(fl.pole_lo),px0,yy(fl.top),gold,'',2)+line(px0,yy(fl.pole_lo),px0+5,yy(fl.pole_lo),gold,'',2)+line(px0,yy(fl.top),px0+5,yy(fl.top),gold,'',2);
+   pill(px0-4,(yy(fl.pole_lo)+yy(fl.top))/2-8,'旗桿',gold,1);
+   g+=line(t0,yy(fl.up0),t1,yy(fl.up1),gold,'',1.8)+line(t0,yy(fl.lo0),t1,yy(fl.lo1),gold,'4 3',1.4);
+   pill((t0+t1)/2,Math.min(yy(fl.up0),yy(fl.up1))-24,fl.status==='broken'?'旗子・已站上':'旗子・等站上',gold,-1,(t0+t1)/2,(yy(fl.up0)+yy(fl.up1))/2);
+   if(yy(fl.stop)>=T&&yy(fl.stop)<=B){g+=line(t1-step*4,yy(fl.stop),R,yy(fl.stop),green,'3 3',1.2);pill(R-34,yy(fl.stop)+3,'停損',green,1)}
+   if(yy(fl.target)>=T&&yy(fl.target)<=B){g+=line(t1-step*4,yy(fl.target),R,yy(fl.target),red,'3 3',1.2);pill(R-34,yy(fl.target)-20,'目標',red,-1)}
+   else if(yy(fl.target)<T)pill(R-52,T-14,'目標 '+fmt(fl.target)+' ↑',red,1);   // 目標在圖外時標在上緣
+   if(yy(fl.stop)>B)pill(R-52,B-14,'停損 '+fmt(fl.stop)+' ↓',green,-1);
+  }
   for(const z of K.fvg||[]){
    const x0=Math.max(L,x(Math.max(a,z.i0))-step/2),y1=clip(y(z.hi)),y2=clip(y(z.lo));
    if(y2-y1<1)continue;

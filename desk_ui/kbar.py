@@ -14,7 +14,7 @@ from __future__ import annotations
 import datetime as _dt
 import math
 
-REFRESH_REVISION = "11120-r11"
+REFRESH_REVISION = "11120-r111"
 
 BULL, BEAR, NEUTRAL = "bull", "bear", "neutral"
 
@@ -409,18 +409,33 @@ def _patterns(bars, swings, last, atr, avg_body):
             continue
         if min(b["l"] for b in seg) < tb["h"] - 0.5 * pole:
             continue
-        flag_hi = max(b["h"] for b in seg[:-1]) if len(seg) > 1 else tb["h"]
-        flag_lo = min(b["l"] for b in seg)
+        # ② 畫旗子：上緣＝從旗桿頂連到旗面高點的線（取讓所有高點都在線下的那條），下緣畫平行線
+        fidx = [k for k in range(top_i + 1, last) if bars[k]]          # 旗面（不含最新一根）
+        if len(fidx) < 2:
+            continue
+        slope = max((bars[k]["h"] - tb["h"]) / (k - top_i) for k in fidx)
+        slope = min(slope, 0.0)                                         # 旗子是平的或往下斜
+        upper = lambda k: tb["h"] + slope * (k - top_i)                 # noqa: E731
+        off = min(bars[k]["l"] - upper(k) for k in fidx)
+        lower = lambda k: upper(k) + off                                # noqa: E731
+        flag_lo = min(bars[k]["l"] for k in fidx)
         pole_bars = [b for b in bars[top_i - 8:top_i + 1] if b]
-        flag_bars = seg[:-1] if len(seg) > 1 else seg
+        flag_bars = [bars[k] for k in fidx]
         pole_vol = sum(b["v"] for b in pole_bars) / len(pole_bars)
         flag_vol = sum(b["v"] for b in flag_bars) / len(flag_bars)
-        st = "broken" if seg[-1]["c"] > flag_hi else "forming"      # 收盤（實體）突破才算，影線不算
-        found.append(dict(code="bull_flag", name="牛旗", tone=BULL, neck=flag_hi, status=st, i=top_i, bi=last if st == "broken" else None,
-                          points=[top_i], flag=dict(pole=pole, retrace=(tb["h"] - flag_lo) / pole,
-                                                    shrink=(flag_vol < pole_vol) if pole_vol > 0 else None,
-                                                    vol_up=(seg[-1]["v"] > flag_vol) if flag_vol > 0 else None,
-                                                    stop=flag_lo, target=flag_hi + pole)))
+        line_now = upper(last)
+        st = "broken" if seg[-1]["c"] > line_now else "forming"      # ④ 收盤站上上面那條線才算，影線不算
+        if st == "forming" and min(bars[last]["l"], flag_lo) < tb["h"] - 0.5 * pole:
+            continue
+        found.append(dict(code="bull_flag", name="牛旗", tone=BULL, neck=line_now, status=st, i=top_i,
+                          bi=last if st == "broken" else None, points=[top_i],
+                          flag=dict(pole=pole, pole_i0=top_i - 8 + [bars[k]["l"] if bars[k] else 1e18 for k in range(top_i - 8, top_i)].index(pole_lo),
+                                    pole_lo=pole_lo, top=tb["h"], i0=top_i, i1=last,
+                                    up0=tb["h"], up1=line_now, lo0=lower(top_i), lo1=lower(last),
+                                    retrace=(tb["h"] - flag_lo) / pole,
+                                    vol_cut=(1 - flag_vol / pole_vol) if pole_vol > 0 else None,
+                                    vol_x=(seg[-1]["v"] / flag_vol) if flag_vol > 0 else None,
+                                    stop=flag_lo, target=line_now + pole)))
         break
     for p in found:
         if p["status"] == "broken" and p.get("bi") is not None and bars[p["bi"]]:
@@ -436,8 +451,8 @@ _PATTERN_TEXT = {
                    "收盤跌破頸線＝賣方接手，不進場、持股減碼。"),
     "head_shoulders": ("左肩、頭、右肩三個高點，中間最高；兩個低點連成頸線。",
                        "頸線跌破＝上漲可能結束，不進場、持股守防守價。"),
-    "bull_flag": ("先一段強勢上漲（旗桿），再小幅整理（旗面），代表漲完在休息。",
-                  "收盤突破旗面上緣＝漲勢可能延續。"),
+    "bull_flag": ("先漲很快（旗桿），再慢慢往下滑（旗子），代表漲完在休息；但看到旗形就買，常常買在一張後來大跌的圖上。",
+                  "收盤站上旗子上緣＝漲勢可能延續。"),
     "ascending_triangle": ("上面的壓力是平的，下面的低點越墊越高，賣方越來越撐不住。",
                            "收盤突破頂部＝可能往上走；小心突破後又跌回來的假突破。"),
 }
@@ -446,17 +461,26 @@ _STATUS = {"forming": "形成中", "broken": "已突破", "fake": "假突破（�
 
 def _flag_steps(p):
     f = p["flag"]
-    ok = lambda v: "✓" if v else ("✗" if v is not None else "★待核對")  # noqa: E731
-    step4 = ("✓ 已實體收盤突破" + ("、放量" if f["vol_up"] else "、但沒放量")) if p["status"] == "broken" else "等待實體收盤突破（只有影線不算）"
-    return (f"旗形 5 步：①急漲旗桿 ✓（{f['pole']:,.2f}）②旗面回檔 {f['retrace']:.0%}（超過 50% 作廢）✓"
-            f"③整理縮量 {ok(f['shrink'])}④{step4}⑤停損設旗底下方 {f['stop']:,.2f}、目標等幅旗桿 {f['target']:,.2f}。")
+    vc, vx = f.get("vol_cut"), f.get("vol_x")
+    step3 = ("★待核對（沒有成交量）" if vc is None else
+             f"✓ 旗面量比旗桿少 {vc:.0%}（急著賣的人不多）" if vc > 0 else f"✗ 旗面量沒有變小（多 {-vc:.0%}）")
+    if p["status"] == "broken":
+        step4 = "✓ 收盤站上旗子上緣" + ("" if vx is None else
+                                    f"，當天量是旗面平均的 {vx:.1f} 倍" + ("（放量，較好）" if vx >= 1.5 else "（量不夠大）"))
+    else:
+        step4 = f"等待：收盤站上旗子上緣 {f['up1']:,.2f} 才算，只有影線穿過不算"
+    return (f"旗形 5 步：①找旗桿：從最低 {f['pole_lo']:,.2f} 衝到最高 {f['top']:,.2f}，旗桿長 {f['pole']:,.2f} ✓"
+            f"　②畫旗子：上緣連旗面高點、下緣畫平行線，回檔 {f['retrace']:.0%}（掉超過旗桿一半就不算）✓"
+            f"　③看成交量：{step3}　④等突破：{step4}"
+            f"　⑤停損和目標：停損放旗子最低點下面 {f['stop']:,.2f}；目標＝把旗桿往上再量一次 ≈ {f['target']:,.2f}。"
+            "先等它站上去，再決定要不要買；步驟都對，也可能賠。")
 
 
 def _pattern_line(p):
     what, rule = _PATTERN_TEXT[p["code"]]
     if p.get("flag"):
-        st = "已實體收盤突破旗面" if p["status"] == "broken" else "旗面整理中"
-        return f"{p['name']}｜旗面上緣 {p['neck']:,.2f}｜{st}。{what}{_flag_steps(p)}"
+        st = "已收盤站上旗子上緣" if p["status"] == "broken" else "旗子整理中，還沒站上去"
+        return f"{p['name']}｜旗子上緣（今天）{p['neck']:,.2f}｜{st}。{what}{_flag_steps(p)}"
     if p["status"] == "broken":
         if p["tone"] == BULL:
             st = "已收盤突破頸線" + ("・有位移，可信度較高" if p.get("displacement") else "・但沒有位移，等回測不破再說")
@@ -561,7 +585,14 @@ def analyze(rows):
     wk_tone, wk_text = _weekly(bars)
 
     levels, events = [], []
+    flag_geo = None
     for p in pats:
+        if p.get("flag"):
+            f = p["flag"]
+            flag_geo = dict(pole_i0=f["pole_i0"], pole_lo=_r(f["pole_lo"]), i0=f["i0"], i1=f["i1"], top=_r(f["top"]),
+                            up0=_r(f["up0"]), up1=_r(f["up1"]), lo0=_r(f["lo0"]), lo1=_r(f["lo1"]),
+                            stop=_r(f["stop"]), target=_r(f["target"]), status=p["status"])
+            continue
         short = {"forming": "形成中", "broken": "已突破" if p["tone"] == BULL else "已跌破", "fake": "假突破"}[p["status"]]
         levels.append(dict(value=_r(p["neck"]), label=f"{p['name'].split('（')[0]}頸線・{short}", tone=p["tone"],
                            i0=min(p["points"])))
@@ -648,6 +679,7 @@ def analyze(rows):
         levels=levels, events=events,
         patterns=[dict(code=p["code"], name=p["name"], tone=p["tone"], status=p["status"], neck=_r(p["neck"]),
                        text=_pattern_line(p)) for p in pats],
+        flag=flag_geo,
         smc=dict(swept=swept, mss=mss, retest=back, poi=poi, ob=None if not ob else dict(i0=ob["i0"], lo=_r(ob["lo"]), hi=_r(ob["hi"]))),
         weekly=wk_tone, structure=tone,
         summary=dict(tone=overall, title=title, lines=lines, next=nxt),
