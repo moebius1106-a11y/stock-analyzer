@@ -46,7 +46,9 @@ def unify(entry_res, close=None):
     if not stop or not px or stop >= px:
         stop = None
     return {"tone": state if state in TONE else "na", "title": title, "reason": reason, "stop": stop,
-            "stop_note": ("近 20 日低點與近 10 日大量 K 棒低點取較高者" if stop else "★待核對：目前沒有低於現價的防守依據"),
+            "stop_note": (("近 20 日低點太遠，採現價下 10% 上限" if (entry_res.get("defense_raw") or 0) < stop
+                           else "近 20 日低點與近 10 日大量 K 棒低點取較高者") if stop
+                          else "★待核對：目前沒有低於現價的防守依據"),
             "ma20": entry_res.get("ma20"), "score": entry_res.get("score")}
 
 

@@ -2173,6 +2173,16 @@ def render_intraday_chart_widget(ticker: str, title_name: str = ""):
         f"昨收平盤 `{y_close:,.2f}`",
         unsafe_allow_html=True
     )
+    # R11.3：分時資料（Yahoo）盤中約延遲 15–20 分鐘：寫出落後多久，避免把延遲價當現價
+    try:
+        _now = datetime.now(TAIPEI_TZ)
+        _hh, _mm = [int(x) for x in str(last_row['TimeStr'])[:5].split(":")]
+        _lag = _now.hour * 60 + _now.minute - (_hh * 60 + _mm)
+        if 9 * 60 <= _now.hour * 60 + _now.minute <= 13 * 60 + 30 and _lag >= 10:
+            st.caption(f"⚠️ 分時圖最後一筆 {last_row['TimeStr']}，比現在落後約 {_lag} 分鐘（外部報價延遲）。"
+                       "現價、五檔與防守判斷請以證交所即時報價為準。")
+    except (ValueError, TypeError, KeyError):
+        pass
 
     min_y = min(low_p, y_close)
     max_y = max(high_p, y_close)
@@ -3763,8 +3773,8 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         from desk_ui import verdict as _verdict
         _code = str(ticker_raw or "").split(".")[0]
         _dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
-        st.markdown(_verdict.banner_html(main_v, get_stock_display_label(ticker_raw, is_fav=False) if ticker_raw else _code,
-                                         _code, dark=_dark), unsafe_allow_html=True)
+        _name = re.sub(r"\s*[（(]\s*" + re.escape(_code) + r"\s*[)）]\s*", "", get_stock_display_label(ticker_raw, is_fav=False)) if ticker_raw else _code
+        st.markdown(_verdict.banner_html(main_v, _name or _code, _code, dark=_dark), unsafe_allow_html=True)
         if (res.get("analyst_data") or {}).get("target_flag"):
             st.warning(res["analyst_data"]["target_flag"])
         if res.get("model_stop"):

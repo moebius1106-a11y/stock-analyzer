@@ -236,6 +236,11 @@ def analyze(df):
     vol20 = sum(v[-20:]) / 20 if sum(v[-20:]) > 0 else 0
     big_lows = [l[i] for i in range(max(0, n - 10), n) if vol20 and v[i] >= 1.5 * vol20 and l[i] < px]
     defense = max([lo20] + big_lows) if lo20 < px else None
+    # R11.3：距離上限 10%（與診斷頁 MAX_STOP_PCT 相同）。近 20 日低點太遠時（如急殺後反彈），
+    # 防守失去意義，改用現價下 10% 並標示原始低點，全站仍只有這一個數字。
+    defense_raw = defense
+    if defense and (px - defense) / px > 0.10:
+        defense = round(px * 0.90, 2)
     risk = (px - defense) / px if defense else None
 
     # 分母固定為有資料的計分項（含「參考」），讓「幾項符合」的意義一致；待核對的項目不計入。
@@ -269,7 +274,7 @@ def analyze(df):
                    f"收盤 {px:,.2f} 在 20 日均線 {ma20:,.2f} 之下（{px / ma20 - 1:+.2%}）。"
                    "全站規則：月線之下不新增部位，站回月線後再重新檢核。")
     return {"items": items, "verdict": verdict, "defense": defense, "risk": risk, "score": (good, len(scored)),
-            "price": px, "candle": code, "ma20": ma20}
+            "price": px, "candle": code, "ma20": ma20, "defense_raw": defense_raw}
 
 
 # ---------- 畫面 ----------
@@ -318,7 +323,10 @@ def checklist_html(state, slot, res, *, dark=False):
     if res["defense"]:
         dfn = (f'<div class="ec-def"><b>防守價參考 {res["defense"]:,.2f}</b>'
                f'<span>距現價 {res["risk"]:.1%}。跌破即依紀律離場；部位大小請以「可承受虧損 ÷ 這個距離」計算。'
-               '防守價取近 20 日低點與近 10 日大量 K 棒低點中較高者，會隨行情上移。</span></div>')
+               '防守價取近 20 日低點與近 10 日大量 K 棒低點中較高者，會隨行情上移。'
+               + (f'近 20 日低點 {res["defense_raw"]:,.2f} 距現價超過 10%，改用 10% 上限。'
+                  if res.get("defense_raw") and res["defense_raw"] < res["defense"] else '')
+               + '</span></div>')
     else:
         dfn = '<div class="ec-def"><span>已跌破近 20 日低點，沒有有效的防守價可參考。</span></div>'
     css = (

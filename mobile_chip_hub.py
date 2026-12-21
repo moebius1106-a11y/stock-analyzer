@@ -1506,6 +1506,7 @@ def _render_hero_radar_card(
     updated_at: str,
     status_label: str = "",
     is_live_auto: bool = False,
+    main_verdict: dict | None = None,
 ) -> None:
     code = str(symbol_info.get("code", "")).removesuffix(".TWO").removesuffix(".TW").strip()
     name = escape(str(symbol_info.get("name", code)))
@@ -1553,9 +1554,15 @@ def _render_hero_radar_card(
         elif dist_pct <= 1.8:
             bias_txt, bias_cls, bar_col = "貼近防線·觀察守穩", "v11-pill-warn", COLOR_DEFENSE
             dist_txt, lead_tag = f"距防線 +{dist_pct:.2f}%", ("逼近防守支撐", "warn")
+        elif main_verdict and main_verdict.get("tone") != "ok":
+            # R11.3：主結論不是「符合」時，不再寫「偏多結構」，避免與「不新增部位」打架
+            bias_txt, bias_cls, bar_col = "防線之上·" + str(main_verdict.get("title", "先觀望")).split("：")[0], "v11-pill-warn", COLOR_DEFENSE
+            dist_txt, lead_tag = f"距防線 +{dist_pct:.2f}%", ("仍以主結論為準", "warn")
         else:
             bias_txt, bias_cls, bar_col = "防線之上·偏多結構", "v11-pill-bull", COLOR_UP
             dist_txt, lead_tag = f"距防線 +{dist_pct:.2f}%", ("站穩防線上方", "bull")
+        if main_verdict is not None:   # 自選卡的防線標籤是用舊算法算的，主結論在時不重複顯示
+            tags = [t for t in tags if "防線" not in t and "防守" not in t]
         pos_txt = f"區間位階 {prog:.0f}%"
     else:
         bias_txt, bias_cls, bar_col = "防線待核對", "v11-pill-warn", COLOR_DEFENSE
@@ -3217,16 +3224,20 @@ def render_mobile_chip_hub_mode(
         # R11.3：換股時整塊內容先換成骨架，避免下半部還留著上一檔的法人、防守價與目標價。
         # 所有內容畫在同一個 slot 裡，Streamlit 會立刻以骨架取代上一輪的整塊畫面。
         code_changed = st.session_state.get("mc_rendered_code") not in (None, sel_code)
-        slot = st.empty()
+        # 容器以代號命名：同一檔的 10 秒刷新在原地更新（不閃白）；換股時是新容器，上一檔內容立即清掉。
+        box = st.container(key=f"mc_cockpit_{sel_code}")
+        with box:
+            skel = st.empty()
         if (first_load or code_changed) and st.session_state.get("reader_view", "個股") == "個股":
             row = next((r for r in st.session_state.get("mc_watchlist") or [] if r.get("code") == sel_code), {})
-            slot.markdown(chart_skeleton_html(row.get("name") or "", sel_code, _is_dark_theme()),
+            skel.markdown(chart_skeleton_html(row.get("name") or "", sel_code, _is_dark_theme()),
                           unsafe_allow_html=True)
         _refresh_ticks_if_due(_pull_live_watchlist, min_interval_sec=8.0, force=first_load)
         st.session_state["mc_scope"] = scope
         st.session_state["mc_rendered_code"] = sel_code
         t86_map, t86_date = feeds._ready(job, (t86_map, t86_date))
-        with slot.container():
+        skel.empty()
+        with box:
             _cockpit_body(sel_code)
 
     def _cockpit_body(sel_code: str) -> None:
@@ -3347,6 +3358,7 @@ def render_mobile_chip_hub_mode(
                 updated_at=st.session_state["mc_last_tick_str"],
                 status_label=badge,
                 is_live_auto=bool(live_auto),
+                main_verdict=main_v,
             )
             if not restricted and twse_live and "盤中即時撮合" in badge:
                 _render_orderbook_depth(
