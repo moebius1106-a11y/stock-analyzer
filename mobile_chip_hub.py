@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r112"
+REFRESH_REVISION = "11120-r113"
 
 
 def _refresh_ticks_if_due(
@@ -931,6 +931,9 @@ def analyze_elliott_wave_v11(
     def _mk_fib(label: str, price: float, role: str) -> dict[str, Any]:
         px = round(max(0.01, float(price)), 2)
         gap_pct = round(((px - last_close) / max(last_close, 0.01)) * 100.0, 2)
+        # R11.3：波浪算出的「防守／防線」只是結構參考，不是停損；停損以主結論卡的主防守價為準
+        role = "參考線（非停損）" if role == "防守" else role
+        label = label.replace("防線", "參考線")
         return {"label": label, "price": px, "gap_pct": gap_pct, "role": role}
 
     matched_6 = False
@@ -1215,13 +1218,13 @@ def analyze_elliott_wave_v11(
         resonance_text = "⚠️ 波浪高檔且 MACD 出現頂背離警訊：嚴禁追高，優先執行移動防守保護。"
     elif wave_tone == "bull" and bull_votes >= 2:
         resonance_score = f"{bull_votes}/3 偏多共振"
-        resonance_text = f"✅ 三維度確認（{bull_votes}/3 偏多）：波浪推動與均線／量能／MACD 同向共振，嚴守防守線操作。"
+        resonance_text = f"✅ 三維度確認（{bull_votes}/3 偏多）：波浪推動與均線／量能／MACD 同向共振（結構描述，不是進場訊號；能否新增部位以主結論為準）。"
     elif wave_tone == "bear" and bear_votes >= 2:
         resonance_score = f"{bear_votes}/3 偏空共振"
         resonance_text = f"🔻 三維度警示（{bear_votes}/3 偏空）：修正／空頭浪與均線 MACD 同步偏弱，保留防禦現金、嚴禁接刀。"
     else:
         resonance_score = f"多 {bull_votes} / 空 {bear_votes} 分歧"
-        resonance_text = "⚖️ 波浪型態與客觀三指標出現分歧或整理：以月線位階與 2.0×ATR 防守線為最高依據。"
+        resonance_text = "⚖️ 波浪型態與客觀三指標出現分歧或整理：以主結論卡（月線規則與主防守價）為準。"
 
     return {
         "has_data": True,
@@ -3211,18 +3214,22 @@ def render_mobile_chip_hub_mode(
         sel_code = st.session_state["mc_selected_code"]
         changed = st.session_state.get("mc_scope", scope) != scope
         first_load = changed or not st.session_state.get("mc_last_tick_pull_ts")
-        skeleton = None
-        if first_load and st.session_state.get("reader_view", "個股") == "個股":
-            # 只在第一次讀取（或切換範圍）時顯示骨架；10 秒自動刷新不顯示，避免閃爍
+        # R11.3：換股時整塊內容先換成骨架，避免下半部還留著上一檔的法人、防守價與目標價。
+        # 所有內容畫在同一個 slot 裡，Streamlit 會立刻以骨架取代上一輪的整塊畫面。
+        code_changed = st.session_state.get("mc_rendered_code") not in (None, sel_code)
+        slot = st.empty()
+        if (first_load or code_changed) and st.session_state.get("reader_view", "個股") == "個股":
             row = next((r for r in st.session_state.get("mc_watchlist") or [] if r.get("code") == sel_code), {})
-            skeleton = st.empty()
-            skeleton.markdown(chart_skeleton_html(row.get("name") or "", sel_code, _is_dark_theme()),
-                              unsafe_allow_html=True)
+            slot.markdown(chart_skeleton_html(row.get("name") or "", sel_code, _is_dark_theme()),
+                          unsafe_allow_html=True)
         _refresh_ticks_if_due(_pull_live_watchlist, min_interval_sec=8.0, force=first_load)
-        if skeleton is not None:
-            skeleton.empty()
         st.session_state["mc_scope"] = scope
+        st.session_state["mc_rendered_code"] = sel_code
         t86_map, t86_date = feeds._ready(job, (t86_map, t86_date))
+        with slot.container():
+            _cockpit_body(sel_code)
+
+    def _cockpit_body(sel_code: str) -> None:
 
         wl = st.session_state["mc_watchlist"]
         cur = next((x for x in wl if x["code"] == sel_code), None)
@@ -3314,10 +3321,18 @@ def render_mobile_chip_hub_mode(
         restricted = sel_code in RESTRICTED_CODES or sel_code in ISOLATED_CODES
         if restricted or sel_code == "00631L":
             st.warning("已下市標的，僅保留歷史紀錄，不給買賣點。")
+        # R11.3：主結論與主防守價（單一來源）。圖上防守線、價格位置卡、進階圖層都用同一個數字。
+        from desk_ui import entry as _entry, verdict as _verdict
+        entry_res = _entry.analyze(frame) if frame is not None and not frame.empty else None
+        main_v = _verdict.unify(entry_res, cur.get("price"))
+        main_stop = (main_v or {}).get("stop") or hp.get("defense_price")
+        if not restricted:
+            st.markdown(_verdict.banner_html(main_v, cur.get("name") or sel_code, sel_code,
+                                             dark=_is_dark_theme(), stamp=badge), unsafe_allow_html=True)
         shown = not restricted and render_desk(
             frame, ew_res, note, "daily_desk_"+yf_tk, name=cur.get("name") or sel_code,
             symbol=yf_tk, status=badge, price=cur.get("price"), pct=cur.get("pct_change"),
-            defense=hp.get("defense_price"), upper=hp.get("target_price"), tags=cur.get("tags",[]),
+            defense=main_stop, upper=hp.get("target_price"), tags=cur.get("tags",[]),
             institutions=t86_map.get(sel_code) if yf_tk.endswith(".TW") else None, inst_day=t86_date,
             dark="深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme","")),
             feed="每 10 秒查詢" if live_auto else "手動刷新")
@@ -3327,7 +3342,7 @@ def render_mobile_chip_hub_mode(
         with st.expander("價格位置與防守區間", expanded=not shown):
             _render_hero_radar_card(
                 symbol_info=cur,
-                defense_price=hp.get("defense_price"),
+                defense_price=main_stop,
                 target_price=hp.get("target_price"),
                 updated_at=st.session_state["mc_last_tick_str"],
                 status_label=badge,
@@ -3364,13 +3379,12 @@ def render_mobile_chip_hub_mode(
 
         # ★ R9 進場條件檢核：用與 K 線圖相同的日線，逐項判斷目前狀況（條件檢核，不是買賣建議）
         if frame is not None and not frame.empty:
-            from desk_ui import entry as _entry
-            st.markdown(_entry.checklist_html(st.session_state, f"ec_{sel_code}", _entry.analyze(frame),
+            st.markdown(_entry.checklist_html(st.session_state, f"ec_{sel_code}", _entry.analyze(frame) if entry_res is None else entry_res,
                                               dark=_is_dark_theme()), unsafe_allow_html=True)
 
         with st.expander("進階圖層　費波測距、量價與防線", expanded=False):
             if frame is not None:
-                _render_aligned_chip_chart(history_df=frame, defense_price=hp.get("defense_price"),
+                _render_aligned_chip_chart(history_df=frame, defense_price=main_stop,
                                            live_price=None, key_prefix=f"v11_cc_{sel_code}")
             if ew_res.get("has_data"):
                 _render_elliott_wave_chart(ew_res)
@@ -3378,6 +3392,8 @@ def render_mobile_chip_hub_mode(
         tab_ew, tab_sec = st.tabs(["波浪結構", "族群熱力"], key="mc_chart_sections", on_change="rerun")
 
         with tab_ew:
+            st.caption("波浪與費波是結構參考，裡面的「防守／支撐」價位都是參考線，不是停損；"
+                       "進出場以上方主結論與主防守價為準。")
             chosen_sens = _safe_segmented_control(
                 "波浪轉折靈敏度",
                 options=["短波 3.5%", "標準 5.0%", "大波 7.5%"],

@@ -823,7 +823,9 @@ def render_research_desk_hub_mode() -> None:
                 if (pack["target_mean"] and pack["price"])
                 else None
             )
-            tgt_str = f"{pack['target_mean']:,.2f}（潛在空間 {tgt_gap:+.1f}%）" if tgt_gap is not None else "★待核對"
+            tgt_str = f"{pack['target_mean']:,.2f}（潛在空間 {tgt_gap:+.1f}%；Yahoo 共識，未揭露券商與日期）" if tgt_gap is not None else "★待核對"
+            if tgt_gap is not None and (tgt_gap > 80 or tgt_gap < -45):   # R11.3：差距過大多為未調整除權或過時資料
+                tgt_str = f"★待核對（{pack['target_mean']:,.2f} 與現價差距 {tgt_gap:+.0f}%，疑似過時，不採用）"
 
             st.markdown(
                 f"""

@@ -56,6 +56,13 @@ def render(symbol, dark):
     current = day == datetime.now(TAIPEI_TZ).date().isoformat()
     label = "當日分時" if current else "歷史分時"
     st.caption(f"{label}　{day}　·　Yahoo 5 分 K　·　{len(bars)} 筆")
+    if current:  # R11.3：Yahoo 5 分 K 盤中約延遲 15–20 分鐘，寫出落後多久，價格以證交所報價為準
+        now = datetime.now(TAIPEI_TZ)
+        last_min = bars[-1]["minute"] + 5 + 540
+        lag = now.hour * 60 + now.minute - last_min
+        if now.hour * 60 + now.minute <= 13 * 60 + 30 and lag >= 10:
+            st.caption(f"⚠️ 分時圖最後一根到 {bars[-1]['stamp']}，比現在落後約 {lag} 分鐘（Yahoo 延遲）。"
+                       "現價、五檔請以頁首證交所即時報價為準。")
     sub, grid, blue, up, down = (("#bad4f5","#314961","#72bdff","#ff8394","#59deb6") if dark else
                                ("#425975","#dae5f3","#205dcc","#c92c49","#017152"))
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[.75,.25], vertical_spacing=.025)

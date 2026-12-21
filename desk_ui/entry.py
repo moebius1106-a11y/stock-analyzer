@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from html import escape
 
-REFRESH_REVISION = "11120-r112"
+REFRESH_REVISION = "11120-r113"
 
 OK, WARN, BAD, INFO, NA = "ok", "warn", "bad", "info", "na"
 
@@ -260,8 +260,16 @@ def analyze(df):
                    "指標、支撐與價格行為互相確認。先決定防守價與部位大小，再決定是否進場。")
     else:
         verdict = (WARN, "訊號分歧：先觀望", "指標彼此不一致，單看一個指標沒有用，等更多條件確認。")
+    # R11.3：月線閘門。與「診斷」頁同一條規則（收盤低於 20 日均線＝不做多），
+    # 避免同一檔一邊「條件多數符合」、一邊「禁止做多」。差距再小也照規則，並寫出差多少。
+    ma20 = sum(c[-20:]) / 20 if n >= 20 else None
+    if ma20 and px < ma20 and verdict[0] != BAD:
+        gap = ma20 - px
+        verdict = (WARN, f"低於月線 {gap:,.2f} 元：先等站回",
+                   f"收盤 {px:,.2f} 在 20 日均線 {ma20:,.2f} 之下（{px / ma20 - 1:+.2%}）。"
+                   "全站規則：月線之下不新增部位，站回月線後再重新檢核。")
     return {"items": items, "verdict": verdict, "defense": defense, "risk": risk, "score": (good, len(scored)),
-            "price": px, "candle": code}
+            "price": px, "candle": code, "ma20": ma20}
 
 
 # ---------- 畫面 ----------

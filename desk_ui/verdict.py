@@ -1,0 +1,72 @@
+"""R11.3：全站主結論與主防守價（單一來源）。
+
+使用者實測（2026-12-21 南亞科 2408、國巨 2327）發現：
+- 同一畫面有多個結論互相打架（不新增部位 vs 偏多共振；進場通過 vs 禁止做多）。
+- 停損多套並存（288.5、270、243.81），沒有說哪個為準。
+
+做法：以「進場條件檢核」（desk_ui.entry）為唯一主結論，月線規則與診斷頁一致；
+主防守價只有一個＝進場條件檢核的防守價（近 20 日低點與近 10 日大量 K 低點取高者）。
+其他模組（波浪、費波、ATR）算出的價位一律標成「參考線」，衝突時以這裡為準。
+
+這是條件檢核，不是買賣建議；不做空、不當沖、不使用融資融券槓桿。
+"""
+from __future__ import annotations
+
+from html import escape
+
+REFRESH_REVISION = "11120-r113"
+
+TONE = {"ok": ("符合", "#C8233F", "#FF7C83"), "warn": ("觀望", "#B86B00", "#F5B14C"),
+        "bad": ("不新增", "#037D58", "#42DCA0"), "na": ("待核對", "#5F7590", "#8FA3BA")}
+
+
+def frame_from_ohlc(df):
+    """把診斷頁的 Open/High/Low/Close/Volume 欄位轉成 entry.analyze 需要的小寫欄位。"""
+    if df is None or len(df) == 0:
+        return None
+    cols = {c.lower(): c for c in df.columns}
+    need = ("open", "high", "low", "close")
+    if not all(k in cols for k in need):
+        return None
+    out = df[[cols[k] for k in need]].copy()
+    out.columns = list(need)
+    out["volume"] = df[cols["volume"]] if "volume" in cols else 0.0
+    return out.dropna(subset=list(need))
+
+
+def unify(entry_res, close=None):
+    """回傳 {'tone','title','reason','stop','stop_note','ma20'}；資料不足回傳 None。
+
+    stop 只在低於現價時採用；否則為 None（顯示 ★待核對，不編數字）。"""
+    if not entry_res:
+        return None
+    state, title, reason = entry_res["verdict"]
+    px = float(close) if close else float(entry_res.get("price") or 0)
+    stop = entry_res.get("defense")
+    if not stop or not px or stop >= px:
+        stop = None
+    return {"tone": state if state in TONE else "na", "title": title, "reason": reason, "stop": stop,
+            "stop_note": ("近 20 日低點與近 10 日大量 K 棒低點取較高者" if stop else "★待核對：目前沒有低於現價的防守依據"),
+            "ma20": entry_res.get("ma20"), "score": entry_res.get("score")}
+
+
+def banner_html(v, name, code, *, dark=False, stamp=""):
+    """個股頁／診斷頁最上方的主結論列。包含代號，切換股票時一眼可確認不是上一檔。"""
+    if not v:
+        return (f'<div style="padding:10px 14px;border:1px dashed #8FA3BA;border-radius:10px">'
+                f'<b>{escape(str(name))} {escape(str(code))}</b>　主結論：★待核對（日線不足）</div>')
+    word, light, deep = TONE[v["tone"]]
+    color = deep if dark else light
+    ink, sub, card = ("#EEF6FF", "#B8C7D9", "#0D1626") if dark else ("#10233D", "#3E5571", "#FFFFFF")
+    stop = f'{v["stop"]:,.2f}' if v["stop"] else "★待核對"
+    when = f"　·　{escape(stamp)}" if stamp else ""
+    return (
+        f'<section aria-label="主結論 {escape(str(code))}" style="background:{card};border:1px solid {color};'
+        f'border-left:6px solid {color};border-radius:12px;padding:10px 14px;margin:4px 0 10px">'
+        f'<div style="font-size:12px;color:{sub}">主結論（全站以此為準）　{escape(str(name))} <b>{escape(str(code))}</b>{when}</div>'
+        f'<div style="display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline;margin-top:2px">'
+        f'<b style="font-size:18px;color:{color}">{escape(v["title"])}</b>'
+        f'<span style="color:{ink}">主防守價 <b style="font-variant-numeric:tabular-nums">{stop}</b></span></div>'
+        f'<div style="font-size:12.5px;color:{sub};margin-top:2px">{escape(v["reason"])}'
+        f' 其他區塊（波浪、費波、ATR 試算）的價位都是參考線，與這裡衝突時以這裡為準。條件檢核，不是買賣建議。</div>'
+        f'</section>')

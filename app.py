@@ -48,7 +48,7 @@ def _align_release():
     with _release_lock():
         for name in ("desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r112":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r113":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -2108,10 +2108,10 @@ def calc_orb_levels(df_intra):
     curr_vwap = safe_float(df_intra.iloc[-1].get('VWAP', curr_p))
 
     if curr_p > orb_high and curr_p > curr_vwap:
-        status_label = "🔥 帶量突破 ORB 高點 (多方強烈攻擊，順勢做多)"
+        status_label = "🔥 帶量突破 ORB 高點（盤中動能偏多；能否新增部位以主結論為準，不追高）"
         bias = "多"
     elif curr_p < orb_low and curr_p < curr_vwap:
-        status_label = "❄️ 跌破 ORB 低點 (空方主導摜壓，順勢偏空)"
+        status_label = "❄️ 跌破 ORB 低點（轉弱：不進場、持股守主防守價）"
         bias = "空"
     else:
         status_label = "🔄 處於開盤區間內整理 (多空拉鋸，等待表態)"
@@ -3728,7 +3728,48 @@ def render_institutional_research_panel(res, ticker_raw, mode_type="tw"):
             )
 
 # ================= 模組共用渲染器 =================
+def sanitize_analyst_targets(an_data, close):
+    """R11.3：分析師目標價合理性檢查。Yahoo 共識不提供券商與報告日期；
+    若目標均價與現價差距過大（> +80% 或 < -45%），或上緣超過現價 2.5 倍，
+    多半是未調整除權、減資或過時資料：不顯示數字，改標 ★待核對。"""
+    an = dict(an_data or {})
+    c = safe_float(close)
+    tm, th = safe_float(an.get("target_mean")), safe_float(an.get("target_high"))
+    if c > 0 and tm > 0 and (tm / c > 1.8 or tm / c < 0.55 or (th > 0 and th / c > 2.5)):
+        an["target_flag"] = (f"★待核對：分析師目標價 {tm:,.1f}（上緣 {th:,.1f}）與現價 {c:,.2f} 差距過大，"
+                             "來源未揭露券商與報告日期，疑似未調整除權／減資或過時資料，本站不採用。")
+        an["target_mean"] = an["target_high"] = an["target_low"] = 0.0
+    return an
+
+
+def _main_verdict(res, df_asset, mode_type):
+    """R11.3：診斷頁與個股頁共用主結論與主防守價（desk_ui.verdict）。期貨不適用。"""
+    if mode_type == "futures":
+        return res, None
+    res = dict(res, analyst_data=sanitize_analyst_targets(res.get("analyst_data") or {}, res.get("close")))
+    try:
+        from desk_ui import entry as _entry, verdict as _verdict
+        v = _verdict.unify(_entry.analyze(_verdict.frame_from_ohlc(df_asset)), res.get("close"))
+    except Exception:
+        return res, None
+    if v and v.get("stop"):
+        res = dict(res, model_stop=res.get("stop_loss"), stop_loss=v["stop"], stop_capped=False)
+    return res, v
+
+
 def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallback_warning=None, ticker_raw=None, is_spot_fallback=False):
+    res, main_v = _main_verdict(res, df_asset, mode_type)
+    if mode_type != "futures":
+        from desk_ui import verdict as _verdict
+        _code = str(ticker_raw or "").split(".")[0]
+        _dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+        st.markdown(_verdict.banner_html(main_v, get_stock_display_label(ticker_raw, is_fav=False) if ticker_raw else _code,
+                                         _code, dark=_dark), unsafe_allow_html=True)
+        if (res.get("analyst_data") or {}).get("target_flag"):
+            st.warning(res["analyst_data"]["target_flag"])
+        if res.get("model_stop"):
+            st.caption(f"本頁的 2×ATR 模型停損 {safe_float(res['model_stop']):.2f} 只用來對照波動，不是停損；"
+                       f"停損、風險與可買張數一律以主防守價 {safe_float(res['stop_loss']):.2f} 計算（與個股頁相同）。")
     has_ma20_flag = res.get('ma_status', {}).get('has_ma20', True)
     is_downtrend = bool(has_ma20_flag and (res.get('is_breakdown', False) or (res['close'] < res['ma_status']['ma20_val'])))
     close = safe_float(res.get('close', 0.0))
@@ -3973,7 +4014,8 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         elif is_spot_fallback:
             st.error("🚨 **【現貨參考模式・停用期貨下單建議】**：外部行情庫暫無此期貨即時撮合數據，目前點位走勢引自加權指數現貨。為防範實盤風控風險，**已停用本卡片之期貨下單點位、停損停利試算與建議口數**！請俟取得真實期貨撮合後再行下單。")
         elif is_downtrend:
-            st.error(f"🚫 **當前禁止做多**：現價（{close:.2f} {currency_sym}）已跌破月線生命線（{res['ma_status']['ma20_val']:.2f} {currency_sym}），空方控盤，順勢交易者嚴禁逆勢摸底！若持有部位，建議退場防守價設為 `{res['stop_loss']:.2f} {currency_sym}`。")
+            _ma20v = safe_float(res['ma_status']['ma20_val'])
+            st.error(f"🚫 **月線之下不新增部位**：現價 {close:.2f} {currency_sym} 低於月線 {_ma20v:.2f} {currency_sym}（差 {_ma20v - close:.2f} {currency_sym}，{(close / _ma20v - 1) * 100 if _ma20v else 0:+.2f}%）。差距再小也依同一規則，站回月線後再評估。持有者依主防守價 `{res['stop_loss']:.2f} {currency_sym}` 控管。")
         else:
             t1_str = f"{target_1:.2f}" if target_1 is not None else "--"
             st.markdown(f"""
