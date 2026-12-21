@@ -3224,8 +3224,18 @@ def render_mobile_chip_hub_mode(
         # R11.3：換股時整塊內容先換成骨架，避免下半部還留著上一檔的法人、防守價與目標價。
         # 所有內容畫在同一個 slot 裡，Streamlit 會立刻以骨架取代上一輪的整塊畫面。
         code_changed = st.session_state.get("mc_rendered_code") not in (None, sel_code)
-        # 容器以代號命名：同一檔的 10 秒刷新在原地更新（不閃白）；換股時是新容器，上一檔內容立即清掉。
-        box = st.container(key=f"mc_cockpit_{sel_code}")
+        # 兩個固定位置輪流使用：同一檔的 10 秒刷新在原地更新（不閃白）；
+        # 換股時改用另一個位置，舊位置立刻換成空白元件，上一檔的法人／防守價不會殘留。
+        parity = int(st.session_state.get("mc_slot", 0))
+        if code_changed:
+            parity = 1 - parity
+            st.session_state["mc_slot"] = parity
+        box = None
+        for i in (0, 1):
+            if i == parity:
+                box = st.container(key=f"mc_cockpit_slot{i}")
+            else:
+                st.empty()
         with box:
             skel = st.empty()
         if (first_load or code_changed) and st.session_state.get("reader_view", "個股") == "個股":
