@@ -208,6 +208,8 @@ def apply_live_quotes(rows: list[dict[str, Any]], quotes: dict[str, dict[str, An
             row["src"] = f"延後收盤 {tick}" if late else f"成交 {tick}"
             row["close"] = round(px, 2)
             row["chg_pct"] = round((px / prev - 1.0) * 100.0, 2)
+            row["live_prev"] = prev
+            row["live_ohl"] = tuple(q.get(k) for k in ("open", "high", "low"))
             try:
                 row["vol_lots"] = int(q.get("lots") or row.get("vol_lots") or 0)
             except (TypeError, ValueError):
@@ -451,6 +453,15 @@ def _build_wave_df_from_hist(hist: pd.DataFrame | None) -> pd.DataFrame | None:
     )
 
 
+def _dl_bars(df: pd.DataFrame, n: int = 270) -> dict[str, Any] | None:
+    """R11.6：每日目標價與回檔數據用的精簡日 K（日期、開高低收）。"""
+    if "Open" not in df.columns:
+        return None
+    t = df[["Open", "High", "Low", "Close"]].apply(pd.to_numeric, errors="coerce").dropna().tail(n)
+    return {"date": [pd.Timestamp(i).date() for i in t.index],
+            **{k.lower(): t[k].astype(float).tolist() for k in t.columns}}
+
+
 def _fetch_leader_deep_pack(yf_sym: str) -> dict[str, Any]:
     """抓取核心個股（^TWII / 2330.TW / 8039.TW）近 1 年日線並計算波浪、費波與三維度指標."""
     try:
@@ -508,6 +519,7 @@ def _fetch_leader_deep_pack(yf_sym: str) -> dict[str, Any]:
             kb_idx = None
         return {
             "kbar": kb_idx,
+            "dl_bars": _dl_bars(df),
             "ok": True,
             "symbol": yf_sym,
             "last_date": str(df.index[-1])[:10],
@@ -756,6 +768,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None, hist_map=None)
                 "low20": round(low20, 2),
                 "vk_low": None if vk_low is None else round(vk_low, 2),
                 "kbar": kb_note,
+                "dl_bars": _dl_bars(df),
             }
         )
 
@@ -1148,7 +1161,7 @@ def split_line_memo_parts(
         ftr = (
             f"\n{DIVIDER}\n⬇️ 請接續複製【第 {idx + 1} 篇／共 {total_parts} 篇】"
             if idx < total_parts
-            else (f"\n{DIVIDER}\n✅ V11.12.0 R11.5 一鍵戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
+            else (f"\n{DIVIDER}\n✅ V11.12.0 R11.6 一鍵戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
                   f"\n{DISCLAIMER_LINE}")
         )
         part_txt = hdr + "\n" + "\n".join(ch_lines) + ftr
@@ -1180,6 +1193,19 @@ def build_warroom_report_parts(
     lead_bias = float(bundle["lead_bias_pct"])
     model_ready = not direct or all(us.get(k, {}).get("ok") for k in ("TSM", "SOX", "NQ"))
     wl67 = bundle["watchlist_67"]
+
+    # R11.6：大盤與全清單的每日目標價、命中率與回檔（參考線，不取代防守價）
+    from desk_ui import daily_levels as _dl
+    try:
+        dl_index = _dl.index_result(pd.DataFrame(tw_pack["dl_bars"]), index, now_tw) if tw_pack.get("dl_bars") else None
+    except Exception:
+        dl_index = None
+    dl_rows: dict[str, Any] = {}
+    for _r in wl67:
+        try:
+            dl_rows[_r["code"]] = _dl.row_result(_r, now_tw)
+        except Exception:
+            dl_rows[_r["code"]] = None
 
     tw_base = 0.0
     tw_base_pct = 0.0
@@ -1308,6 +1334,7 @@ def build_warroom_report_parts(
             f"- 大盤 60 日波浪費波防線（區間 {lo60:,.1f}～{hi60:,.1f}｜月線 20MA {ma20_tw:,.1f}）：",
             f"  - 上檔反壓：0.236 {f236:,.0f} ➔ 0.382 {f382:,.0f} ➔ 0.500 中軸 {f500:,.0f}",
             f"  - 下檔防守：{lo60:,.0f}（60日低點鐵底）➔ 2.0×ATR 防插針 {tw_base - 2*tw_pack['atr14']:,.0f}",
+            *_dl.index_lines(dl_index),
             *index_kbar_lines(tw_pack),
             f"- ⚖️ 總機率定調：開盤收紅 {open_up_prob}%｜終場收紅 {close_up_prob}.0% vs. 收黑 {close_dn_prob}.0%",
             "- 四版本條件機率矩陣：",
@@ -1323,6 +1350,7 @@ def build_warroom_report_parts(
         ])
     else:
         sec3 = "\n".join([f"🔮【三、{target_wd_str} 大盤 K 棒白話＋台股開盤／收盤漲跌機率】",
+                          *_dl.index_lines(dl_index),
                           *index_kbar_lines(tw_pack),
                           "- 加權或跨市資料不足，暫停機率情境估算（★待核對）"])
     sections.append(sec3)
@@ -1363,7 +1391,10 @@ def build_warroom_report_parts(
     for n, (it, plan) in enumerate(top6, 1):
         top_lines.append(f"{n}. {it['code']} {it['name']}（{'現' if it.get('live') else '收'} {_px(float(it['close']))}"
                          f" / {it['chg_pct']:+.2f}%）{prob_light(it.get('up_prob'))}漲{it['up_prob']}%"
-                         f"｜{plan['text']}｜風險 {plan['risk_pct']:.1f}%{('｜K:' + it['kbar']) if it.get('kbar') else ''}")
+                         f"｜{plan['text']}｜風險 {plan['risk_pct']:.1f}%｜{_dl.brief(dl_rows.get(it['code']))}{('｜K:' + it['kbar']) if it.get('kbar') else ''}")
+    if top6:
+        top_lines.append(f"- R1／S1（{_dl.day_label(dl_rows)}）是用前一交易日高低收推算的上、下檔參考價；括號為過去 60 個交易日碰到的比例，"
+                         "回檔為收盤距當日高點的中位數。只是歷史統計，不保證會到。")
     if not top6:
         top_lines.append("- 今日無符合條件標的：保留現金、等回測，不勉強進場。")
     top_lines.append("- 進場依模組 46：09:00–09:15 不進場；回測成本線且三波賣壓不破才 ROD 零股分批；跌破防守價即出場。")
@@ -1404,6 +1435,15 @@ def build_warroom_report_parts(
             grp_lines.extend(f"  - {_policy.blocked_text(c)}" for c in _policy.DELISTED)
         sections.append("\n".join(grp_lines))
 
+    if not compact_mode:
+        dl_items = [r for r in wl67 if not r.get("restricted")]
+        dl_miss = [str(r["code"]) for r in dl_items if not dl_rows.get(r["code"])]
+        sections.append("\n".join([
+            f"📏【五之三、全 {len(dl_items)} 檔每日目標價與回檔總表（{_dl.day_label(dl_rows)}）】",
+            "格式：代號 名稱｜R1（過去 60 個交易日碰到比例）S1（同）｜回檔＝收盤距當日高點中位數。參考線，進出場以防守價為準",
+            *[f"- {r['code']} {r['name']}｜{_dl.brief(dl_rows[r['code']])}" for r in dl_items if dl_rows.get(r["code"])],
+            *([f"- ★待核對（日線不足或缺最近交易日）：{'、'.join(dl_miss)}"] if dl_miss else [])]))
+
     sections.append(sec5_2330)
     sections.append(sec5_8039)
 
@@ -1421,7 +1461,7 @@ def build_warroom_report_parts(
                  f"｜台指期：{wtx_str}｜台股紅漲綠跌")
     if direct:
         meta_line = (f"{context98}｜個股查詢 {live_at}｜背景資料 {bundle['generated_at']}｜台股紅漲綠跌")
-    report_title = f"V11.12.0 R11.5 一鍵戰報｜燈號 ✕ 總經 ✕ 54時段 ✕ Top8 ✕ 全{len(wl67)}檔買賣點（{target_wd_str}）"
+    report_title = f"V11.12.0 R11.6 一鍵戰報｜燈號 ✕ 總經 ✕ 54時段 ✕ Top8 ✕ 全{len(wl67)}檔買賣點（{target_wd_str}）"
 
     parts = split_line_memo_parts(
         report_title=report_title,
@@ -1433,6 +1473,8 @@ def build_warroom_report_parts(
     ok_67_cnt = sum(1 for r in wl67 if r.get("ok"))
     counts = watchlist_counts(wl67)
     return {
+        "dl_index": dl_index,
+        "dl_rows": dl_rows,
         "parts": parts,
         "target_wd_str": target_wd_str,
         "session_phase": session_phase,
@@ -1544,7 +1586,7 @@ def render_daily_warroom_report_mode(
         _finish_report()
 
 
-REFRESH_REVISION = "11120-r115"
+REFRESH_REVISION = "11120-r116"
 FILL_TRIES = 3
 FILL_EVERY = 4
 
@@ -1682,6 +1724,25 @@ def _waiting_rows(specs, quotes):
     rows = [dict(code=c, yf_sym=s, name=name, restricted=c in RESTRICTED_CODES, ok=False)
             for c, s, name, _, _ in specs]
     return apply_live_quotes(rows, quotes)
+
+
+def _render_daily_levels(built, rows) -> None:
+    """R11.6：大盤目標價與回檔卡片，以及全清單總表（可排序）。"""
+    from desk_ui import daily_levels as _dl
+    with st.expander("📏 大盤目標價與回檔數據", expanded=True):
+        st.markdown(_dl.html(built.get("dl_index"), dark=_is_dark_mode()), unsafe_allow_html=True)
+    tbl = _dl.table(rows, built.get("dl_rows") or {})
+    day = _dl.day_label(built.get("dl_rows") or {})
+    if tbl.empty:
+        return
+    with st.expander(f"📏 全 {len(tbl)} 檔每日目標價與回檔總表（{day}）", expanded=False):
+        st.caption("點欄位標題可排序。R1、R2 是上檔參考，S1、S2 是下檔參考；「碰R1%」是過去 60 個交易日碰到的比例。"
+                   "只是歷史統計，不是買賣建議；進出場以主結論與主防守價為準。")
+        pct = [c for c in tbl.columns if "%" in c]
+        st.dataframe(tbl, hide_index=True, use_container_width=True, key="wr_daily_levels",
+                     column_config={**{c: st.column_config.NumberColumn(c, format="%.1f") for c in pct},
+                                    **{c: st.column_config.NumberColumn(c, format="%.2f")
+                                       for c in ("現價", "R1", "R2", "S1", "S2")}})
 
 
 def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn, fetch_twse_dashboard_fn, market_fn):
@@ -1833,6 +1894,8 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
         """,
         unsafe_allow_html=True,
     )
+
+    _render_daily_levels(built, bundle["watchlist_67"])
 
     for idx, part_txt in enumerate(parts, 1):
         char_len = len(part_txt)

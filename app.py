@@ -46,9 +46,9 @@ def _align_release():
     """A running Cloud process can retain imports across a source update."""
     import importlib
     with _release_lock():
-        for name in ("desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report"):
+        for name in ("desk_ui.daily_levels", "desk_ui.verdict", "desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r115":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r116":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -5280,6 +5280,25 @@ with _primary_workspace:
                                           header_index=st.session_state.get("market98_index")),
                         unsafe_allow_html=True)
         _market_pulse()
+
+        # R11.6：大盤目標價與回檔（日 K＋證交所當日開高低，每 30 秒更新）
+        @st.fragment(run_every=30)
+        def _market_levels():
+            from desk_ui import daily_levels as _dl
+            _job = market98.background_jobs().submit(("bench", "^TWII"), fetch_and_calc, "^TWII")
+            _wait_daily([_job], timeout=1.5)
+            _df = market98._ready(_job)
+            _df = df_market if _df is None else _df
+            st.markdown("#### 📏 大盤目標價與回檔數據")
+            if _df is None and not _job.done():
+                st.caption("加權日線載入中…")
+                return
+            try:
+                _res = _dl.index_result(_df, market98.snapshot(st.session_state)["index"], datetime.now(TAIPEI_TZ))
+            except Exception:
+                _res = None
+            st.markdown(_dl.html(_res, dark="深空曜石" in curr_ui_theme), unsafe_allow_html=True)
+        _market_levels()
 
         st.markdown("#### 完整統計數字")
         st.caption(f"📡 證交所數據同步狀態：**{dash.get('market_phase', '即時同步')}** ｜ 資料時間：`{dash['data_time']}`")

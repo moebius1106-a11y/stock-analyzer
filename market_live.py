@@ -20,7 +20,7 @@ INDEX = MIS + "getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0"
 TREND = MIS + "getChartOhlcStatis.jsp?ex=tse&ch=t00.tw&it=t"
 YAHOO = "https://{}/v8/finance/chart/TWD=X?range=1d&interval=5m"
 FX_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
-REFRESH_REVISION = "11120-r115"
+REFRESH_REVISION = "11120-r116"
 mis_sessions = local()
 MIS_HOST = "mis.twse.com.tw"
 
@@ -222,8 +222,14 @@ def decode_index(payload, now):
     z, y = _number(row["z"]), _number(row["y"])
     if ("l" in row and z < _number(row["l"])) or ("h" in row and z > _number(row["h"])):
         raise ValueError("MIS range")
-    return dict(price=z, prev=y, change=z-y, pct=(z-y)*100/y, stamp=stamp,
-                day=stamp.date().isoformat(), time=stamp.strftime("%H:%M:%S"), source="證交所 MIS")
+    out = dict(price=z, prev=y, change=z-y, pct=(z-y)*100/y, stamp=stamp,
+               day=stamp.date().isoformat(), time=stamp.strftime("%H:%M:%S"), source="證交所 MIS")
+    if all(k in row for k in ("o", "h", "l")):      # R11.6：大盤目標價與回檔需要當日開高低
+        try:
+            out.update(open=_number(row["o"]), high=_number(row["h"]), low=_number(row["l"]))
+        except ValueError:
+            pass
+    return out
 
 
 def decode_fx(payload, now):
@@ -635,7 +641,7 @@ def header_html(snap, tsm="", sox="", state=None):
             label = (f'{escape(idx["source"])} · {escape(idx["day"][5:])} {clock_html} · {escape(idx["status"])}'
                      + motion.fresh_mark(t_prev, t_phase))
     head = (f'<div class="v113-topbar"><div class="v113-brand">'
-            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R11.5</span>'
+            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R11.6</span>'
             f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div>'
             '<a class="rd-link" href="https://stocks-two-omega.vercel.app/?openExternalBrowser=1" '
             'target="_blank" rel="noopener noreferrer" aria-label="外部風險站，另開分頁">外部風險站 '
