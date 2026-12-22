@@ -1,5 +1,6 @@
 """R11.5：每日目標價與回檔數據（條件檢核，不是買賣建議）。
 
+R11.7：收盤後仍顯示當日目標價與實際結果（day），個股頁與診斷頁最上方有橫條。
 R11.6：加入大盤（加權指數，無漲跌停與升降單位）、一鍵戰報全清單總表、除權息參考價換算，
 日線缺最近交易日時改標 ★待核對，不拿舊的 K 棒冒充昨天。
 
@@ -21,7 +22,7 @@ from __future__ import annotations
 from datetime import date, datetime, time
 from html import escape
 
-REFRESH_REVISION = "11120-r116"
+REFRESH_REVISION = "11120-r117"
 
 import numpy as np
 import pandas as pd
@@ -152,6 +153,14 @@ def _merge_today(df, bar, today):
     return df, True
 
 
+def _outcome(lv, day, base_day, base, hi, lo, px, p80, final, flat):
+    pull = (hi - px) / hi * 100.0
+    return {"date": day, "from": base_day, "base": float(base), "levels": lv, "final": final, "flat": bool(flat),
+            "high": float(hi), "low": float(lo), "price": float(px), "pull": float(pull),
+            "hit_R1": hi >= lv["R1"], "hit_R2": hi >= lv["R2"], "hit_S1": lo <= lv["S1"], "hit_S2": lo <= lv["S2"],
+            "deep": p80 is not None and pull > p80}
+
+
 def compute(frame, *, now: datetime | None = None, live_price: float | None = None,
             is_etf: bool = False, lookback: int = 60, recent: int = 10, index: bool = False,
             limit: float | None = LIMIT_PCT, today_bar: dict | None = None,
@@ -227,6 +236,19 @@ def compute(frame, *, now: datetime | None = None, live_price: float | None = No
         "recent": hist.tail(recent).iloc[::-1].to_dict("records") if recent else [],
         "today": None,
     }
+    # 前一日最高＝最低（多為整天鎖漲跌停）：公式只會得到同一個價位，不能當上下檔
+    out["flat"] = bool(bh <= bl)
+    out["day"] = None
+    if not intraday and today and base_day == today and len(done) >= 3 and _missed(done["date"].iloc[-2], today) == 0:
+        # R11.7 收盤後：今天的價位（昨天推算）與實際結果
+        k = float(prev_ref) / c[-2] if prev_ref and abs(prev_ref / c[-2] - 1) > 0.0005 and 0.5 < prev_ref / c[-2] < 1.5 else 1.0
+        lv0 = {a: float(v) for a, v in _levels_vec(np.float64(h[-2] * k), np.float64(l[-2] * k), np.float64(c[-2] * k),
+                                                   is_etf, limit, index).items()}
+        out["day"] = _outcome(lv0, today, done["date"].iloc[-2], c[-2] * k, h[-1], l[-1], c[-1],
+                              out["pull_close"]["p80"], True, h[-2] <= l[-2])
+    elif is_today and not intraday:
+        out["day"] = {"date": today, "from": base_day, "base": float(bc), "levels": levels, "final": False,
+                      "price": None, "flat": out["flat"]}
     if intraday:
         t = df.iloc[-1]
         px = float(live_price) if live_price else float(t["close"])
@@ -237,6 +259,7 @@ def compute(frame, *, now: datetime | None = None, live_price: float | None = No
                         "hit_R1": hi >= levels["R1"], "hit_R2": hi >= levels["R2"],
                         "hit_S1": lo <= levels["S1"], "hit_S2": lo <= levels["S2"],
                         "deep": p80 is not None and pull > p80}
+        out["day"] = _outcome(levels, last, base_day, float(bc), hi, lo, px, p80, False, out["flat"])
     return out
 
 
@@ -244,11 +267,80 @@ def _f(v, nd=2):
     return "★待核對" if v is None else f"{v:,.{nd}f}"
 
 
+FLAT_NOTE = "前一日最高價等於最低價（多為整天鎖漲跌停），推算不出上下檔，R1／S1 不適用。"
+NAMES = {"R2": "上檔目標 2", "R1": "上檔目標 1", "S1": "回檔支撐 1", "S2": "回檔支撐 2"}
+
+
+def day_text(d: dict) -> str:
+    """當日目標價與回檔的一句話結果（盤中或收盤）。"""
+    if d["price"] is None:
+        return "尚未開盤或還沒有今日成交。"
+    up = "碰到上檔目標 2" if d["hit_R2"] else "碰到上檔目標 1" if d["hit_R1"] else "未碰到上檔目標"
+    dn = "跌到回檔支撐 2" if d["hit_S2"] else "跌到回檔支撐 1" if d["hit_S1"] else "未跌到回檔支撐"
+    if d["flat"]:
+        up = dn = ""
+    head = "，".join(x for x in (f"最高 {d['high']:,.2f}" + (f" {up}" if up else ""),
+                                f"最低 {d['low']:,.2f}" + (f" {dn}" if dn else "")) if x)
+    return (f"{head}；{'收盤' if d['final'] else '現價'} {d['price']:,.2f}，自高點回檔 {d['pull']:.2f}%"
+            + ("，比過去 80% 的交易日深" if d["deep"] else "") + "。")
+
+
+def strip_html(res: dict | None, *, dark: bool = False) -> str:
+    """個股頁／診斷頁主結論下方的「當日目標價與回檔」橫條：不用展開就看得到。"""
+    ink, sub, card = ("#EEF6FF", "#B8C7D9", "#0D1626") if dark else ("#10233D", "#3E5571", "#FFFFFF")
+    line = "#2B3C55" if dark else "#D5DEE8"
+    box = (f'<section aria-label="當日目標價與回檔" style="background:{card};color:{ink};border:1px solid {line};'
+           'border-radius:12px;padding:10px 14px;margin:0 0 10px">')
+    d = (res or {}).get("day")
+    if not res:
+        return (box + '<b>📏 當日目標價與回檔</b><div style="font-size:12.5px">★待核對（日線不足或缺最近交易日）</div></section>')
+    title, use = (("今日目標價與回檔", d) if d else
+                  ("下一交易日目標價與回檔", {"levels": res["levels"], "price": None, "flat": res["flat"],
+                                             "from": res["base_day"], "final": False}))
+    state = ("" if not d else f"　{d['date']:%m/%d} " + ("收盤結果" if d["final"] else "盤中" if d["price"] else "開盤前"))
+    out = (box + f'<div style="font-size:14px;font-weight:700">📏 {"大盤" if res["index"] else ""}{title}'
+           f'<span style="font-weight:400;font-size:12px;color:{sub}">{state}</span></div>')
+    if use["flat"]:
+        out += f'<div style="font-size:12.5px;color:{sub};margin-top:4px">{FLAT_NOTE}</div>'
+    else:
+        out += _cells(use, res["rates"], dark)
+    if d and d["price"]:
+        med = res["pull_close"]["median"]
+        out += (f'<div style="font-size:13px;margin-top:6px">{escape(day_text(d))}'
+                f'<span style="color:{sub}">（平常收盤距高點中位數 {_f(med)}%）</span></div>')
+    if d and d["final"]:
+        lv = res["levels"]
+        out += (f'<div style="font-size:12.5px;margin-top:4px;color:{sub}">'
+                + (FLAT_NOTE if res["flat"] else
+                   f'下一交易日：上檔目標 {_num(lv["R1"])}／{_num(lv["R2"])}，回檔支撐 {_num(lv["S1"])}／{_num(lv["S2"])}') + '</div>')
+    return (out + f'<div style="font-size:12px;margin-top:4px;color:{sub}">用前一交易日高低收推算的參考價，不是買賣建議；'
+            f'{"個股" if res["index"] else ""}進出場以主結論與主防守價為準。</div></section>')
+
+
+def _cells(d: dict, rates: dict | None, dark: bool) -> str:
+    """四個價位格（手機兩欄、寬螢幕四欄）。已碰到的加粗框並寫出文字，不只靠顏色。"""
+    up, dn = ("#FF7C83", "#42DCA0") if dark else ("#C8233F", "#037D58")
+    sub = "#B8C7D9" if dark else "#3E5571"
+    cells = ""
+    for k, name in NAMES.items():
+        color = up if k[0] == "R" else dn
+        hit = d.get("price") and d.get("hit_" + k)
+        note = "✓ 今日已觸及" if hit else "今日未觸及" if d.get("price") else ""
+        rate = f"過去命中 {_f(rates[k], 0)}%" if rates else ""
+        cells += (f'<div style="border:{2 if hit else 1}px solid {color}{"" if hit else "66"};border-radius:8px;padding:5px 8px">'
+                  f'<div style="font-size:12px;color:{sub}">{name}（{k}）</div>'
+                  f'<div style="font-size:17px;font-weight:700;color:{color};font-variant-numeric:tabular-nums">{d["levels"][k]:,.2f}</div>'
+                  f'<div style="font-size:12px;color:{sub}">{"　".join(x for x in (note, rate) if x)}</div></div>')
+    return ('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:6px;margin-top:6px">'
+            + cells + '</div>')
+
+
 def summary_lines(res: dict, main_stop: float | None = None) -> list[str]:
     """白話摘要（給 st.markdown / 戰報用）。"""
     if not res:
         return ["每日目標價：★待核對（日線不足）"]
     lv, r = res["levels"], res["rates"]
+    d = res.get("day")
     lines = [
         f"{res['target_day']}參考價位（依 {res['base_day']} 收盤 {res['prev_close']:,.2f} 推算）："
         f"上檔 R1 {lv['R1']:,.2f}／R2 {lv['R2']:,.2f}，下檔 S1 {lv['S1']:,.2f}／S2 {lv['S2']:,.2f}。",
@@ -261,6 +353,10 @@ def summary_lines(res: dict, main_stop: float | None = None) -> list[str]:
     if sw["current"] is not None:
         lines.append(f"波段：收盤距近 20 日高點 {sw['high20']:,.2f} 回檔 {sw['current']:.2f}%，"
                      f"過去 {sw['days']} 個交易日中位數 {_f(sw['median'])}%、80 百分位 {_f(sw['p80'])}%。")
+    if d and d["final"]:
+        lines.append(f"今日（{d['date']}）結果：" + day_text(d))
+    if res.get("flat"):
+        lines.append(FLAT_NOTE)
     if res.get("after_r1", {}).get("days"):
         lines.append(f"碰到 R1 的 {res['after_r1']['days']} 天，收盤距當日高點中位數 {_f(res['after_r1']['median'])}%。")
     if res.get("adjusted"):
@@ -282,38 +378,46 @@ def html(res: dict, *, dark: bool = False, main_stop: float | None = None) -> st
         return '<div style="padding:8px 12px;border:1px dashed #8FA3BA;border-radius:8px">每日目標價與回檔數據：★待核對（日線不足）</div>'
     up, dn, mute = ("#FF7C83", "#42DCA0", "#8FA3BA") if dark else ("#C8233F", "#037D58", "#5F7590")
     lv, r = res["levels"], res["rates"]
-    t = res.get("today") or {}
-
-    def cell(name, key, color, rate_key, hit_key):
-        hit = t.get(hit_key)
-        mark = "　<b>今日已觸及</b>" if hit else ""
-        return (f'<td style="padding:4px 8px;color:{color};font-variant-numeric:tabular-nums"><b>{name} {lv[key]:,.2f}</b>{mark}'
-                f'<div style="color:{mute};font-size:12px">過去命中 {_f(r[rate_key],0)}%</div></td>')
+    d = res.get("day")
+    past = ""
+    if d and d["final"]:
+        past = (f'<div style="font-weight:700">{"大盤" if res.get("index") else ""}今日目標{"點位" if res.get("index") else "價"}與回檔'
+                f'<span style="color:{mute};font-weight:400;font-size:12px">　{d["date"]} 收盤結果・依 {d["from"]} 收盤 {d["base"]:,.2f} 推算</span></div>'
+                + (f"<div>{FLAT_NOTE}</div>" if d["flat"] else _cells(d, None, dark))
+                + f'<div style="font-size:13px;margin:6px 0 12px">{escape(day_text(d))}</div>')
 
     who = "大盤" if res.get("index") else ""
     head = (f'<div style="font-weight:700;margin-bottom:4px">{who}{escape(res["target_day"])}參考{"點位" if who else "價位"}'
             f'<span style="color:{mute};font-weight:400;font-size:12px">　依 {escape(str(res["base_day"]))} 收盤 '
             f'{res["prev_close"]:,.2f} 推算・樞紐點 P {lv["P"]:,.2f}</span></div>')
-    grid = ('<table style="border-collapse:collapse;width:100%"><tr>'
-            + cell("R2", "R2", up, "R2", "hit_R2") + cell("R1", "R1", up, "R1", "hit_R1")
-            + cell("S1", "S1", dn, "S1", "hit_S1") + cell("S2", "S2", dn, "S2", "hit_S2") + "</tr></table>")
-    body = "".join(f"<li>{escape(x)}</li>" for x in summary_lines(res, main_stop)[1:])
+    grid = "" if res["flat"] else _cells(d if d and not d["final"] else {"levels": lv}, r, dark)
+    body = "".join(f"<li>{escape(x)}</li>" for x in summary_lines(res, main_stop)[1:] if not x.startswith("今日（"))
     rec = res.get("recent") or []
     trs = "".join(
         f'<tr><td>{escape(str(x["date"]))}</td>'
         f'<td style="color:{up}">{x["R1"]:,.2f}</td><td>{x["high"]:,.2f}</td><td>{"✓" if x["hit_R1"] else "—"}</td>'
         f'<td style="color:{dn}">{x["S1"]:,.2f}</td><td>{x["low"]:,.2f}</td><td>{"✓" if x["hit_S1"] else "—"}</td>'
         f'<td>{x["pull_close"]:.2f}%</td></tr>' for x in rec)
-    table = ('<table style="border-collapse:collapse;width:100%;font-size:12.5px;font-variant-numeric:tabular-nums;margin-top:6px">'
+    table = ('<div style="overflow-x:auto"><table style="border-collapse:collapse;width:100%;min-width:520px;color:inherit;font-size:12.5px;font-variant-numeric:tabular-nums;margin-top:6px">'
              '<tr style="text-align:left"><th scope="col">日期</th><th scope="col">R1</th><th scope="col">最高</th><th scope="col">碰 R1</th>'
              '<th scope="col">S1</th><th scope="col">最低</th><th scope="col">碰 S1</th><th scope="col">收盤距高點</th></tr>'
-             + trs + '</table>') if trs else ""
+             + trs + '</table></div>') if trs else ""
     foot = (f'<div style="color:{mute};font-size:12px;margin-top:6px">樞紐點是用前一日高低收推算的參考線，'
             '「過去命中」只是歷史統計，不保證會到；'
             + ('大盤價位只用來判斷盤勢，個股進出場以各自的主結論與主防守價為準。' if res.get("index") else '進出場以主結論與主防守價為準。')
             + '條件檢核，不是買賣建議；不做空、不當沖、不使用槓桿。</div>')
-    return (f'<div style="border:1px solid {mute}55;border-radius:10px;padding:10px 12px">{head}{grid}'
+    return (f'<div style="border:1px solid {mute}55;border-radius:10px;padding:10px 12px">{past}{head}{grid}'
             f'<ul style="margin:6px 0 0 18px;padding:0">{body}</ul>{table}{foot}</div>')
+
+
+def reference_price(quote: dict | None, now: datetime) -> float | None:
+    """證交所報價裡的今日參考價（昨收；除權息日為調整後）；不是今天的報價就不用。"""
+    q = quote or {}
+    try:
+        v = float(q.get("yesterday_close") or 0)
+    except (TypeError, ValueError):
+        return None
+    return v if v > 0 and str(q.get("date_str", "")) == now.strftime("%Y%m%d") else None
 
 
 # ---------------- R11.6：大盤與一鍵戰報 ----------------
@@ -348,9 +452,11 @@ def _num(v):
 
 
 def flags(res: dict) -> str:
-    t = (res or {}).get("today")
-    if not t:
+    t = (res or {}).get("day")
+    if not t or not t["price"]:
         return ""
+    if t["flat"]:
+        return "回落偏深" if t["deep"] else ""
     out = ["已碰 R2" if t["hit_R2"] else "已碰 R1" if t["hit_R1"] else "",
            "已碰 S2" if t["hit_S2"] else "已碰 S1" if t["hit_S1"] else "", "回落偏深" if t["deep"] else ""]
     return "・".join(x for x in out if x)
@@ -362,6 +468,10 @@ def brief(res: dict | None) -> str:
         return "R1/S1 ★待核對"
     lv, r = res["levels"], res["rates"]
     f = flags(res)
+    if f and res["day"]["final"]:
+        f = "今日" + f
+    if res["flat"]:
+        return "R1/S1 不適用（前一日無高低差）" + (f" {f}" if f else "")
     return (f"R1 {_num(lv['R1'])}({r['R1']:.0f}%) S1 {_num(lv['S1'])}({r['S1']:.0f}%)"
             f" 回檔 {_f(res['pull_close']['median'], 1)}%" + (f" {f}" if f else ""))
 
@@ -392,17 +502,25 @@ def table(rows: list[dict], results: dict) -> pd.DataFrame:
         item = {"代號": str(row["code"]), "名稱": row.get("name"), "現價": row.get("close") if row.get("ok") else None}
         if res:
             lv, r, px = res["levels"], res["rates"], row["close"]
-            item |= {"R1": lv["R1"], "距R1%": (lv["R1"] / px - 1) * 100, "碰R1%": r["R1"], "R2": lv["R2"], "碰R2%": r["R2"],
-                     "S1": lv["S1"], "距S1%": (lv["S1"] / px - 1) * 100, "碰S1%": r["S1"], "S2": lv["S2"], "碰S2%": r["S2"],
+            d = res["day"] or {}
+            fin = bool(d.get("final"))
+            lv = {k: None for k in lv} if res["flat"] else lv
+            gap = lambda v: None if v is None else (v / px - 1) * 100
+            item |= {"今日R1": d["levels"]["R1"] if fin and not d["flat"] else None,
+                     "今日S1": d["levels"]["S1"] if fin and not d["flat"] else None,
+                     "今日最高": d.get("high"), "今日最低": d.get("low"), "R1": lv["R1"], "距R1%": gap(lv["R1"]), "碰R1%": r["R1"], "R2": lv["R2"], "碰R2%": r["R2"],
+                     "S1": lv["S1"], "距S1%": gap(lv["S1"]), "碰S1%": r["S1"], "S2": lv["S2"], "碰S2%": r["S2"],
                      "當日回檔中位%": res["pull_close"]["median"], "回檔80%位": res["pull_close"]["p80"],
-                     "今日回落%": (res["today"] or {}).get("pull"), "距20日高%": res["swing"]["current"],
-                     "適用": res["target_day"], "狀態": flags(res)}
+                     "今日回落%": d.get("pull"), "距20日高%": res["swing"]["current"],
+                     "適用": res["target_day"], "狀態": "・".join(x for x in (flags(res), "R1/S1 不適用" if res["flat"] else "") if x)}
         else:
             item |= {"狀態": "★待核對"}
         out.append(item)
-    cols = ["代號", "名稱", "現價", "R1", "距R1%", "碰R1%", "R2", "碰R2%", "S1", "距S1%", "碰S1%", "S2", "碰S2%",
-            "當日回檔中位%", "回檔80%位", "今日回落%", "距20日高%", "適用", "狀態"]
+    cols = ["代號", "名稱", "現價", "狀態", "今日最高", "今日最低", "今日回落%", "今日R1", "今日S1", "R1", "距R1%", "碰R1%", "R2", "碰R2%", "S1", "距S1%", "碰S1%", "S2", "碰S2%",
+            "當日回檔中位%", "回檔80%位", "距20日高%", "適用"]
     df = pd.DataFrame(out, columns=cols)
     num = [c for c in cols if c not in ("代號", "名稱", "適用", "狀態")]
     df[num] = df[num].apply(pd.to_numeric, errors="coerce")
+    if df["今日R1"].isna().all():      # 盤中與開盤前：R1／S1 本身就是今日價位，不重複列
+        df = df.drop(columns=["今日R1", "今日S1"])
     return df

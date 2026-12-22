@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r116"
+REFRESH_REVISION = "11120-r117"
 
 
 def _refresh_ticks_if_due(
@@ -3360,6 +3360,16 @@ def render_mobile_chip_hub_mode(
         if not restricted:
             st.markdown(_verdict.banner_html(main_v, cur.get("name") or sel_code, sel_code,
                                              dark=_is_dark_theme(), stamp=badge), unsafe_allow_html=True)
+        # R11.7：當日目標價與回檔放在主結論下方，不用往下捲或展開
+        from desk_ui import daily_levels as _dl
+        try:
+            _dl_res = _dl.compute(frame, now=datetime.now(TAIPEI_TZ), live_price=cur.get("price"),
+                                  is_etf=str(sel_code).startswith("00"), limit=0.20 if sel_code == "00631L" else 0.10,
+                                  prev_ref=_dl.reference_price(twse_live, datetime.now(TAIPEI_TZ)))
+        except Exception:
+            _dl_res = None
+        if not restricted:
+            st.markdown(_dl.strip_html(_dl_res, dark=_is_dark_theme()), unsafe_allow_html=True)
         shown = not restricted and render_desk(
             frame, ew_res, note, "daily_desk_"+yf_tk, name=cur.get("name") or sel_code,
             symbol=yf_tk, status=badge, price=cur.get("price"), pct=cur.get("pct_change"),
@@ -3414,10 +3424,7 @@ def render_mobile_chip_hub_mode(
             st.markdown(_entry.checklist_html(st.session_state, f"ec_{sel_code}", _entry.analyze(frame) if entry_res is None else entry_res,
                                               dark=_is_dark_theme()), unsafe_allow_html=True)
             # R11.5：每日目標價與回檔數據（同一份日 K；參考線，不取代主防守價）
-            with st.expander("📏 每日目標價與回檔數據", expanded=True):
-                from desk_ui import daily_levels as _dl
-                _dl_res = _dl.compute(frame, now=datetime.now(TAIPEI_TZ), live_price=cur.get("price"),
-                                      is_etf=str(sel_code).startswith("00"))
+            with st.expander("📏 每日目標價與回檔數據（命中率與近 10 日）", expanded=False):
                 st.markdown(_dl.html(_dl_res, dark=_is_dark_theme(), main_stop=main_stop), unsafe_allow_html=True)
 
         with st.expander("進階圖層　費波測距、量價與防線", expanded=False):

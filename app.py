@@ -48,7 +48,7 @@ def _align_release():
     with _release_lock():
         for name in ("desk_ui.daily_levels", "desk_ui.verdict", "desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r116":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r117":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -851,7 +851,7 @@ DEFAULT_STRATEGIC_BRIEFING = {
         "台股短線正處於關鍵位階劇烈洗盤與技術面修正期，多空交戰核心在於外資籌碼流向與美股科技股財報展望。\n\n"
         "📌 **核心操作應變劇本**：\n"
         "• 指數站穩月線 (20MA) 偏多輪動操作；跌破月線則提高現金水位並嚴守停損。\n"
-        "• 當沖交易嚴格遵循開盤 15 分 K (ORB) 突破方向與分時 VWAP 均價線攻防。"
+        "• 開盤 15 分鐘區間與 VWAP 均價線只用來觀察強弱；本站不建議當沖。"
     ),
     "author": "系統策略中心",
     "updated_at": datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M"),
@@ -2615,16 +2615,16 @@ def fetch_futures_analyst_consensus(code: str, df_fut: pd.DataFrame, df_mkt: pd.
 
     if last_fut > ma5 > ma20 and basis > 20:
         rec_label = "🔥 強力多頭控盤 (Strong Bull)"
-        rec_desc = "期顧與大額法人共識偏多，實質正價差領先推進，多方攻勢凌厲"
+        rec_desc = "價格站上 5 日線、5 日線在月線之上，且期貨高於現貨超過 20 點"
     elif last_fut > ma20:
         rec_label = "🟢 偏多震盪格局 (Bullish Hold)"
-        rec_desc = "守穩月線關鍵生命線，均線架構偏多，逢拉回支撐有強力承接買盤"
+        rec_desc = "價格在月線之上"
     elif last_fut < ma20 < ma60 and basis < -40:
         rec_label = "🔴 空方壓制防守 (Bearish)"
-        rec_desc = "期貨逆價差擴大，均線蓋頭下壓，大額避險空單主導盤勢"
+        rec_desc = "價格低於月線、月線低於季線，且期貨低於現貨超過 40 點"
     else:
         rec_label = "🟡 區間箱型拉鋸 (Neutral)"
-        rec_desc = "多空籌碼膠著，均線糾結，短線預期於整數關卡進行區間震盪整理"
+        rec_desc = "未符合上述任一條件，方向不明"
 
     atr = safe_float(df_fut['ATR14'].iloc[-1], default=150.0) if 'ATR14' in df_fut.columns else 150.0
     recent_high = df_fut['High'].tail(20).max()
@@ -2641,7 +2641,8 @@ def fetch_futures_analyst_consensus(code: str, df_fut: pd.DataFrame, df_mkt: pd.
         "target_mean": target_mean,
         "target_high": target_high,
         "target_low": target_low,
-        "opinions": 8
+        "rule_based": True,      # R11.7：這是均線與 ATR 規則，不是期顧或分析師意見，家數不得捏造
+        "opinions": 0
     }
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -3444,7 +3445,7 @@ def fetch_gemini_qualitative_playbook(
         f"你是一位資深機構級量化操盤手與風險控管專家。請針對標的【{ticker_label}】（資產類別：{asset_type}）"
         f"進行「純質化（Qualitative）盤勢氛圍與次日應變劇本解讀」。\n\n"
         f"【嚴格紀律限制】：\n"
-        f"1. 系統的停損價、目標價、當沖保本檔位與可買張數/口數皆已由 Python 確定性演算法精確算出，請勿在文字中自行捏造、重算或篡改任何具體進出場價位與下單張數/口數。\n"
+        f"1. 系統的停損價、目標價與可買張數/口數皆已由 Python 確定性演算法精確算出，請勿在文字中自行捏造、重算或篡改任何具體進出場價位與下單張數/口數。\n"
         f"2. 請專注於「多空發球權定調、指標共振或背離解讀、總經 VIX 避險情緒連動、盤中應變劇本」。\n"
         f"3. 總字數控制在 320 字以內，條列分明、直指要害。\n\n"
         f"【系統已算出之客觀量化狀態】：\n"
@@ -3452,7 +3453,7 @@ def fetch_gemini_qualitative_playbook(
         f"- 均線結構：{ma_alignment}（月線 20MA 乖離率：{ma20_diff:+.2f}% ｜ 位階：{trend_state}）\n"
         f"- 開盤型態：{k_type}（跳空幅度：{gap_pct:+.2f}%）\n"
         f"- 近 20 日相對大盤超額報酬 (Alpha)：{rel_alpha_20d:+.2f}%\n"
-        f"- 法人/期顧共識評等：{rec_label}\n"
+        f"- 評等（個股為 Yahoo 共識；期貨為本站均線規則）：{rec_label}\n"
         f"- 全市場 VIX 恐慌指數：{vix_price:.2f}（位於過去 252 日之 {vix_pct:.1f}% 歷史百分位）\n"
         f"- 近期焦點外電標題：{news_str}\n\n"
         f"請嚴格依以下三個小標題輸出 Markdown：\n"
@@ -3873,17 +3874,21 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         if res.get("model_stop"):
             st.caption(f"本頁的 2×ATR 模型停損 {safe_float(res['model_stop']):.2f} 只用來對照波動，不是停損；"
                        f"停損、風險與可買張數一律以主防守價 {safe_float(res['stop_loss']):.2f} 計算（與個股頁相同）。")
-        # R11.5：每日目標價與回檔數據（台股與 ETF；美股無漲跌停與台股升降單位，不套用）
+        # R11.5／R11.7：當日目標價與回檔（台股與 ETF；美股無漲跌停與台股升降單位，不套用）
         if mode_type in ("tw", "etf") and df_asset is not None:
-            with st.expander("📏 每日目標價與回檔數據", expanded=False):
-                try:
-                    from desk_ui import daily_levels as _dl
-                    _dl_res = _dl.compute(df_asset, now=datetime.now(TAIPEI_TZ), live_price=res.get("close"),
-                                          is_etf=(mode_type == "etf" or _code.startswith("00")))
+            try:
+                from desk_ui import daily_levels as _dl
+                _now = datetime.now(TAIPEI_TZ)
+                _dl_res = _dl.compute(df_asset, now=_now, live_price=res.get("close"),
+                                      is_etf=(mode_type == "etf" or _code.startswith("00")),
+                                      limit=0.20 if _code == "00631L" else 0.10,
+                                      prev_ref=_dl.reference_price(fetch_twse_realtime(ticker_raw), _now))
+                st.markdown(_dl.strip_html(_dl_res, dark=_dark), unsafe_allow_html=True)
+                with st.expander("📏 每日目標價與回檔數據（命中率與近 10 日）", expanded=False):
                     st.markdown(_dl.html(_dl_res, dark=_dark, main_stop=(main_v or {}).get("stop")),
                                 unsafe_allow_html=True)
-                except Exception:
-                    st.caption("每日目標價與回檔數據：★待核對（日線格式無法解析）")
+            except Exception:
+                st.caption("當日目標價與回檔：★待核對（日線格式無法解析）")
     has_ma20_flag = res.get('ma_status', {}).get('has_ma20', True)
     is_downtrend = bool(has_ma20_flag and (res.get('is_breakdown', False) or (res['close'] < res['ma_status']['ma20_val'])))
     close = safe_float(res.get('close', 0.0))
@@ -4023,27 +4028,22 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             )
             st.markdown(depth_board_html, unsafe_allow_html=True)
 
-    # ★★★ 當沖實戰決策室 (台股專屬) ★★★
+    # R11.7：分時結構參考（本站不建議當沖，已移除平倉指令與相關話術）
     if mode_type == "tw":
-        with st.expander("⚡ 【當沖實戰決策室 (VWAP生命線・ORB突破・CDP五關卡・保本跳動計算)】", expanded=True):
+        with st.expander("📐 分時結構參考（VWAP・開盤 15 分區間・CDP）", expanded=False):
             df_intra, _ = fetch_intraday_series(ticker_raw or "2330.TW")
             cdp_info = calc_cdp_levels(df_asset)
             orb_info = calc_orb_levels(df_intra)
 
-            now_t = datetime.now(TAIPEI_TZ)
-            now_time_str = now_t.strftime("%H:%M:%S")
-
-            if "13:20:00" <= now_time_str <= "13:35:00":
-                st.error("🚨 **【當沖強制平倉警報】目前已過 13:20！請立即市價清倉出清，嚴防盤後無法成交被迫留倉借券！**")
-            elif "13:00:00" <= now_time_str < "13:20:00":
-                st.warning("⚠️ **【尾盤平倉提醒】目前時間已過 13:00，請著手分批獲利了結或停損，準備結束當沖部位。**")
+            st.caption("只用來看當天價格在均價線與區間的哪個位置。本站不建議當沖；"
+                       "CDP 與上方的當日目標價是兩種不同算法，數字會略有差異，進出場以主結論與主防守價為準。")
 
             if orb_info:
                 vwap_val = orb_info["curr_vwap"]
                 vwap_diff = ((close - vwap_val) / (vwap_val + 1e-9)) * 100.0
                 st.markdown(f"""
                 <div class="daytrade-card">
-                    <b>🎯 當沖主力攻防信號：</b><br>
+                    <b>🎯 分時結構：</b><br>
                     • <b>型態診斷</b>：{orb_info['status_label']}<br>
                     • <b>開盤 15 分 K 區間</b>：高點 <b class="tw-up">{orb_info['orb_high']:.2f}</b> ｜ 低點 <b class="tw-down">{orb_info['orb_low']:.2f}</b><br>
                     • <b>VWAP 均價線</b>：<b>{vwap_val:.2f}</b>（現價乖離：<span class="{('tw-up' if vwap_diff > 0 else 'tw-down')}">{vwap_diff:+.2f}%</span>）
@@ -4051,7 +4051,7 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
                 """, unsafe_allow_html=True)
 
             if cdp_info:
-                st.markdown("##### 📏 今日 CDP 逆勢五大關鍵價（Price Ladder 階梯看板）")
+                st.markdown("##### 📏 今日 CDP 五個參考價")
                 st.markdown(f"""
                 <div style="background: rgba(128, 128, 128, 0.05); border: 1px solid rgba(128, 128, 128, 0.2); border-radius: 10px; padding: 0.6rem 0.8rem; margin-bottom: 0.6rem; font-size: 0.92rem;">
                     <div style="display:flex; justify-content:space-between; align-items:center; padding: 0.25rem 0; border-bottom: 1px dashed rgba(128,128,128,0.2);">
@@ -4077,10 +4077,10 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
                 </div>
                 """, unsafe_allow_html=True)
 
-            st.markdown("##### 🧮 現股當沖損益與保本跳動檔位計算機")
+            st.markdown("##### 🧮 買賣成本試算（同日買賣稅率；本站不建議當沖）")
             calc_c1, calc_c2 = st.columns(2)
             with calc_c1:
-                dt_shares_lot = st.number_input("當沖張數 (Lots)", min_value=1, max_value=500, value=1, step=1, key=f"dt_lots_{stable_key_suffix}")
+                dt_shares_lot = st.number_input("試算張數", min_value=1, max_value=500, value=1, step=1, key=f"dt_lots_{stable_key_suffix}")
             with calc_c2:
                 saved_disc = float(user_memory.get("daytrade_fee_discount", 0.28))
                 dt_discount = st.number_input("手續費折讓係數", min_value=0.10, max_value=1.00, value=saved_disc, step=0.01, key=f"dt_disc_{stable_key_suffix}")
@@ -4099,14 +4099,20 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             net_sign = "+" if net_profit_1tick > 0 else ""
             grid_r2_c2.metric("跳 1 檔淨盈虧", f"{net_sign}{int(net_profit_1tick):,} 元", "實質獲利" if net_profit_1tick > 0 else "未打平稅費")
 
-            st.caption(f"📌 **實戰提醒**：目前股價為 `{close:.2f}` 元，跳動單位為 `{tick_sz:.2f}` 元。當沖進場後只要朝方向跳動 **{needed_ticks} 檔** 即保本，後續每多跳動 1 檔可實收 **{int(total_1tick_profit):,} 元**。")
+            st.caption(f"📌 **成本說明**：目前股價為 `{close:.2f}` 元，跳動單位為 `{tick_sz:.2f}` 元。股價要上漲 **{needed_ticks} 檔** 才夠付買賣稅費。這是成本試算，不是進場建議。")
 
     if mode_type in ("tw", "us"):
         render_institutional_research_panel(res, ticker_raw, mode_type=mode_type)
 
-    guide_title = "🎯 【權威期顧分析師共識 ＆ 精確期貨下單卡】" if mode_type == "futures" else "🎯 【權威分析師共識 ＆ 精確下單指引】"
+    guide_title = "🎯 【均線規則判讀 ＆ 期貨下單卡】" if mode_type == "futures" else "🎯 【權威分析師共識 ＆ 精確下單指引】"
     with st.expander(guide_title, expanded=True):
-        if an_data.get("has_data"):
+        if an_data.get("rule_based"):
+            st.markdown(f"**均線規則判讀：** `{an_data['rec_label']}`")
+            st.caption(f"📌 {an_data['rec_desc']}")
+            st.caption(f"📊 波動參考區間：**{an_data['target_low']:.1f}** ～ **{an_data['target_high']:.1f} {currency_sym}**"
+                       "（近 20 日高低點與 2×ATR 取較寬者）")
+            st.caption("📎 以上由本站均線、價差與 ATR 規則推算，不是期顧、法人或分析師意見；目前沒有接入期貨分析師報告來源。")
+        elif an_data.get("has_data"):
             st.markdown(f"**機構綜合多空評等：** `{an_data['rec_label']}`")
             st.caption(f"📌 {an_data['rec_desc']}（共計 **{an_data['opinions']} 家** 機構追蹤）")
 
@@ -5265,22 +5271,6 @@ with _primary_workspace:
             market98.market_chart(_refresh_market(), dark="深空曜石" in str(user_memory.get("ui_theme","")))
         _live_chart()
 
-        # ★ R8 盤勢脈動：每一格回答一個看盤問題，每 15 秒（與大盤統計快取同步）更新，數字變動時滾動閃色
-        @st.fragment(run_every=15)
-        def _market_pulse():
-            from desk_ui import pulse as _pulse
-            _now = datetime.now(TAIPEI_TZ)
-            st.markdown(
-                '<div style="font-size:1.15rem;font-weight:800;margin:14px 0 2px">盤勢脈動　'
-                '<span style="font-size:.82rem;font-weight:500;opacity:.75">一眼看懂現在的盤面</span></div>',
-                unsafe_allow_html=True)
-            st.markdown(_pulse.pulse_html(st.session_state, fetch_twse_market_dashboard(),
-                                          minutes_since_open=_now.hour * 60 + _now.minute - 540,
-                                          dark="深空曜石" in curr_ui_theme,
-                                          header_index=st.session_state.get("market98_index")),
-                        unsafe_allow_html=True)
-        _market_pulse()
-
         # R11.6：大盤目標價與回檔（日 K＋證交所當日開高低，每 30 秒更新）
         @st.fragment(run_every=30)
         def _market_levels():
@@ -5299,6 +5289,22 @@ with _primary_workspace:
                 _res = None
             st.markdown(_dl.html(_res, dark="深空曜石" in curr_ui_theme), unsafe_allow_html=True)
         _market_levels()
+
+        # ★ R8 盤勢脈動：每一格回答一個看盤問題，每 15 秒（與大盤統計快取同步）更新，數字變動時滾動閃色
+        @st.fragment(run_every=15)
+        def _market_pulse():
+            from desk_ui import pulse as _pulse
+            _now = datetime.now(TAIPEI_TZ)
+            st.markdown(
+                '<div style="font-size:1.15rem;font-weight:800;margin:14px 0 2px">盤勢脈動　'
+                '<span style="font-size:.82rem;font-weight:500;opacity:.75">一眼看懂現在的盤面</span></div>',
+                unsafe_allow_html=True)
+            st.markdown(_pulse.pulse_html(st.session_state, fetch_twse_market_dashboard(),
+                                          minutes_since_open=_now.hour * 60 + _now.minute - 540,
+                                          dark="深空曜石" in curr_ui_theme,
+                                          header_index=st.session_state.get("market98_index")),
+                        unsafe_allow_html=True)
+        _market_pulse()
 
         st.markdown("#### 完整統計數字")
         st.caption(f"📡 證交所數據同步狀態：**{dash.get('market_phase', '即時同步')}** ｜ 資料時間：`{dash['data_time']}`")
@@ -5617,7 +5623,7 @@ with _primary_workspace:
 
     # ================= 模式 3：⚡ 台灣期貨 =================
     elif st.session_state.main_mode == "tw_futures":
-        st.subheader("⚡ 台灣期貨全維度專區 (優質契約・期顧共識・基差診斷)")
+        st.subheader("⚡ 台灣期貨全維度專區 (優質契約・均線規則・基差診斷)")
         st.caption("內建熱門台期契約池・自選查詢・多空目標壓力與保證金風控")
 
         def set_and_jump_fut_contract(contract_key: str):

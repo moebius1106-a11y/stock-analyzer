@@ -964,4 +964,4 @@ def render_research_desk_hub_mode() -> None:
             {"模組資料": "一句話換股票連動檔", "權威來源": "data/research_desk_focus.json", "更新頻率": "由 stock-research-desk Skill 觸發更新"},
         ])
         st.dataframe(src_table, use_container_width=True, hide_index=True)
-        st.success(f"✅ 本頁所有數據均經即時 API 驗證（最後檢查時間：`{thermo['updated_at']}`），查無資料一律標註 `★待核對`，絕不捏造。")
+        st.success(f"✅ 標示「即時」的數字取自上表來源（最後檢查時間：`{thermo['updated_at']}`）；週報文字與事件日曆是人工整理，過期會另外標示。查無資料標 `★待核對`。")

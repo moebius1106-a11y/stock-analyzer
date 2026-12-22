@@ -414,6 +414,43 @@ def _fetch_single_quote_raw(sym: str) -> dict[str, Any]:
         return {"ok": False, "symbol": sym}
 
 
+def taifex_session(now: datetime) -> str:
+    """台指期目前該看哪一盤：'0' 日盤（08:45–15:00）、'1' 夜盤（15:00–隔日 08:45，週末沿用週五夜盤）。"""
+    hm = now.hour * 100 + now.minute
+    return "0" if now.weekday() < 5 and 845 <= hm < 1500 else "1"
+
+
+def parse_taifex(payload: dict[str, Any], session: str) -> dict[str, Any]:
+    """期交所行情網近月台指期 → 戰報報價格式；沒有成交價回傳 ok=False，不補數字。"""
+    suffix = "-F" if session == "0" else "-M"
+    for x in ((payload or {}).get("RtData") or {}).get("QuoteList") or []:
+        sym = str(x.get("SymbolID", ""))
+        if sym.startswith("TXF") and sym.endswith(suffix):
+            last, ref = _safe_f(x.get("CLastPrice")), _safe_f(x.get("CRefPrice"))
+            if not last or not ref or last <= 0 or ref <= 0:
+                break
+            d, t = str(x.get("CDate", "")), str(x.get("CTime", "")).zfill(6)
+            return {"ok": True, "symbol": sym, "price": last, "prev": ref, "diff": last - ref,
+                    "pct": round((last / ref - 1) * 100, 2), "last_date": f"{d[:4]}-{d[4:6]}-{d[6:8]}",
+                    "session": "日盤" if session == "0" else "夜盤", "time": f"{t[:2]}:{t[2:4]}", "source": "期交所"}
+    return {"ok": False, "symbol": "TXF"}
+
+
+def _fetch_taifex_quote(now: datetime | None = None) -> dict[str, Any]:
+    """R11.7：Yahoo 沒有台指期報價，改讀期交所行情網（唯讀公開資料）。"""
+    import requests
+    session = taifex_session(now or datetime.now(TAIPEI_TZ))
+    try:
+        r = requests.post("https://mis.taifex.com.tw/futures/api/getQuoteList", timeout=(2.0, 4.0),
+                          json={"MarketType": session, "SymbolType": "F", "KindID": "1", "CID": "TXF", "ExpireMonth": "",
+                                "RowSize": "全部", "PageNo": "", "SortColumn": "", "AscDesc": "A"},
+                          headers={"User-Agent": "Mozilla/5.0", "Referer": "https://mis.taifex.com.tw/futures/",
+                                   "Origin": "https://mis.taifex.com.tw"})
+        return parse_taifex(r.json(), session)
+    except Exception:
+        return {"ok": False, "symbol": "TXF"}
+
+
 def _build_wave_df_from_hist(hist: pd.DataFrame | None) -> pd.DataFrame | None:
     if hist is None or hist.empty or len(hist) < 20:
         return None
@@ -786,7 +823,8 @@ def fetch_full_warroom_bundle(extra_symbols: tuple = ()) -> dict[str, Any]:
     # R4：海外報價、三檔深度波浪與自選股日線同時開始；日線下載不需要等開盤偏向
     with ThreadPoolExecutor(max_workers=len(WALL_STREET_TARGETS) + 4) as ex:
         fut_hist = ex.submit(_fetch_watchlist_histories, wl_specs)
-        fut_us = {k: ex.submit(_fetch_single_quote_raw, sym) for k, sym, _ in WALL_STREET_TARGETS}
+        fut_us = {k: ex.submit(_fetch_taifex_quote) if k == "WTX" else ex.submit(_fetch_single_quote_raw, sym)
+                  for k, sym, _ in WALL_STREET_TARGETS}
         fut_tw = ex.submit(_fetch_leader_deep_pack, "^TWII")
         fut_2330 = ex.submit(_fetch_leader_deep_pack, "2330.TW")
         fut_8039 = ex.submit(_fetch_leader_deep_pack, "8039.TW")
@@ -808,7 +846,9 @@ def fetch_full_warroom_bundle(extra_symbols: tuple = ()) -> dict[str, Any]:
     sox_pct = us_quotes.get("SOX", {}).get("pct", 0.0) if us_quotes.get("SOX", {}).get("ok") else 0.0
     tsm_pct = us_quotes.get("TSM", {}).get("pct", 0.0) if us_quotes.get("TSM", {}).get("ok") else 0.0
     nq_pct = us_quotes.get("NQ", {}).get("pct", 0.0) if us_quotes.get("NQ", {}).get("ok") else 0.0
-    wtx_pct = us_quotes.get("WTX", {}).get("pct", 0.0) if us_quotes.get("WTX", {}).get("ok") else 0.0
+    # 只有夜盤能代表下一個開盤方向；日盤漲跌已反映在當天指數，不重複計入
+    wtx = us_quotes.get("WTX", {})
+    wtx_pct = wtx.get("pct", 0.0) if wtx.get("ok") and wtx.get("session") == "夜盤" else 0.0
     vix_px = us_quotes.get("VIX", {}).get("price", 20.0) if us_quotes.get("VIX", {}).get("ok") else 20.0
     spx_px = us_quotes.get("SPX", {}).get("price", 7066.0) if us_quotes.get("SPX", {}).get("ok") else 7066.0
 
@@ -869,6 +909,9 @@ def preopen_line(us: dict[str, Any]) -> str:
     vp = vix_q.get("price") if vix_q.get("ok") else None
     b = "② VIX ★待核對" if vp is None else f"② VIX {vp:.2f}（{'超過 20：今天波動大' if vp > 20 else '20 以下：盤勢相對穩'}）"
     c = "③ 試撮漲跌家數：08:30 後看「即時 → 大盤分時」，上漲家數多＝氣氛偏多"
+    wq = (us or {}).get("WTX") or {}
+    if wtx is not None and wq.get("session") == "日盤":
+        return f"- 08:45 開盤前檢查表：{a}｜{b}｜{c}｜④ 台指期日盤 {wq['price']:,.0f}（{wtx:+.2f}%，{wq.get('time', '')}；夜盤方向請於 08:45 前看）"
     d = "④ 台指夜盤 ★待核對" if wtx is None else f"④ 台指夜盤{'收紅' if wtx > 0 else '收黑' if wtx < 0 else '平盤'}（{wtx:+.2f}%，開盤方向重要參考）"
     return f"- 08:45 開盤前檢查表：{a}｜{b}｜{c}｜{d}"
 
@@ -1161,7 +1204,7 @@ def split_line_memo_parts(
         ftr = (
             f"\n{DIVIDER}\n⬇️ 請接續複製【第 {idx + 1} 篇／共 {total_parts} 篇】"
             if idx < total_parts
-            else (f"\n{DIVIDER}\n✅ V11.12.0 R11.6 一鍵戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
+            else (f"\n{DIVIDER}\n✅ V11.12.0 R11.7 一鍵戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
                   f"\n{DISCLAIMER_LINE}")
         )
         part_txt = hdr + "\n" + "\n".join(ch_lines) + ftr
@@ -1275,6 +1318,8 @@ def build_warroom_report_parts(
                  f"{index['price']:,.2f}（{index['pct']:+.2f}%） 昨收 {index['prev']:,.2f}"
                  if index else "證交所加權暫缺")
     fx98 = (f"USD/TWD {fx['price']:.3f}（{market.view_meta(fx)}）" if fx else "USD/TWD 待核對")
+    _wq = us.get("WTX", {})
+    wtx_note = f"［{_wq['session']} {_wq['time']}］" if _wq.get("ok") and _wq.get("session") else ""
     sec1 = "\n".join([
         f"🚨【一、防禦燈號・現金水位・美股與台指夜盤實核（{session_phase}）】",
         f"- 當前燈號：{light_tag}（VIX {vix_disp}｜跨市領先動能 {lead_bias:+.2f}%｜華爾街費半 {_q_str('SOX', ',.1f')}）。",
@@ -1282,7 +1327,7 @@ def build_warroom_report_parts(
         "- 升級 🔴 紅燈觸發條件：若標普 500 有效跌破 7,000 點，或 VIX 重新站上 25，立即升格紅燈（現金拉高至 35%～40%、暫停進場）。",
         f"- 美股最新（{us_phase}）：道瓊 {_q_str('DJI', ',.0f')}｜標普 {_q_str('SPX', ',.1f')}｜那指 {_q_str('IXIC', ',.0f')}｜費半 {_q_str('SOX', ',.1f')}",
         f"- 焦點股：TSM ADR {_q_str('TSM', ',.2f', '$')}｜輝達 {_q_str('NVDA', ',.2f', '$')}｜美光 {_q_str('MU', ',.2f', '$')}｜博通 {_q_str('AVGO', ',.2f', '$')}｜超微 {_q_str('AMD', ',.2f', '$')}",
-        f"- 期指實核：那指期 {_q_str('NQ', ',.1f')}｜台指期（含夜盤，以期交所為準）{_q_str('WTX', ',.0f')}",
+        f"- 期指實核：那指期 {_q_str('NQ', ',.1f')}｜台指期（含夜盤，以期交所為準）{_q_str('WTX', ',.0f')}{wtx_note}",
         preopen_line(us),
         "- 硬性風控紅線：僅限現股零股（ROD 限價單）、09:00～10:00 嚴禁衝動追高或接急跌刀；不做空、不當沖、零槓桿；2314 台揚已於 2026/12/21 終止上市，不給買賣點；76101 可轉債無日 K 時標 ★待核對。",
     ])
@@ -1461,7 +1506,7 @@ def build_warroom_report_parts(
                  f"｜台指期：{wtx_str}｜台股紅漲綠跌")
     if direct:
         meta_line = (f"{context98}｜個股查詢 {live_at}｜背景資料 {bundle['generated_at']}｜台股紅漲綠跌")
-    report_title = f"V11.12.0 R11.6 一鍵戰報｜燈號 ✕ 總經 ✕ 54時段 ✕ Top8 ✕ 全{len(wl67)}檔買賣點（{target_wd_str}）"
+    report_title = f"V11.12.0 R11.7 一鍵戰報｜燈號 ✕ 總經 ✕ 54時段 ✕ Top8 ✕ 全{len(wl67)}檔買賣點（{target_wd_str}）"
 
     parts = split_line_memo_parts(
         report_title=report_title,
@@ -1586,7 +1631,7 @@ def render_daily_warroom_report_mode(
         _finish_report()
 
 
-REFRESH_REVISION = "11120-r116"
+REFRESH_REVISION = "11120-r117"
 FILL_TRIES = 3
 FILL_EVERY = 4
 

@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from html import escape
 
-REFRESH_REVISION = "11120-r116"
+REFRESH_REVISION = "11120-r117"
 
 OK, WARN, BAD, INFO, NA = "ok", "warn", "bad", "info", "na"
 
