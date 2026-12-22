@@ -11,6 +11,7 @@ import streamlit as st
 from stock_analysis_v117 import TAIPEI_TZ, compute_series, regular_trade, missed_trading_days
 
 BASE = Path(__file__).parent
+REFRESH_REVISION = "11120-r124"
 
 
 def _asset(name):
@@ -123,6 +124,8 @@ def payload(frame, wave, note, *, name, symbol, status="", price=None, pct=None,
     unit = "張" if "volume_lots" in frame else "量"
     for rec in frame.tail(120).to_dict("records"):
         bar = {k:number(rec.get(k)) for k in fields}
+        if any(bar[k] is None for k in ("open", "high", "low", "close")):
+            continue                   # 缺價的 K 棒不畫；當成 0 會把整張圖壓扁
         bar.update(date=str(rec["date"]),volume=number(rec.get("volume_lots",rec.get("volume"))))
         rows.append(bar)
     dates = {row["date"]:i for i,row in enumerate(rows)}
@@ -154,11 +157,14 @@ def payload(frame, wave, note, *, name, symbol, status="", price=None, pct=None,
 def render(frame, wave, note, key, **metadata):
     if frame is None or len(frame)<2:
         return False
-    _component("chart")(data=payload(frame, wave, note, **metadata), key=key)
+    data = payload(frame, wave, note, **metadata)
+    if not data["bars"]:
+        return False
+    _component("chart")(data=data, key=key)
     return True
 
 
-def technical(bars, series, dark=False):
+def technical(bars, series, dark=False, symbol=""):
     """Keep the indicator module's own series (including its full warm-up period)."""
     if not bars:
         return
@@ -168,7 +174,8 @@ def technical(bars, series, dark=False):
             ("k","k"),("d","d"),("adx","adx"),("mfi","mfi"),("obv","obv"),("cci","cci"),("vol20","vol20")):
         if source in series:
             frame[target] = series[source]
-    frame["ma5"] = frame.close.rolling(5).mean()
+    # 呼叫端先用完整日線算好再裁切；只給裁切後的日線時，前 4 根會沒有 5 日線
+    frame["ma5"] = series.get("ma5") or frame.close.rolling(5).mean()
     frame["volume_lots"] = frame.volume / 1000
     for k in ("obv","vol20"):
         if k in frame:
@@ -176,5 +183,5 @@ def technical(bars, series, dark=False):
     spread = frame.high-frame.low
     frame["flow"] = ((2*frame.close-frame.low-frame.high)/spread.where(spread>0)*frame.volume_lots).where(spread>0,0.)
     with st.expander("逐日解讀 · 點選 K 棒查看十項技術指標", expanded=True):
-        render(frame,None,"日線分析", "tech_readout", name="技術解讀", symbol="", mode="technical", dark=dark)
+        render(frame,None,"日線分析", f"tech_readout_{symbol}", name="技術解讀", symbol=symbol, mode="technical", dark=dark)
 

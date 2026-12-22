@@ -1,4 +1,5 @@
 export default function({parentElement:root,data:d}){
+ if(!d||!Array.isArray(d.bars)||!d.bars.length)return;
  const bars=d.bars,N=bars.length,last=N-1, pivots=d.pivots;
  const esc=x=>String(x??'').replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]));
  const formatters=new Map();
@@ -24,6 +25,7 @@ export default function({parentElement:root,data:d}){
  const focusKey=focused&&[...previous.querySelectorAll('button,select,.plot')].indexOf(focused);
  const K=d.kbar&&d.kbar.ok?d.kbar:null;
  const s=same?old:{symbol:d.symbol,init:d.mode,mode:d.mode==='technical'?'candle':d.mode,count:d.mode==='wave'?120:60,metric:'volume',date:null,guide:K?'kbar':null,kb:true};
+ if(s.guide==='kbar'&&!K)s.guide=null;   // 沒有 K 棒解讀時不可沿用上一次的展開狀態
  root.__desk=s;
  const choice=bars.findIndex(b=>b.date===s.date);
  let selected=choice<0?last:choice;

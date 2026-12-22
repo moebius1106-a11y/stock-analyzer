@@ -37,9 +37,9 @@ def _align_release():
     with _release_lock():
         for name in ("desk_ui.external_score", "desk_ui.daily_levels", "desk_ui.verdict", "desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report",
                      "gemini_client", "taiex_19modules", "ai_research_agents", "tradermonty_suite",
-                     "next_day_forecast", "chip_views"):
+                     "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r123":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r124":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 

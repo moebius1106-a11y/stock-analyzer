@@ -82,10 +82,7 @@ _policy = _load_policy()
 RESTRICTED_CODES = set(_policy.PERMANENT_BAN)
 ISOLATED_CODES = set(_policy.BLOCKED_CODES)
 
-INDUSTRY_WEIGHTS = {
-    "半導體/電子/科技": {"^SOX": 0.45, "^IXIC": 0.30, "TSM": 0.25},
-    "一般產業": {"^GSPC": 0.50, "^DJI": 0.30, "^IXIC": 0.20},
-}
+REFRESH_REVISION = "11120-r124"
 
 
 # ============================================================================
@@ -93,8 +90,8 @@ INDUSTRY_WEIGHTS = {
 # ============================================================================
 
 INDICATOR_BASIS_NOTE = (
-    "📐 指標參數：RSI(14，Wilder 平滑)、MACD(12, 26, 9；表內為柱狀 OSC＝DIF－DEA)、KD(9, 3, 3) 簡單平均、CCI(14)、"
-    "均線 5／20／60 日、ATR(14，Wilder)｜價格基準：yfinance 未還原權息日 K（不含盤中即時價）"
+    "📐 指標參數：RSI(14，Wilder 平滑)、MACD(12, 26, 9；表內為 DIF 與訊號線 DEA)、KD(9, 3, 3) 簡單平均、CCI(14)、"
+    "均線 20／60 日（葛蘭碧另用 200 日）、ATR(14，Wilder)｜價格基準：yfinance 未還原權息日 K（不含盤中即時價）"
 )
 
 
@@ -142,7 +139,7 @@ def _wilder(vals: list[float], n: int, start: int = 0) -> list[float | None]:
 
 def _clean_code(ticker: str) -> str:
     value = str(ticker or "").strip().upper()
-    match = re.fullmatch(r"([0-9]{4,6}[A-Z]?)(?:[.]TWO?)?", value)
+    match = re.fullmatch(r"([0-9]{4}[A-Z][0-9]|[0-9]{4,6}[A-Z]?)(?:[.]TWO?)?", value)
     return match.group(1) if match else ""
 
 
@@ -547,20 +544,28 @@ def evaluate_granville_8(series: dict[str, list[Any]], ma_key: str, bias_pct: fl
 
 
 def _t86_last_days(end_iso: str, n: int = 5) -> dict:
-    """近 n 個交易日證交所三大法人日報（唯讀；任一日取不到就回空，避免缺日造成假連續）。"""
+    """近 n 個交易日證交所三大法人日報（唯讀）。
+
+    只有「最新一天還沒公布」才往前移一天；其他日子取不到就丟例外，不快取失敗、也不用缺日湊連續天數。"""
     import chip_research as cr
-    from datetime import date as _date
+    days = cr.market_days(date.fromisoformat(end_iso), n + 1)
     out = {}
-    for d in cr.market_days(_date.fromisoformat(end_iso), n):
-        try:
-            out[d] = cr.fetch(d, "T86")
-        except Exception:
-            return {}
+    try:
+        out[days[0]] = cr.fetch(days[0], "T86")
+    except Exception:
+        if days[0] != cr.taipei_today():
+            raise
+    if not out.get(days[0]):
+        out = {}
+    for d in (days[1:n] if out else days[1:]):
+        out[d] = cr.fetch(d, "T86")
+        if not out[d]:
+            raise ValueError("T86 缺日")
     return out
 
 
 if st is not None:
-    _t86_last_days = st.cache_data(ttl=3600, show_spinner=False)(_t86_last_days)
+    _t86_last_days = st.cache_data(ttl=900, show_spinner=False)(_t86_last_days)
 
 
 def enrich_timing_with_public_data(timing: dict, code: str) -> dict:
@@ -570,21 +575,28 @@ def enrich_timing_with_public_data(timing: dict, code: str) -> dict:
     try:
         from desk_ui import reader as _rd
         rev = _rd._dataset("revenue").get(code, {})
-        yoy = _rd.summarize(rev, {}, {})["yoy"] if rev else None
+        summ = _rd.summarize(rev, {}, {}) if rev else {}
+        yoy, month = summ.get("yoy"), summ.get("month") or ""
+        total = _rd.number(rev.get("累計營業收入-前期比較增減(%)")) if rev else None
     except Exception:
-        yoy = None
+        yoy, month, total = None, "", None
     if yoy is not None:
         for grp, name, hit in (("entry", "營收年增成長", yoy > 0), ("exit", "營收年增衰退", yoy < 0)):
             for r in timing.get(grp, []):
                 if r["name"] == name:
-                    r.update(triggered=bool(hit), note=f"最新月營收年增 {yoy:+.2f}%（上市公司月營收公告）")
+                    r.update(triggered=bool(hit), note=f"{month + ' ' if month else '最新'}月營收年增 {yoy:+.2f}%"
+                             + (f"，今年累計 {total:+.2f}%" if total is not None else "")
+                             + "（上市公司月營收公告；來源只有最近一個月，連續月數 ★待核對）")
     try:
-        today = cr.taipei_today()
-        series = _t86_last_days(today.isoformat(), 5)
-        if not series or code not in next(iter(series.values()), {}):
-            series = _t86_last_days((today - timedelta(days=1)).isoformat(), 5)
-        rows, agg = cr.institution_series(series, code) if series else ([], [])
-        streak = next((a["連續同向筆數"] for a in agg if a["類別"] == "三大法人"), None)
+        # 上櫃股不在證交所日報裡，不必查
+        series = {} if timing.get("otc") else _t86_last_days(cr.taipei_today().isoformat(), 5)
+        if not any(code in day for day in series.values()):
+            streak = None
+        elif code not in series[max(series)]:
+            streak = 0      # 當天日報已公布但沒有這檔：法人沒有買賣，連續中斷，不可回頭用昨天的
+        else:
+            _, agg = cr.institution_series(series, code)
+            streak = next((a["連續同向筆數"] for a in agg if a["類別"] == "三大法人"), None)
     except Exception:
         streak = None
     if streak is not None:
@@ -696,6 +708,8 @@ def compute_risk_plan(close_price: float, atr_val: float | None, total_capital: 
     stop_8 = round(close_price * 0.92, 2)
     tp_16 = round(close_price * 1.16, 2)
     atr_stop = round(close_price - 2.0 * atr_val, 2) if (atr_val is not None and atr_val > 0) else None
+    if atr_stop is not None and atr_stop <= 0:
+        atr_stop = None     # 波動大於股價一半時算出負價，標待核對
     std_alloc = max(0.0, float(total_capital)) * 0.10
     pos_amount = round(std_alloc * (suggested_pos_pct / 100.0))
     return {
@@ -800,9 +814,12 @@ def _twse_valuation_table(day_iso: str) -> tuple[str, dict]:
     import requests
     d = date.fromisoformat(day_iso)
     for dd in ms._recent_tw_trading_dates(3, d):
-        r = requests.get(f"{ms.TWSE_BWIBBU_URL}&selectType=ALL&date={dd}", timeout=(2.5, 5), headers=ms._HTTP_HEADERS)
-        r.raise_for_status()
-        got, table = ms.parse_twse_bwibbu_payload(r.json())
+        try:
+            r = requests.get(f"{ms.TWSE_BWIBBU_URL}&selectType=ALL&date={dd}", timeout=(2.5, 5), headers=ms._HTTP_HEADERS)
+            r.raise_for_status()
+            got, table = ms.parse_twse_bwibbu_payload(r.json())
+        except Exception:
+            continue        # 單日逾時不放棄，繼續找前一個交易日
         if table and got == date.fromisoformat(dd).isoformat():
             return got, table
     raise ValueError("BWIBBU_d unavailable")
@@ -816,6 +833,8 @@ def official_valuation(val: dict, code: str, close: float | None) -> dict:
     """R11.9：上市公司的本益比、股價淨值比、殖利率以證交所公告為準（與外部站同來源），並記錄資料日期。
     取不到（上櫃、ETF、連線失敗）才沿用 Yahoo，來源照實標示。"""
     out = dict(val, source="Yahoo Finance", val_day="")
+    if str(val.get("sym", "")).endswith(".TWO"):
+        return out          # 上櫃股不在證交所日報裡
     try:
         day, table = _twse_valuation_table(str(val.get("bar_day", "")))
         row = table.get(code) or {}
@@ -824,7 +843,7 @@ def official_valuation(val: dict, code: str, close: float | None) -> dict:
         return out
     if not any(x is not None for x in (pe, pb, dy)):
         return out
-    out.update(pe=pe, pb=pb, yield_pct=dy, source="證交所公告", val_day=day)
+    out.update(pe=pe, pb=pb, yield_pct=dy, source="證交所公告", val_day=day, div_year=row.get("div_year", ""))
     # 每股淨值由官方股價淨值比回推時，收盤價必須是同一天，否則標待核對
     same = close and pb and pb > 0 and day == str(val.get("bar_day", ""))
     out["bps"] = round(close / pb, 2) if same else None
@@ -837,6 +856,8 @@ def timing_summary(entry: list, exit_r: list) -> str:
     x = [r["name"] for r in exit_r if r["triggered"]]
     if e and x:
         return "同時出現進場與出場訊號，方向矛盾，建議觀望或降低部位，等待方向明確再行動。"
+    if x == ["營收年增衰退"]:
+        return "價量尚未出現出場訊號；目前成立的只有營收年增衰退，不能單獨作為出場依據，以上方最終判斷與主防守價為準。"
     if x:
         return "出現出場訊號，建議考慮減碼、停損或停利，不宜貿然加碼。"
     if any(n in ("均線突破＋爆量", "回檔支撐反彈") for n in e):
@@ -860,7 +881,7 @@ def _recent_closes(frame, n):
 def _fetch_stock_ohlcv_and_valuation(code: str) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
     if yf is None or pd is None:
         return [], {}, "未安裝 yfinance/pandas"
-    if code in RESTRICTED_CODES or code in _policy.BLOCKED_CODES or code in _policy.CONVERTIBLE:
+    if code in RESTRICTED_CODES or code in _policy.CONVERTIBLE:   # 已下市仍抓歷史圖表，訊號由畫面暫停
         return [], {}, ""
     for suffix in ((".TWO", ".TW") if code in {"3324", "8042"} else (".TW", ".TWO")):
         sym = f"{code}{suffix}"
@@ -936,6 +957,20 @@ def _fetch_overnight_and_vix(industry: str, use_overnight: bool, use_vix: bool) 
     return overnight, vix
 
 
+def _us_index_details(industry: str) -> list[str]:
+    """美股三大指數明細（已收盤交易日），供中文判斷說明引用。"""
+    from desk_ui import external_score as xs
+    out = []
+    for sym in xs.US_WEIGHTS.get(industry, xs.US_WEIGHTS["半導體/電子/科技"]):
+        try:
+            h = completed_us_frame(yf.Ticker(sym).history(period="6mo", interval="1d", auto_adjust=False))
+            closes = _recent_closes(h.dropna(subset=["Close"]), 60)
+        except Exception:
+            closes = None
+        out.append(xs.index_text(xs.INDEX_NAMES[sym], xs.index_detail(closes or [])))
+    return out
+
+
 def data_age_days(last_date: str, today: date | None = None) -> int | None:
     """V11.8：最後一根 K 棒距今幾天（台北日期）；格式錯誤回傳 None."""
     try:
@@ -987,21 +1022,23 @@ def is_date_stale(last_date: str, today: date | None = None) -> tuple[bool, int 
 if st is not None and hasattr(st, "cache_data"):
     _fetch_stock_cached = st.cache_data(ttl=300, show_spinner=False)(_fetch_stock_ohlcv_and_valuation)
     _fetch_overnight_cached = st.cache_data(ttl=300, show_spinner=False)(_fetch_overnight_and_vix)
+    _us_details_cached = st.cache_data(ttl=300, show_spinner=False)(_us_index_details)
 else:  # pragma: no cover
     _fetch_stock_cached = _fetch_stock_ohlcv_and_valuation
     _fetch_overnight_cached = _fetch_overnight_and_vix
+    _us_details_cached = _us_index_details
 
 
 # ============================================================================
 # 3. Plotly Multi-Pane Renderer & Streamlit Mode Entry
 # ============================================================================
 
-def _render_plotly_chart(bars: list[dict[str, Any]], series: dict[str, list[Any]], opts: dict[str, bool], dark: bool) -> None:
+def _render_plotly_chart(bars: list[dict[str, Any]], series: dict[str, list[Any]], opts: dict[str, bool], dark: bool, code: str = "") -> None:
     if go is None or make_subplots is None:
         st.warning("尚未安裝 Plotly，無法繪製互動 K 線圖。")
         return
     from desk_ui import technical
-    technical(bars, series, dark)
+    technical(bars, series, dark, symbol=code)
     dates = [b["date"] for b in bars]
     sub_keys = [k for k in ("VOLUME", "MACD", "RSI", "KD", "ATR") if opts.get(k)]
     n_rows = 1 + len(sub_keys)
@@ -1058,9 +1095,10 @@ def _render_plotly_chart(bars: list[dict[str, Any]], series: dict[str, list[Any]
 
 
 def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -> None:
-    """渲染 V11.8.3 深度個股技術分析與風險決策輔助面板（模組 44）."""
+    """渲染深度個股技術分析與風險決策輔助面板（模組 44）."""
+    from desk_ui import external_score as xs
     dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
-    st.markdown("### 🔬 深度個股技術分析 × 葛蘭碧八大法則（V11.8.3 模組 44）")
+    st.markdown("### 🔬 深度個股技術分析 × 葛蘭碧八大法則（V11.8 模組 44，R12 公式）")
     st.caption("⚠️ 本系統僅提供技術面與市場風險輔助分析，所有內容皆由固定規則計算產生，不構成投資建議，亦不保證獲利；嚴守不做空、不放空、不當沖、零槓桿原則。")
 
     with st.form("v117_stock_analysis_form"):
@@ -1068,7 +1106,7 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
         with c1:
             raw_code = st.text_input("台股股票代號", value="2330", placeholder="例如 2330", key="v117_code")
         with c2:
-            industry = st.selectbox("產業別（美股權重模板）", list(INDUSTRY_WEIGHTS.keys()), key="v117_ind")
+            industry = st.selectbox("產業別（美股權重模板）", list(xs.US_WEIGHTS), key="v117_ind")
         c3, c4 = st.columns(2)
         with c3:
             use_overnight = st.checkbox("納入美股隔夜市場分數", value=True, key="v117_use_ov")
@@ -1114,15 +1152,15 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
         return
 
     # R12：評分、葛蘭碧、結論全部採外部風險站公式；日 K 只取最近 400 個日曆天
-    from desk_ui import external_score as xs
     bars = xs.window(bars)
     series = compute_series(bars)
     ind = xs.indicators(bars, series)
+    # 圖表與表格同一套算法：KD、CCI 用外部站口徑；OBV 從區間第一根的成交量起算；5 日線先算完再裁切
+    series.update(xs.kd_cci(bars), ma5=_sma(series["close"], 5), obv=[None if o is None else o + series["volume"][0] for o in series["obv"]])
     if ind is None:
         st.warning(f"`{code}` 只有 {len(bars)} 根日 K，不足以計算季線與十大指標（★待核對），僅顯示歷史圖表。")
-        _render_plotly_chart(bars[-120:], {k: v[-120:] for k, v in series.items()}, chart_opts, dark=dark)
+        _render_plotly_chart(bars[-120:], {k: v[-120:] for k, v in series.items()}, chart_opts, dark=dark, code=code)
         return
-    series.update(xs.kd_cci(bars))
     tech_score, cats = xs.technical_score(ind)
     clash = xs.conflicts(ind)
     failed = xs.buy_filter(ind, cats, series, overnight_score if use_overnight else None)
@@ -1137,7 +1175,7 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
         vix_txt = f"{vix_info['label']}（{vix_info['close']:.2f}）"
     else:
         vix_txt = f"{float(vix):.1f}"
-    icon = "🟢" if res["final"] >= 35 and pos_pct else "🔴" if res["final"] <= -35 or "風險過高" in res["label"] else "⚪"
+    icon = ":red[▲]" if res["final"] >= 35 and pos_pct else ":green[▼]" if res["final"] <= -35 else "⏸️" if "風險過高" in res["label"] else "⚪"   # 台股慣例：紅偏多、綠偏空
     dec = {"final_score": res["final"], "vix_status": vix_txt, "suggested_pos_pct": pos_pct,
            "badge": f"{icon} {res['label']}",
            "banner": f"{icon} {res['label']}" + ("（不建議買進，也不做空）" if res["final"] <= -35 else "")}
@@ -1179,13 +1217,15 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
 
     # 中文判斷說明
     ups, downs = ([f"{xs.NAMES[k]}（{v['value']}）" for k, v in ind.items() if v["score"] * sign > 0] for sign in (1, -1))
-    vix_more = (f"（一年百分位 {vix_info['percentile']:.0f}%，買進門檻 {vix_info['threshold']} 分、"
-                f"建議部位上限 {vix_info['ratio'] * 100:.0f}%）" if vix_info else "")
+    vix_note = xs.position_cap(vix_info)[1]      # 與 decide() 同一來源，不會寫出公式給不到的部位
+    vix_more = f"：{vix_note}" if vix_note else ""
+    us_lines = "".join(f"  - {t}\n" for t in _us_details_cached(industry)) if use_overnight else ""
     st.markdown("#### 📝 中文判斷說明")
     st.markdown(
         f"- **綜合分數**：最終方向分數 `{dec['final_score']:+.1f}`（個股技術 `{tech_score:+.1f}`；VIX `{dec['vix_status']}`{vix_more}）。\n"
         f"- **偏多指標**：{'、'.join(ups) or '無'}\n- **偏空指標**：{'、'.join(downs) or '無'}\n"
         f"- **買進條件檢查**：{'；'.join(failed) if failed else '通過'}\n"
+        + (f"- **美股隔夜**（{industry}權重，已收盤資料）：\n{us_lines}" if us_lines else "")
         + (f"- **最終判斷**：{dec['badge']}（僅供檢視，不提供部位建議）。" if paused
            else f"- **公式判斷**：{dec['badge']}，公式部位為標準部位的 `{dec['suggested_pos_pct']}%`（未通過回測，不建議照著進出）。")
     )
@@ -1202,24 +1242,26 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     st.caption(INDICATOR_BASIS_NOTE + f"｜計算基準日：{bars[-1]['date']}")
 
     # 估值指標 5 卡
-    val = official_valuation(dict(val, bar_day=bars[-1]["date"]), code, close_now)
+    val = official_valuation(dict(val, bar_day=bars[-1]["date"], sym=sym_used), code, close_now)
     st.markdown("#### 💰 估值指標")
     vc = st.columns(5)
-    vc[0].metric("本益比", _fmt_num(val.get("pe"), 2))
+    loss = val.get("pe") is None and isinstance(val.get("eps_ttm"), (int, float)) and val["eps_ttm"] < 0
+    vc[0].metric("本益比", "虧損不適用" if loss else _fmt_num(val.get("pe"), 2))
     vc[1].metric("股價淨值比", _fmt_num(val.get("pb"), 2))
     vc[2].metric("每股淨值", _fmt_num(val.get("bps"), 2))
     vc[3].metric("殖利率", f"{val['yield_pct']:.2f}%" if val.get("yield_pct") is not None else "★待核對")
     vc[4].metric("近四季 EPS（TTM）", _fmt_num(val.get("eps_ttm"), 2))
-    st.caption(f"本益比、股價淨值比、殖利率：{val['source']}" + (f"（資料日 {val['val_day']}）" if val["val_day"] else "")
-               + ("；每股淨值由收盤價 ÷ 股價淨值比回推" if val["val_day"] else "")
+    st.caption(f"本益比、股價淨值比、殖利率：{val['source']}" + (f"（資料日 {val['val_day']}" + (f"，股利年度 {val['div_year']}" if val.get("div_year") else "") + "）" if val["val_day"] else "")
+               + ("" if not val["val_day"] else "；每股淨值由收盤價 ÷ 股價淨值比回推" if val.get("bps") is not None
+                  else "；公告日與收盤日不同，每股淨值暫不回推")
                + "。近四季 EPS：Yahoo Finance，為最近四季合計；外部站顯示的是當年度累計到該季的 EPS，兩者定義不同。")
 
     if paused:
         st.caption("僅顯示歷史圖表，暫停進出場規則、風險金額試算與葛蘭碧訊號。")
-        _render_plotly_chart(bars[-120:], {k: v[-120:] for k, v in series.items()}, chart_opts, dark=dark)
+        _render_plotly_chart(bars[-120:], {k: v[-120:] for k, v in series.items()}, chart_opts, dark=dark, code=code)
         return
 
-    timing = enrich_timing_with_public_data(xs.entry_exit(series), code)
+    timing = enrich_timing_with_public_data(dict(xs.entry_exit(series), otc=str(sym_used).endswith(".TWO")), code)
     # 進出場時機建議
     st.markdown("#### 🎯 進出場時機建議（價量技術面）")
     st.caption(timing["summary"])
@@ -1229,11 +1271,11 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     with ec1:
         st.markdown("**進場時機（4 項規則）**")
         for r in timing["entry"]:
-            st.markdown(f"{'🟢' if r['triggered'] else '⚪'} **{r['name']}**{'（已觸發）' if r['triggered'] else ''} — {r['note']}")
+            st.markdown(f"{':red[▲]' if r['triggered'] else '⚪'} **{r['name']}**{'（已觸發）' if r['triggered'] else ''} — {r['note']}")
     with ec2:
         st.markdown("**出場時機（3 項規則）**")
         for r in timing["exit"]:
-            st.markdown(f"{'🔴' if r['triggered'] else '⚪'} **{r['name']}**{'（已觸發）' if r['triggered'] else ''} — {r['note']}")
+            st.markdown(f"{':green[▼]' if r['triggered'] else '⚪'} **{r['name']}**{'（已觸發）' if r['triggered'] else ''} — {r['note']}")
 
     # 風險管理停損停利試算
     st.markdown("#### 🛡️ 風險管理建議（停損停利試算）")
@@ -1268,15 +1310,19 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
                        "出現賣出訊號：" + "、".join(xs.RULES[k] for k in sells) + "。" if sells else
                        "目前未觸發任何買進或賣出訊號。")
             st.caption(f"收盤 {close_now:,.2f}、均線 {g['ma']:,.2f}（乖離 {g['bias']:+.2f}%），均線近 5 日"
-                       f"{'上升' if g['slope'] > 0 else '下降' if g['slope'] < 0 else '持平'}，量為 20 日均量 {g['vol_ratio']:.2f} 倍")
+                       f"{'上升' if g['slope'] > 0 else '下降' if g['slope'] < 0 else '持平'}，"
+                       + (f"量為 20 日均量 {g['vol_ratio']:.2f} 倍" if g["vol_ratio"] is not None else "量能 ★待核對"))
             gb1, gb2 = st.columns(2)
-            for col, title, mark, ks in ((gb1, "買進訊號（規則 1–4）", "🟢", range(1, 5)), (gb2, "賣出訊號（規則 5–8）", "🔴", range(5, 9))):
+            for col, title, mark, ks in ((gb1, "買進訊號（規則 1–4）", ":red[▲]", range(1, 5)), (gb2, "賣出訊號（規則 5–8）", ":green[▼]", range(5, 9))):
                 with col:
                     st.markdown(f"**{title}**")
                     for k in ks:
                         name = f"規則{k}｜{xs.RULES[k]}"
-                        st.markdown(f"{mark} **{name}**（已觸發）" if k in hits else f"⚪ {name}")
+                        badge = " :blue-badge[量能確認]" if k in g["volume_ok"] else ""
+                        st.markdown(f"{mark} **{name}**（已觸發）{badge}" if k in hits else f"⚪ {name}")
+                        st.caption(g["notes"][k])
+            st.caption(f"「量能確認」：規則 1、5 需量達 20 日均量 {xs.VOLUME_UP} 倍；規則 2、6 需低於均量。外部站沒有公開門檻，此為本站推估，不影響是否觸發。")
 
     # K 線與技術圖表
     st.markdown("#### 📈 K 線與技術圖表")
-    _render_plotly_chart(bars[-120:], {k: v[-120:] for k, v in series.items()}, chart_opts, dark=dark)
+    _render_plotly_chart(bars[-120:], {k: v[-120:] for k, v in series.items()}, chart_opts, dark=dark, code=code)

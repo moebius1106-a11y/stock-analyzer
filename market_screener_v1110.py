@@ -24,6 +24,7 @@ try:
 except Exception:
     _BASE_RESTRICTED = frozenset({"3443", "3037", "3374", "5274", "2314", "76101"})
 
+REFRESH_REVISION = "11120-r124"
 RESTRICTED_CODES: frozenset[str] = frozenset(str(c).strip().upper() for c in _BASE_RESTRICTED)
 
 TWSE_ETF_DIV_URL = "https://www.twse.com.tw/rwd/zh/ETF/etfDiv?response=json"
@@ -517,6 +518,11 @@ def render_etf_dividend_calendar_section(
 # ==============================================================================
 # 3. 模組 47：全市場上市條件選股器（TWSE BWIBBU_d ＋ T86 外資連買）
 # ==============================================================================
+def _positive(raw: Any) -> float | None:
+    value = _safe_float(raw)
+    return value if value is not None and value > 0 else None
+
+
 def parse_twse_bwibbu_payload(payload: Any) -> tuple[str, dict[str, dict[str, Any]]]:
     """Parse TWSE BWIBBU_d (PE, Dividend Yield %, PBR) daily market table."""
     fields, data, data_date = _extract_table_fields_data(payload)
@@ -527,6 +533,7 @@ def parse_twse_bwibbu_payload(payload: Any) -> tuple[str, dict[str, dict[str, An
     i_yield = _find_col(fields, ("殖利率",))
     i_pe = _find_col(fields, ("本益比",))
     i_pbr = _find_col(fields, ("股價淨值比",))
+    i_div = _find_col(fields, ("股利年度",))
     if i_code is None:
         return data_date, {}
 
@@ -542,8 +549,10 @@ def parse_twse_bwibbu_payload(payload: Any) -> tuple[str, dict[str, dict[str, An
             "code": code,
             "name": name,
             "yield_pct": _safe_float(row[i_yield]) if (i_yield is not None and i_yield < len(row)) else None,
-            "pe": _safe_float(row[i_pe]) if (i_pe is not None and i_pe < len(row)) else None,
-            "pbr": _safe_float(row[i_pbr]) if (i_pbr is not None and i_pbr < len(row)) else None,
+            # 虧損公司的本益比公告為「-」或 0，都不是真的 0 倍
+            "pe": _positive(row[i_pe]) if (i_pe is not None and i_pe < len(row)) else None,
+            "pbr": _positive(row[i_pbr]) if (i_pbr is not None and i_pbr < len(row)) else None,
+            "div_year": str(row[i_div]).strip() if (i_div is not None and i_div < len(row)) else "",
         }
     return data_date, out
 
