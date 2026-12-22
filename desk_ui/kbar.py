@@ -14,7 +14,7 @@ from __future__ import annotations
 import datetime as _dt
 import math
 
-REFRESH_REVISION = "11120-r118"
+REFRESH_REVISION = "11120-r119"
 
 BULL, BEAR, NEUTRAL = "bull", "bear", "neutral"
 

@@ -594,14 +594,7 @@ def enrich_timing_with_public_data(timing: dict, code: str) -> dict:
                          note=(f"三大法人連續買超 {streak} 日" if streak > 0 else
                                f"三大法人連續賣超 {-streak} 日" if streak < 0 else "最近一日三大法人無買賣超")
                               + "（證交所 T86，門檻連續 3 日）")
-    e_cnt = sum(1 for r in timing.get("entry", []) if r["triggered"])
-    x_cnt = sum(1 for r in timing.get("exit", []) if r["triggered"])
-    if e_cnt and x_cnt:
-        timing["summary"] = "同時出現進場與出場訊號，方向矛盾，建議觀望或降低部位，等待方向明確再行動。"
-    elif x_cnt:
-        timing["summary"] = "出現出場訊號，建議考慮減碼、停損或停利，不宜貿然加碼。"
-    elif e_cnt:
-        timing["summary"] = "價量出現進場參考訊號，仍須搭配大盤風控、VIX 濾網與部位上限分批評估。"
+    timing["summary"] = timing_summary(timing.get("entry", []), timing.get("exit", []))
     return timing
 
 
@@ -789,6 +782,70 @@ def checked_daily_frame(frame):
         return None
 
 
+def completed_us_frame(frame, now=None):
+    """R11.9：只留已收盤的美股交易日。VIX 有延長交易時段，台灣傍晚起 Yahoo 會多一根「今天」未完成的 K 棒，
+    若當成收盤，會和外部站、首頁顯示的 VIX 收盤不同。美東 16:20 前剔除當日。"""
+    if frame is None or not len(frame):
+        return frame
+    from zoneinfo import ZoneInfo
+    ny = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo("America/New_York"))
+    cut = ny.date() if (ny.hour, ny.minute) < (16, 20) else ny.date() + timedelta(days=1)
+    return frame[[i.date() < cut for i in frame.index]]
+
+
+def _twse_valuation_table(day_iso: str) -> tuple[str, dict]:
+    """證交所個股本益比／淨值比／殖利率日報：先讀 day_iso，當天未公布才往前找 1–2 個交易日。
+    OpenAPI 的 BWIBBU_ALL 會晚一天，不使用。全部失敗時丟出例外，避免把空結果存進快取。"""
+    import market_screener_v1110 as ms
+    import requests
+    d = date.fromisoformat(day_iso)
+    for dd in ms._recent_tw_trading_dates(3, d):
+        r = requests.get(f"{ms.TWSE_BWIBBU_URL}&selectType=ALL&date={dd}", timeout=(2.5, 5), headers=ms._HTTP_HEADERS)
+        r.raise_for_status()
+        got, table = ms.parse_twse_bwibbu_payload(r.json())
+        if table and got == date.fromisoformat(dd).isoformat():
+            return got, table
+    raise ValueError("BWIBBU_d unavailable")
+
+
+if st is not None:
+    _twse_valuation_table = st.cache_data(ttl=900, show_spinner=False)(_twse_valuation_table)
+
+
+def official_valuation(val: dict, code: str, close: float | None) -> dict:
+    """R11.9：上市公司的本益比、股價淨值比、殖利率以證交所公告為準（與外部站同來源），並記錄資料日期。
+    取不到（上櫃、ETF、連線失敗）才沿用 Yahoo，來源照實標示。"""
+    out = dict(val, source="Yahoo Finance", val_day="")
+    try:
+        day, table = _twse_valuation_table(str(val.get("bar_day", "")))
+        row = table.get(code) or {}
+        pe, pb, dy = row.get("pe"), row.get("pbr"), row.get("yield_pct")
+    except Exception:
+        return out
+    if not any(x is not None for x in (pe, pb, dy)):
+        return out
+    out.update(pe=pe, pb=pb, yield_pct=dy, source="證交所公告", val_day=day)
+    # 每股淨值由官方股價淨值比回推時，收盤價必須是同一天，否則標待核對
+    same = close and pb and pb > 0 and day == str(val.get("bar_day", ""))
+    out["bps"] = round(close / pb, 2) if same else None
+    return out
+
+
+def timing_summary(entry: list, exit_r: list) -> str:
+    """進出場摘要；只有基本面（營收、法人）成立時，不寫成「價量出現進場訊號」。"""
+    e = [r["name"] for r in entry if r["triggered"]]
+    x = [r["name"] for r in exit_r if r["triggered"]]
+    if e and x:
+        return "同時出現進場與出場訊號，方向矛盾，建議觀望或降低部位，等待方向明確再行動。"
+    if x:
+        return "出現出場訊號，建議考慮減碼、停損或停利，不宜貿然加碼。"
+    if any(n in ("均線突破＋爆量", "回檔支撐反彈") for n in e):
+        return "價量出現進場參考訊號，仍須搭配大盤風控、VIX 濾網與部位上限分批評估。"
+    if e:
+        return "價量尚未出現進場訊號；目前成立的只有" + "、".join(e) + "，不能單獨作為進場依據，以上方最終判斷為準。"
+    return "目前未觸發明確價量進出場規則，建議維持紀律觀察。"
+
+
 def _recent_closes(frame, n):
     if frame is None or len(frame) < n:
         return None
@@ -867,7 +924,7 @@ def _fetch_overnight_and_vix(industry: str, use_overnight: bool, use_vix: bool) 
         weighted_ret, w_sum = 0.0, 0.0
         for sym, w in weights.items():
             try:
-                h = yf.Ticker(sym).history(period="5d", interval="1d")
+                h = completed_us_frame(yf.Ticker(sym).history(period="10d", interval="1d"))
                 if (closes := _recent_closes(h, 2)):
                     c1, c0 = closes
                     if c1 > 0:
@@ -881,7 +938,7 @@ def _fetch_overnight_and_vix(industry: str, use_overnight: bool, use_vix: bool) 
     vix_level = None
     if use_vix:
         try:
-            vh = yf.Ticker("^VIX").history(period="5d", interval="1d")
+            vh = completed_us_frame(yf.Ticker("^VIX").history(period="10d", interval="1d"))
             if (closes := _recent_closes(vh, 1)):
                 vix_level = round(closes[0], 2)
         except Exception:
@@ -1103,6 +1160,8 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
 
     # 中文判斷說明
     risks = [f"{r['指標']} 呈「{r['方向']}」（{r['目前數值']}）" for r in ind_rows if r["方向"] == "偏空"][:4]
+    st.caption("ℹ️ 本頁和外部風險站的日 K 與技術指標相同，但評分公式不同（技術／隔夜權重：本頁 75%／25%，外部站 80%／20%；"
+               "指標配分、隔夜分數與 VIX 分級也不同），所以分數與結論可能不一樣，不能直接比大小。VIX 與美股隔夜以最近一個已收盤交易日計算。")
     st.markdown("#### 📝 中文判斷說明")
     st.markdown(
         f"- **綜合分數**：最終方向分數 `{dec['final_score']:+.1f}`（個股技術 `{tech_score:+.1f}`；VIX `{dec['vix_status']}`）。\n"
@@ -1120,6 +1179,7 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     st.caption(INDICATOR_BASIS_NOTE + f"｜計算基準日：{bars[-1]['date']}")
 
     # 估值指標 5 卡
+    val = official_valuation(dict(val, bar_day=bars[-1]["date"]), code, close_now)
     st.markdown("#### 💰 估值指標")
     vc = st.columns(5)
     vc[0].metric("本益比", _fmt_num(val.get("pe"), 2))
@@ -1127,6 +1187,9 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     vc[2].metric("每股淨值", _fmt_num(val.get("bps"), 2))
     vc[3].metric("殖利率", f"{val['yield_pct']:.2f}%" if val.get("yield_pct") is not None else "★待核對")
     vc[4].metric("近四季 EPS（TTM）", _fmt_num(val.get("eps_ttm"), 2))
+    st.caption(f"本益比、股價淨值比、殖利率：{val['source']}" + (f"（資料日 {val['val_day']}）" if val["val_day"] else "")
+               + ("；每股淨值由收盤價 ÷ 股價淨值比回推" if val["val_day"] else "")
+               + "。近四季 EPS：Yahoo Finance，為最近四季合計；外部站顯示的是當年度累計到該季的 EPS，兩者定義不同。")
 
     if paused:
         st.caption("僅顯示歷史圖表，暫停進出場規則、風險金額試算與葛蘭碧訊號。")
