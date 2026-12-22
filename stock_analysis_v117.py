@@ -1159,7 +1159,7 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
         reason = "已下市，僅保留歷史紀錄" if code in ISOLATED_CODES else "啟用的 VIX 濾網缺少有效資料"
         dec = dict(dec, suggested_pos_pct=0, badge="暫停判讀",
                    banner=f"⏸️ {reason}，暫停方向與部位建議（★待核對）")
-    st.info(f"**{dec['banner']}** ｜ `{disp_name}（{code}）` ｜ 資料日期：`{bars[-1]['date']}`")
+    st.info(f"外部站公式：**{dec['banner']}**（未通過回測，不是買賣訊號） ｜ `{disp_name}（{code}）` ｜ 資料日期：`{bars[-1]['date']}`")
     if val.get("dropped_rows"):
         st.caption(f"ℹ️ 資料源有 {val['dropped_rows']} 列缺值已略過（未超過 5%，其餘日 K 照常分析）。")
     if use_overnight and overnight_score is None:
@@ -1171,7 +1171,11 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     k4, k5, k6 = st.columns(3)
     k4.metric("美股隔夜分數", f"{overnight_score:+.1f}" if (use_overnight and overnight_score is not None) else ("未啟用" if not use_overnight else "★待核對"))
     k5.metric("VIX 風險狀態", dec["vix_status"])
-    k6.metric("建議部位（佔標準部位）", "暫停（★待核對）" if paused else f"{dec['suggested_pos_pct']}%")
+    k6.metric("建議部位（佔標準部位）", "暫停（★待核對）" if paused else f"{dec['suggested_pos_pct']}%",
+              delta=None if paused else "公式值・未通過回測", delta_color="off", delta_arrow="off")
+    st.warning(xs.BACKTEST_NOTE)
+    with st.expander("📉 這套公式的回測結果（2017～2026）", expanded=False):
+        st.markdown(xs.BACKTEST_DETAIL)
 
     # 中文判斷說明
     ups, downs = ([f"{xs.NAMES[k]}（{v['value']}）" for k, v in ind.items() if v["score"] * sign > 0] for sign in (1, -1))
@@ -1183,7 +1187,7 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
         f"- **偏多指標**：{'、'.join(ups) or '無'}\n- **偏空指標**：{'、'.join(downs) or '無'}\n"
         f"- **買進條件檢查**：{'；'.join(failed) if failed else '通過'}\n"
         + (f"- **最終判斷**：{dec['badge']}（僅供檢視，不提供部位建議）。" if paused
-           else f"- **最終判斷**：{dec['badge']}，建議部位佔標準部位 `{dec['suggested_pos_pct']}%`。")
+           else f"- **公式判斷**：{dec['badge']}，公式部位為標準部位的 `{dec['suggested_pos_pct']}%`（未通過回測，不建議照著進出）。")
     )
 
     # 十大技術指標摘要
@@ -1245,7 +1249,8 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
         st.caption(f"⚠️ ATR 停損距離 {(close_now - rp['atr_stop_2x']) / close_now * 100:.1f}%，超過 10%（台股單日漲跌幅），"
                    "波動過大時以固定 8% 停損為準，新進場部位宜縮小。")
     rc[3].metric("移動停損規則", "高點回落 10%")
-    rc[4].metric("建議部位金額", "暫停（★待核對）" if stale else f"約 {rp['suggested_amount']:,} 元")
+    rc[4].metric("建議部位金額", "暫停（★待核對）" if stale else f"約 {rp['suggested_amount']:,} 元",
+                      delta=None if stale else "公式值・未通過回測", delta_color="off", delta_arrow="off")
 
     # 葛蘭碧八大法則（3 分頁）
     st.markdown("#### 📐 葛蘭碧八大法則（月線／季線／年線）")
