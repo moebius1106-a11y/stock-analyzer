@@ -582,7 +582,7 @@ st.markdown("""
     }
 
     .tw-up { color: #DC2626; font-weight: 700; }
-    .tw-down { color: #059669; font-weight: 700; }
+    .tw-down { color: #047857; font-weight: 700; }   /* R11.4：對比 5.5:1（原 3.8:1） */
     .tw-flat { color: #64748B; font-weight: 700; }
 
     .macro-alert-card {
@@ -3028,6 +3028,14 @@ def fetch_us_live_indicators():
                     })
                 else:
                     pct = (diff / (prev + 1e-9)) * 100.0
+                    if sym.endswith("=F"):
+                        try:
+                            from next_day_forecast import futures_roll_window
+                            if futures_roll_window():
+                                # R11.4：季月換月週，連續月期貨前後兩根分屬不同合約
+                                label = f"{label}（換月週，漲跌含價差★待核對）"
+                        except Exception:
+                            pass
                     data.append({
                         "label": label, "symbol": sym, "unit": unit,
                         "price": cur, "diff": diff, "pct": pct,
@@ -4085,7 +4093,7 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         st.caption("⚡ **零記憶體負擔・不干預確定性算術**：點擊下方按鈕後才呼叫雲端模型，針對當前技術位階、VIX 恐慌分位與外電進行質化劇本推演（內建 30 分鐘快取保護，不重複消耗 API 額度）。")
         ai_cache_key = f"ai_playbook_res_{stable_key_suffix}"
         if st.button("🚀 呼叫 Gemini 生成即時多空應變劇本", type="primary", use_container_width=True, key=f"btn_gemini_{stable_key_suffix}"):
-            with st.spinner("連線 Gemini AI 進行跨維度質化劇本推演中..."):
+            with st.spinner("連線 Gemini AI 進行跨維度質化劇本推演中…"):
                 vix_d = fetch_vix_percentile()
                 vix_p_val = safe_float(vix_d.get("vix_price"), 18.0) if vix_d.get("has_data") else 18.0
                 vix_pct_val = safe_float(vix_d.get("vix_pct"), 50.0) if vix_d.get("has_data") else 50.0
@@ -5382,7 +5390,7 @@ with _primary_workspace:
         if exec_clicked or st.session_state.auto_run_tw:
             st.session_state.auto_run_tw = False
             st.session_state.selected_tw_ticker = cleaned_tw_ticker
-            with st.spinner("連線 TWSE 撮合主機與四大權威機構資料庫計算中..."):
+            with st.spinner("連線 TWSE 撮合主機與四大權威機構資料庫計算中…"):
                 df_stk = fetch_and_calc(cleaned_tw_ticker)
                 if df_stk is not None:
                     r = analyze_full_stock(
@@ -5485,7 +5493,7 @@ with _primary_workspace:
         if exec_us_btn or st.session_state.auto_run_us:
             st.session_state.auto_run_us = False
             st.session_state.selected_us_ticker = cleaned_us_ticker
-            with st.spinner("連線美股即時行情與華爾街四大研究資料庫中..."):
+            with st.spinner("連線美股即時行情與華爾街四大研究資料庫中…"):
                 df_stk_us = fetch_and_calc(cleaned_us_ticker)
                 if df_stk_us is not None:
                     r_us = analyze_full_stock(
@@ -5584,7 +5592,7 @@ with _primary_workspace:
         if exec_fut_btn or st.session_state.auto_run_fut or st.session_state.analysis_cache_fut is None:
             st.session_state.auto_run_fut = False
             st.session_state.selected_fut_contract = clean_key
-            with st.spinner(f"連線【{spec_info['name']} ({target_fut_ticker})】行情中..."):
+            with st.spinner(f"連線【{spec_info['name']} ({target_fut_ticker})】行情中…"):
                 df_target_fut = fetch_and_calc(target_fut_ticker)
                 fallback_note = None
                 is_spot_fb = False
@@ -5623,6 +5631,13 @@ with _primary_workspace:
     elif st.session_state.main_mode == "us_futures":
         st.subheader("📈 美股期貨獨立專區")
         st.caption("四大美指期貨即時動能・微那斯達克 / 微標普 / 道瓊 / 羅素2000")
+        try:
+            from next_day_forecast import futures_roll_window
+            if futures_roll_window():
+                st.warning("⚠️ 本週為季月期貨換月週：連續月報價的前後兩根分屬不同合約，下方漲跌幅含遠近月價差，"
+                           "不是當日真實漲跌，★待核對。請以現貨指數漲跌為準。")
+        except Exception:
+            pass
 
         US_FUT_LIST = [
             ("微那斯達克期 (NQ)", "NQ=F", "全球科技龍頭風向球"),
@@ -5952,7 +5967,7 @@ with _primary_workspace:
 
         if news_clicked:
             clean_news_t = resolve_tw_ticker(news_ticker)
-            with st.spinner("連線即時新聞庫檢索中..."):
+            with st.spinner("連線即時新聞庫檢索中…"):
                 news_items = fetch_stock_news(clean_news_t)
                 if news_items:
                     st.success(f"{get_stock_display_label(clean_news_t)} 最新重大訊息：")

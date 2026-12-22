@@ -493,18 +493,19 @@ def render_tradermonty_suite_hub_mode() -> None:
 
         st.markdown("#### 🛡️ 下單前 6 項紀律檢核閘門（`pre-trade-discipline-gate`）")
         st.caption("規劃現股零股前逐項勾選，任一紅線未過即自動攔截提醒：")
-        g1 = st.checkbox("✅ 1. 本次為「現股零股 ROD 限價單」（絕不做空、不放空、不當沖、零槓桿）", value=True, key="tm_g1")
-        g2 = st.checkbox("✅ 2. 標的非已下市股（2314 台揚已於 2026/12/21 終止上市）", value=True, key="tm_g2")
-        g3 = st.checkbox("✅ 3. 並非在 09:00～10:00 開盤衝動追高或接急跌刀", value=False, key="tm_g3")
-        g4 = st.checkbox("✅ 4. 並非對 00631L（正2槓桿 ETF）進行加碼或攤平", value=True, key="tm_g4")
-        g5 = st.checkbox("✅ 5. 保留防禦現金已達標（常態 25%～40%，紅燈 35%～40%）", value=True, key="tm_g5")
-        g6 = st.checkbox("✅ 6. 已先寫好「論點推翻條件」與 2.0x ATR 防守底線", value=False, key="tm_g6")
+        g1 = st.checkbox("1. 本次為「現股零股 ROD 限價單」（絕不做空、不放空、不當沖、零槓桿）", value=True, key="tm_g1")
+        g2 = st.checkbox("2. 標的非已下市股（2314 台揚已於 2026/12/21 終止上市）", value=True, key="tm_g2")
+        g3 = st.checkbox("3. 並非在 09:00～10:00 開盤衝動追高或接急跌刀", value=False, key="tm_g3")
+        g4 = st.checkbox("4. 並非對 00631L（正2槓桿 ETF）進行加碼或攤平", value=True, key="tm_g4")
+        g5 = st.checkbox("5. 保留防禦現金已達標（常態 25%～40%，紅燈 35%～40%）", value=True, key="tm_g5")
+        g6 = st.checkbox("6. 已先寫好「論點推翻條件」與 2.0x ATR 防守底線", value=False, key="tm_g6")
 
         passed = all([g1, g2, g3, g4, g5, g6])
         if passed:
             st.success("✅ **通過 6 項紀律閘門**（僅供量化研究檢核，請依單筆零股規格理性執行）。")
         else:
-            st.error("🚫 **紀律閘門攔截**：尚有未滿足之風控條件，建議先暫緩操作、保持觀望與現金防禦！")
+            _miss = "、".join(f"第 {i} 項" for i, g in enumerate([g1, g2, g3, g4, g5, g6], 1) if not g)
+            st.error(f"🚫 **紀律閘門攔截**：{_miss}尚未勾選確認，建議先暫緩操作、保持觀望與現金防禦！")
 
     # ==================== Tab 2: Exit Manager ====================
     with tabs[1]:

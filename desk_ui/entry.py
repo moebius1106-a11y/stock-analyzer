@@ -296,7 +296,7 @@ def _pal(dark):
         return {"ink": "#EEF6FF", "sub": "#B8C7D9", "mut": "#8FA3BA", "rule": "#22324A", "card": "#0D1626",
                     "up": "#FF7C83", "dn": "#42DCA0", "warn": "#F5B14C", "acc": "#38BDF8"}
     return {"ink": "#10233D", "sub": "#3E5571", "mut": "#5F7590", "rule": "#D9E3EE", "card": "#FFFFFF",
-                "up": "#C8233F", "dn": "#037D58", "warn": "#B86B00", "acc": "#0369A1"}
+                "up": "#C8233F", "dn": "#037D58", "warn": "#975800", "acc": "#0369A1"}
 
 
 def checklist_html(state, slot, res, *, dark=False):

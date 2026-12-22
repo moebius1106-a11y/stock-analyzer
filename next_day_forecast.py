@@ -315,6 +315,21 @@ def _fetch_single_feature_fallback(sym: str, is_bp: bool = False) -> tuple[float
     return None, "未知"
 
 
+def futures_roll_window(day=None) -> bool:
+    """R11.4：美股指數期貨季月（3/6/9/12 月）第三個週五到期換月；到期日起 4 個日曆日內，
+    連續月（如 NQ=F）的前後兩根日線分屬不同合約，漲跌幅含遠近月價差，不是真實漲跌。"""
+    from datetime import date as _d, timedelta as _td
+    d = day or datetime.now(TAIPEI_TZ).date()
+    for y, m in ((d.year, d.month), (d.year - (d.month == 1), 12 if d.month == 1 else d.month - 1)):
+        if m not in (3, 6, 9, 12):
+            continue
+        first = _d(y, m, 1)
+        third_fri = first + _td(days=(4 - first.weekday()) % 7 + 14)
+        if third_fri <= d <= third_fri + _td(days=4):
+            return True
+    return False
+
+
 @st.cache_data(ttl=600, show_spinner=False)
 def _fetch_forecast_snapshot(bucket: int, us_data: list[dict] | None) -> dict:
     _ = bucket
@@ -346,6 +361,10 @@ def _fetch_forecast_snapshot(bucket: int, us_data: list[dict] | None) -> dict:
                 if raw_pct is not None and np.isfinite(float(raw_pct)):
                     val = float(raw_pct) / 100.0
 
+        if sym == "NQ=F" and futures_roll_window():
+            # 換月週：改用那斯達克 100 現貨指數的日報酬，避免把遠近月價差當成漲跌
+            val, ts_s = _fetch_single_feature_fallback("^NDX", is_bp=False)
+            ts_s = f"{ts_s}（換月週改用 ^NDX）"
         if val is None:
             fb_val, fb_ts = _fetch_single_feature_fallback(sym, is_bp=is_bp)
             if fb_val is not None:

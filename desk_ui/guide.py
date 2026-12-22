@@ -88,7 +88,7 @@ def _pal(dark):
                     "warn": "#F5B14C", "ghost": "rgba(148,163,184,.22)"}
     return {"ink": "#10233D", "sub": "#3E5571", "mut": "#5F7590", "rule": "#D9E3EE", "card": "#FFFFFF",
                 "acc": "#0369A1", "acc_soft": "rgba(3,105,161,.10)", "up": "#C8233F", "dn": "#037D58",
-                "warn": "#B86B00", "ghost": "rgba(16,35,61,.12)"}
+                "warn": "#975800", "ghost": "rgba(16,35,61,.12)"}
 
 
 # ---------- 每一頁：SOP 進度列 ----------

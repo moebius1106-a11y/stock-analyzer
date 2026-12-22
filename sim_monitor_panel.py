@@ -417,6 +417,53 @@ def _render_v22_accounts(data_dir: Path) -> bool:
     return found_any
 
 
+def parse_auto_status_v28(data: Any) -> dict[str, Any] | None:
+    """R11.4：TWQuant v2.8 本機自動模擬 data/paper_auto/auto_status.json（唯讀）。
+
+    帳本金額以「分」儲存（×100），這裡換回元；欄位缺漏或型別不符時回傳 None，不顯示誤導性的零。"""
+    if not isinstance(data, dict) or not isinstance(data.get("books"), dict) or data.get("simulation") is not True:
+        return None
+    rows = []
+    for key, b in data["books"].items():
+        if not isinstance(b, dict):
+            return None
+        vals = [normalize_number(b.get(k)) for k in ("cash", "net_realized", "unrealized")]
+        if any(v is None for v in vals):
+            return None
+        rows.append({"帳本": str(b.get("label") or key), "軌道": {"dt": "當沖", "ms": "融券"}.get(b.get("track"), str(b.get("track"))),
+                     "現金（元）": vals[0] / 100, "已實現淨損益（元）": vals[1] / 100, "未實現（元）": vals[2] / 100,
+                     "持倉檔數": int(normalize_number(b.get("positions")) or 0),
+                     "成交筆數": int(normalize_number(b.get("fills")) or 0),
+                     "拒單筆數": int(normalize_number(b.get("rejects")) or 0)})
+    fut = data.get("futures") if isinstance(data.get("futures"), dict) else {}
+    recent = [e for e in data.get("recent") or [] if isinstance(e, dict)]
+    kinds: dict[str, int] = {}
+    for e in recent:
+        kinds[str(e.get("kind"))] = kinds.get(str(e.get("kind")), 0) + 1
+    return {"time": str(data.get("time") or ""), "rows": rows,
+            "fut_equity": (normalize_number(fut.get("equity")) or 0) / 100,
+            "fut_net": (normalize_number(fut.get("net_realized")) or 0) / 100,
+            "fut_halt": bool(fut.get("halt_new")), "kinds": kinds, "recent": recent[-10:]}
+
+
+def _render_auto_status_v28(view: dict[str, Any]) -> None:
+    hb = classify_heartbeat(view["time"] or None)
+    st.markdown("#### 🤖 TWQuant v2.8 自動模擬（101 檔＋台指期）")
+    st.caption(f"狀態檔時間：{view['time'] or '★待核對'}　{hb.get('badge', '')}　·　只讀檔案，不連券商、不下實單")
+    if hb.get("stale"):
+        st.warning("狀態檔不是最新的：模擬程式可能已停止或電腦休眠，下方數字是最後一次的快照。")
+    if pd is not None:
+        st.dataframe(pd.DataFrame(view["rows"]), hide_index=True, use_container_width=True)
+    c1, c2, c3 = st.columns(3)
+    c1.metric("期貨帳權益（元）", f"{view['fut_equity']:,.0f}")
+    c2.metric("期貨已實現淨損益（元）", f"{view['fut_net']:+,.0f}")
+    c3.metric("期貨新倉", "暫停" if view["fut_halt"] else "允許")
+    if view["kinds"]:
+        st.caption("最近 30 筆事件：" + "、".join(f"{k} {v}" for k, v in sorted(view["kinds"].items())))
+    if view["kinds"].get("FETCH_ERROR", 0) >= 10:
+        st.warning("最近事件多數是行情取得失敗（FETCH_ERROR），開盤區間可能無法成形，當天不會進場。")
+
+
 def render_sim_monitor_panel_mode() -> None:
     """渲染 V11.6.1 本機模擬自動交易唯讀監控面板（模組 43｜相容 TWQuant v2.2 與 LocalSim）."""
     _inject_sim_monitor_css()
@@ -446,6 +493,8 @@ def render_sim_monitor_panel_mode() -> None:
     local_status = _auto_find_local_file([
         "state/live_status.json",
         "../TWQuantAutoTrader/state/live_status.json",
+        "../TWQuant-v2.7-claude/data/paper_auto/auto_status.json",
+        "../TWQuant/data/paper_auto/auto_status.json",
     ])
     local_csv = _auto_find_local_file([
         "logs/daily_rounds_reconcile.csv",
@@ -454,7 +503,7 @@ def render_sim_monitor_panel_mode() -> None:
 
     c_up1, c_up2 = st.columns(2)
     with c_up1:
-        up_json = st.file_uploader("📂 上傳 A.json / B.json / live_status.json（選填）", type=["json"], key="v116_sm_up_json")
+        up_json = st.file_uploader("📂 上傳 auto_status.json / A.json / B.json / live_status.json（選填）", type=["json"], key="v116_sm_up_json")
     with c_up2:
         up_csv = st.file_uploader("📂 上傳 A.csv / B.csv / daily_rounds_reconcile.csv（選填）", type=["csv"], key="v116_sm_up_csv")
 
@@ -491,10 +540,19 @@ def render_sim_monitor_panel_mode() -> None:
 
     if status_data is None and df_rounds is None and not rendered_v22:
         st.info(
-            "💡 尚未偵測到本機 `data/A.json`、`data/B.json` 或 `state/live_status.json`。\n\n"
+            "💡 尚未偵測到本機 `data/paper_auto/auto_status.json`、`data/A.json`、`data/B.json` 或 `state/live_status.json`。\n\n"
             "• **本機檢視**：將本專案與 `TWQuant` 置於同層目錄，即可唯讀自動顯示 A/B 雙帳戶狀態。\n"
             "• **雲端手機檢視**：點擊上方按鈕上傳 `A.json`、`B.json`、`live_status.json` 或對帳 CSV 即可即時呈現。"
         )
+        return
+
+    # R11.4：TWQuant v2.8 自動模擬 auto_status.json
+    v28 = parse_auto_status_v28(status_data) if status_data is not None else None
+    if v28 is not None:
+        _render_auto_status_v28(v28)
+        return
+    if status_data is not None and "books" in status_data:
+        st.error("auto_status.json 欄位不完整或型別不符，暫不顯示（不以零代替）。")
         return
 
     # 若上傳的是 TWQuant v2.2 格式（含 plan + gate + time）

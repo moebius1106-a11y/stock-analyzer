@@ -843,7 +843,7 @@ def evaluate_drawdown_circuit_breaker(override_state: dict[str, Any] | None = No
 
     triggered: list[str] = []
     rec = "TRADING_ALLOWED"
-    badge = "🟢 TRADING_ALLOWED（允許正常執行交易計畫｜部位上限 100%）"
+    badge = "🟢 TRADING_ALLOWED（個人回撤未觸及熔斷｜部位上限 100%；大盤燈號另建議保留防禦現金，兩者取較保守者）"
     size_mult = 1.0
 
     if daily <= -2.0:

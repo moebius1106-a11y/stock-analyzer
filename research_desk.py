@@ -160,9 +160,9 @@ def _inject_research_desk_css() -> None:
         .rd-paper-gap {
             border-left-color: #f59e0b;
         }
-        .rd-up { color: #ef4444 !important; font-weight: 700; }
-        .rd-dn { color: #22c55e !important; font-weight: 700; }
-        .rd-flat { color: #94a3b8 !important; font-weight: 700; }
+        .rd-up { color: #C8233F !important; font-weight: 700; }   /* R11.4 對比 ≥4.5 */
+        .rd-dn { color: #037D58 !important; font-weight: 700; }
+        .rd-flat { color: #5F7590 !important; font-weight: 700; }
 
         /* 手機端 Tabs 橫向平滑捲動，避免換行擠壓 */
         div[data-testid="stTabs"] [role="tablist"] {
