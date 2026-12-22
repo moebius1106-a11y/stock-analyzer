@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from html import escape
 
-REFRESH_REVISION = "11120-r113"
+REFRESH_REVISION = "11120-r114"
 
 # 每一步：標題、何時看、新手看什麼、怎麼讀、老手加看、在哪裡、前往的頁面
 STEPS = [
@@ -45,7 +45,7 @@ STEPS = [
         "key": "research", "title": "深入研究", "when": "盤後或週末",
         "look": "診斷頁的十大指標，以及量化頁的選股與估值。",
         "read": "指標多數同向才算訊號；單一指標轉向只當提醒，不當買賣理由。",
-        "pro": "全市場選股、67 檔 DCF 估值與跨市研究台，交叉驗證後再列入自選股。",
+        "pro": "全市場選股、101 檔 DCF 估值與跨市研究台，交叉驗證後再列入自選股。",
         "where": "診斷 · 量化", "mode": "stock_analysis_v117", "go": "開啟十大指標",
     },
     {
@@ -148,7 +148,8 @@ def _mini(key, p):
             f'fill="none" stroke="{rule}"/><text x="{16 + i * 78}" y="38" font-size="12.5" fill="{mut}">{n}</text>'
             f'<text x="{16 + i * 78}" y="58" font-size="16" font-weight="700" fill="{c}">{v}</text></g>'
             for i, (n, v, c) in enumerate(cells))
-        return f'<svg viewBox="0 0 330 88" aria-hidden="true">{g}</svg>'
+        return (f'<svg viewBox="0 0 330 100" aria-hidden="true">{g}'
+                f'<text x="8" y="94" font-size="11" fill="{mut}">示意圖，數字不是即時行情</text></svg>')
     if key == "verdict":
         return (f'<svg viewBox="0 0 330 96" aria-hidden="true">'
                 f'<path class="g-draw" pathLength="1" d="M40 80 A60 60 0 0 1 95 21" stroke="#1d8a4e" stroke-width="10" fill="none"/>'
@@ -171,7 +172,8 @@ def _mini(key, p):
                 f'<rect class="g-grow" x="28" y="56" width="176" height="6" rx="3" fill="{dn}"/>'
                 f'<circle class="g-in" style="--d:450ms" cx="204" cy="59" r="7" fill="{p["card"]}" stroke="{dn}" stroke-width="3"/>'
                 f'<line x1="250" y1="50" x2="250" y2="68" stroke="{p["ink"]}" stroke-width="2"/>'
-                f'<text x="236" y="84" font-size="11" fill="{mut}">開盤</text></svg>')
+                f'<text x="236" y="84" font-size="11" fill="{mut}">開盤</text>'
+                f'<text x="128" y="84" font-size="11" fill="{mut}">示意數字</text></svg>')
     if key == "chips":
         rows = [("外資", 0.92), ("投信", -0.40), ("自營", 0.13), ("合計", 0.65)]
         g = []

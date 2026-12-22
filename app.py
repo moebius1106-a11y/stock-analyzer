@@ -48,7 +48,7 @@ def _align_release():
     with _release_lock():
         for name in ("desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r113":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r114":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -936,7 +936,10 @@ def fetch_categorized_news(query_str: str, max_items: int = 15):
         r = requests.get(url, headers=headers, timeout=(2.0, 3.5))
         if r.status_code == 200:
             root = ET.fromstring(r.content)
-            for item in root.findall("./channel/item")[:max_items]:
+            # R11.4：Google News 搜尋「Bloomberg」常回傳基金／ETF 報價頁（如「Corgi Bloomberg 3000 ETF 表現記錄」），
+            # 不是新聞；先過濾再取前 max_items 則，並依發布時間新到舊排序。
+            junk = re.compile(r"(ETF|基金|指數|Index|Fund)[^｜|]*\(|表現記錄|損益表|資產負債表|現金流量表|風險 - Yahoo|歷史資料|走勢圖 -|報價 -")
+            for item in [i for i in root.findall("./channel/item") if not junk.search(i.findtext("title", default=""))][:max_items]:
                 title = item.findtext("title", default="無標題")
                 link = item.findtext("link", default="#")
                 pub_date = item.findtext("pubDate", default="")
@@ -950,6 +953,11 @@ def fetch_categorized_news(query_str: str, max_items: int = 15):
                     "published_rfc": pub_date,
                     "pub_date": clean_date
                 })
+    except Exception:
+        pass
+    try:
+        from email.utils import parsedate_to_datetime as _p
+        items.sort(key=lambda x: _p(x["published_rfc"]).timestamp() if x.get("published_rfc") else 0, reverse=True)
     except Exception:
         pass
     return items
@@ -1506,12 +1514,16 @@ def fetch_twse_realtime(ticker: str, payload=None):
 
 
 fetch_twse_realtime.last_status = {"ok": None, "reason": "尚未連線", "at": ""}
+LIVE_BATCH_CHUNK = 55
 
 
 def fetch_twse_realtime_batch(tickers, chunk=30):
-    """一次查多檔（每批最多 30 檔，一個請求），回傳 {ticker: quote}；逐檔解析沿用 fetch_twse_realtime。"""
+    """一次查多檔（每批最多 chunk 檔，一個請求），回傳 {ticker: quote}；逐檔解析沿用 fetch_twse_realtime。
+
+    R11.4：讀取等待由 2.2 秒放寬到 4 秒，證交所回應慢時不再整批逾時；
+    盤中輪詢的呼叫端改用 LIVE_BATCH_CHUNK（55 檔），101 檔由 4 個請求降為 2 個（實測一個請求可取 101 檔）。"""
     from time import monotonic
-    deadline = monotonic() + 6.0
+    deadline = monotonic() + 8.0
     ordered = []
     for t in tickers or []:
         code, market = normalize_ticker(str(t))
@@ -1546,7 +1558,7 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
                 if remaining < 0.3:
                     problem = "批次等待逾時"
                     break
-                resp = getter(url, headers=headers, timeout=(min(1.3, remaining*.4), min(2.2, remaining*.6)))
+                resp = getter(url, headers=headers, timeout=(min(1.5, remaining*.3), min(4.0, remaining*.7)))
                 if resp.status_code != 200:
                     problem = f"HTTP {int(resp.status_code)}"
                     break
@@ -1638,6 +1650,16 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
 
 
 fetch_twse_realtime_batch.last_status = {"ok": None, "reason": "尚未連線", "at": ""}
+
+
+def fetch_twse_realtime_batch_live(tickers):
+    """R11.4：盤中輪詢用。每批 LIVE_BATCH_CHUNK 檔，101 檔只需 2 個請求；連線狀態沿用批次函式。"""
+    try:
+        return fetch_twse_realtime_batch(tickers, chunk=LIVE_BATCH_CHUNK)
+    finally:
+        fetch_twse_realtime_batch_live.last_status = fetch_twse_realtime_batch.last_status
+        fetch_twse_realtime_batch_live.worker = getattr(fetch_twse_realtime_batch, "worker", None)
+
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def resolve_tw_ticker(ticker_input: str) -> str:
@@ -4023,6 +4045,10 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             st.warning("⏳ **【MA20 指標暖機中・阻斷買進建議】**：歷史樣本未滿 20 個交易日，月線生命線尚未建立。系統已自動阻斷進場點位與買進建議，請維持空手觀察（建議部位：0）。")
         elif is_spot_fallback:
             st.error("🚨 **【現貨參考模式・停用期貨下單建議】**：外部行情庫暫無此期貨即時撮合數據，目前點位走勢引自加權指數現貨。為防範實盤風控風險，**已停用本卡片之期貨下單點位、停損停利試算與建議口數**！請俟取得真實期貨撮合後再行下單。")
+        elif main_v is not None and main_v.get("tone") in ("bad", "warn") and not is_downtrend:
+            # R11.4：主結論不是「符合」時不給進場區間，避免同頁一邊「不新增」一邊「分批布局」
+            st.warning(f"⏸️ **主結論：{main_v['title']}**　{main_v['reason']}"
+                       f"　本卡暫不提供進場區間；持有者依主防守價 `{res['stop_loss']:.2f} {currency_sym}` 控管。")
         elif is_downtrend:
             _ma20v = safe_float(res['ma_status']['ma20_val'])
             st.error(f"🚫 **月線之下不新增部位**：現價 {close:.2f} {currency_sym} 低於月線 {_ma20v:.2f} {currency_sym}（差 {_ma20v - close:.2f} {currency_sym}，{(close / _ma20v - 1) * 100 if _ma20v else 0:+.2f}%）。差距再小也依同一規則，站回月線後再評估。持有者依主防守價 `{res['stop_loss']:.2f} {currency_sym}` 控管。")
@@ -4042,6 +4068,10 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         elif is_downtrend:
             st.error(f"### 🔴 空方架構：現價（{close:.2f} {currency_sym}）跌破月線生命線（{res['ma_status']['ma20_val']:.2f} {currency_sym}），嚴禁追價摸底！")
             st.write(f"- 當前價位位於月線（20MA）之下，短中期均線蓋頭下壓，等待止跌築底翻揚再行介入。建議防守價位：**{res['stop_loss']:.2f} {currency_sym}**。")
+        elif main_v is not None and main_v.get("tone") in ("bad", "warn"):
+            st.warning(f"### 🟡 以主結論為準：{main_v['title']}")
+            st.write(f"- {main_v['reason']}")
+            st.write(f"- 綜合決策總分 {res['total_score']} 分只描述指標強弱；能否新增部位以主結論為準，持有者依主防守價 **{res['stop_loss']:.2f} {currency_sym}** 控管。")
         elif res['total_score'] >= 75:
             st.success(f"### 🟢 積極偏多：技術量價動能同步翻多，適合進場 (防守: {res['stop_loss']:.2f} {currency_sym})")
         elif 60 <= res['total_score'] < 75:
@@ -4321,9 +4351,16 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             b3.metric("多方目標獲利區", "--")
             b4.metric("多方預期風報比", "--")
         else:
+            if main_v is not None and main_v.get("tone") in ("bad", "warn"):
+                st.caption(f"主結論為「{main_v['title']}」：以下只是部位大小的風控試算，不代表現在可以進場。")
             b1, b2 = st.columns(2)
             b1.metric("單筆最大容許虧損", f"{int(max_risk_dollar):,} 元" if mode_type != "us" else f"{int(max_risk_dollar):,} USD")
             b2.metric("建議最大進場數量", f"{suggested_pos} {unit_name}", help="同時受限於風險停損額與保證金/現金購買力")
+            if mode_type == "tw" and suggested_pos == 0 and risk_unit > 0 and close > 0:
+                # R11.4：一張的停損金額超過單筆可承受虧損時，改算零股股數（本站限現股零股 ROD 限價）
+                odd = int(min(max_risk_dollar // risk_unit, total_capital // close))
+                st.caption(f"一張的停損金額 {risk_unit * 1000:,.0f} 元超過單筆可承受虧損 {max_risk_dollar:,.0f} 元，"
+                           f"改用零股：最多約 {odd:,} 股（停損 {risk_unit:,.2f} 元／股）。")
             b3, b4 = st.columns(2)
             b3.metric("目標獲利區", f"{res['target_60d']:.1f} {currency_sym}")
             b4.metric("預期盈虧比 (R/R)", f"{rr_ratio:.2f} : 1")
@@ -6007,7 +6044,7 @@ with _primary_workspace:
             news_fn=fetch_stock_news,
             local_news_fn=fetch_categorized_news,
             market_fn=_refresh_market,
-            batch_fn=fetch_twse_realtime_batch,
+            batch_fn=fetch_twse_realtime_batch_live,
             fetch_twse_realtime_fn=fetch_twse_realtime,
             quote_status_fn=twse_display_status,
             stock_names=GLOBAL_STOCK_NAMES,
@@ -6018,7 +6055,7 @@ with _primary_workspace:
     elif st.session_state.main_mode == "daily_warroom_report":
         render_daily_warroom_report_mode(
             market_fn=_refresh_market,
-            fetch_live_batch_fn=fetch_twse_realtime_batch,
+            fetch_live_batch_fn=fetch_twse_realtime_batch_live,
             extra_symbols=[(s, GLOBAL_STOCK_NAMES.get(s, s.split(".")[0]))
                            for s in user_memory.get("tw_favorites", []) if isinstance(s, str)],
             stock_names=GLOBAL_STOCK_NAMES,

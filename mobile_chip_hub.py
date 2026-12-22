@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r113"
+REFRESH_REVISION = "11120-r114"
 
 
 def _refresh_ticks_if_due(
@@ -1806,10 +1806,20 @@ def _render_orderbook_depth(bids: list[tuple[float, int]], asks: list[tuple[floa
     clean_b = [(float(px), int(v)) for px, v in (bids or []) if px and float(px) > 0]
     clean_a = [(float(px), int(v)) for px, v in (asks or []) if px and float(px) > 0]
     if not clean_b and not clean_a:
+        # R11.4：盤中拿不到五檔多半是證交所限流或連線失敗，不能寫成「非盤中時段」
+        why = "目前非盤中撮合時段或交易所尚未揭露五檔掛單"
+        try:
+            from market_live import MIS_GATE, clock, is_open
+            if is_open(clock()):
+                g = MIS_GATE.state()
+                why = (f"證交所限流冷卻中（約 {g['cool_left']} 秒後重試），暫時拿不到五檔" if g.get("cooling")
+                       else "盤中，但這一輪沒有從證交所取得五檔（連線失敗或限流），下一輪自動重試")
+        except Exception:
+            pass
         st.markdown(
             '<div class="v11-card">'
             '  <div class="v11-card-hdr"><span>📊 盤口五檔量能與委買賣比</span><span class="v11-sub-badge">★待核對</span></div>'
-            '  <div class="v11-stage-desc" style="margin-bottom:0;">目前非盤中撮合時段或交易所尚未揭露五檔掛單（不捏造虛擬盤口）。</div>'
+            f'  <div class="v11-stage-desc" style="margin-bottom:0;">{why}（不捏造虛擬盤口）。</div>'
             '</div>',
             unsafe_allow_html=True,
         )
@@ -3191,7 +3201,7 @@ def render_mobile_chip_hub_mode(
                 tags.append(ma60_badge["label"])
             inst_rec = t86_map.get(c) if row["yf_ticker"].endswith(".TW") else None
             if inst_rec and inst_rec["total_lots"] != 0:
-                tags.append(f"法人{inst_rec['total_lots']:+,.3f}張")
+                tags.append(f"法人{inst_rec['total_lots']:+,.0f}張")   # R11.4：卡片顯示整數張
             elif hp.get("ma5") and hp.get("ma20"):
                 tags.append("多頭排列" if hp["ma5"] >= hp["ma20"] else "整理偏弱")
 

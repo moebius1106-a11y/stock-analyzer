@@ -79,7 +79,7 @@ def render(symbol, dark):
         volume.append(bar["lots"])
         colors.append(up if bar["price"]>bar["op"] else down if bar["price"]<bar["op"] else sub)
         text.append(f"{bar['stamp']} 起　收 {bar['price']:,.2f}<br>高 {bar['high']:,.2f}　低 {bar['low']:,.2f}"
-                    f"<br>量 {bar['lots']:,.3f} 張")
+                    f"<br>量 {bar['lots']:,.0f} 張")   # R11.4：整數張
     fig.add_trace(go.Scatter(x=x,y=y,text=text,hovertemplate="%{text}<extra></extra>",
                   connectgaps=False,mode="lines+markers",line=dict(color=blue,width=2),
                   marker=dict(size=4)),row=1,col=1)

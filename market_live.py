@@ -20,7 +20,7 @@ INDEX = MIS + "getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0"
 TREND = MIS + "getChartOhlcStatis.jsp?ex=tse&ch=t00.tw&it=t"
 YAHOO = "https://{}/v8/finance/chart/TWD=X?range=1d&interval=5m"
 FX_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
-REFRESH_REVISION = "11120-r113"
+REFRESH_REVISION = "11120-r114"
 mis_sessions = local()
 MIS_HOST = "mis.twse.com.tw"
 
@@ -41,7 +41,7 @@ class MisGate:
 
     def reset(self):
         with getattr(self, "lock", Lock()):
-            self.sent, self.cool_until, self.strikes = [], 0.0, 0
+            self.sent, self.cool_until, self.strikes, self.soft = [], 0.0, 0, 0
             self.stats = {"sent": 0, "denied": 0, "ok": 0, "errors": 0}
             self.last_error, self.last_ok_at = "", ""
 
@@ -71,12 +71,21 @@ class MisGate:
         with self.lock:
             if ok:
                 self.strikes = 0
+                self.soft = 0
                 self.stats["ok"] += 1
                 self.last_ok_at = clock().strftime("%H:%M:%S")
                 return
             self.stats["errors"] += 1
             self.last_error = f"{clock().strftime('%H:%M:%S')} {reason}".strip()
-            self.strikes += 2 if blocked else 1
+            if not blocked:
+                # R11.4：逾時多半是證交所回應慢（實測同一請求 6 秒或 0.03 秒都有），不是封鎖。
+                # 舊版兩次逾時就冷卻 30 秒並逐次加倍，盤中整站退回日線；改為連續 4 次才短冷卻 15 秒。
+                self.soft = getattr(self, "soft", 0) + 1
+                if self.soft >= 4:
+                    self.soft = 0
+                    self.cool_until = max(self.cool_until, monotonic() + 15.0)
+                return
+            self.strikes += 2
             if self.strikes >= 2:
                 self.cool_until = monotonic() + min(600.0, 30.0 * 2 ** max(0, self.strikes // 2 - 1))
 
@@ -623,7 +632,7 @@ def header_html(snap, tsm="", sox="", state=None):
             label = (f'{escape(idx["source"])} · {escape(idx["day"][5:])} {clock_html} · {escape(idx["status"])}'
                      + motion.fresh_mark(t_prev, t_phase))
     head = (f'<div class="v113-topbar"><div class="v113-brand">'
-            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R11.3</span>'
+            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R11.4</span>'
             f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div>'
             '<a class="rd-link" href="https://stocks-two-omega.vercel.app/?openExternalBrowser=1" '
             'target="_blank" rel="noopener noreferrer" aria-label="外部風險站，另開分頁">外部風險站 '

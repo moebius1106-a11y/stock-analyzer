@@ -504,6 +504,10 @@ def render_global_weekly_radar_panel() -> None:
     st.caption(
         f"🕒 即時連線更新：{snap['updated_at']} ｜ 週收盤對照基準：{WEEKLY_BASELINE_DATE}（僅供量化研究參考，非投資建議）"
     )
+    if events_calendar_expired():
+        # R11.4：下方「本週美股結構、升息、CPI、急殺導火線」是寫死的週報內容，過期後不能當作本週
+        st.warning(f"⚠️ 下方文字是 {WEEKLY_MACRO_CONTEXT['period']} 那一週的週報整理，已過期，不是本週行情；"
+                   "只有標示「即時」的數字是最新報價。")
 
     # 1. 台股實戰轉譯定調卡
     st.markdown(

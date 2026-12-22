@@ -796,6 +796,7 @@ def render_ai_research_hub_mode(
                 {"代碼": "NVDA", "名稱": "輝達", "市場(TW/US)": "US", "產業": "AI晶片", "市值(原幣)": 6000, "Beta": 1.65},
             ])
 
+        st.caption("下表預設是範例持股（不是您的帳戶），請直接改成自己的持股與市值；資料只留在這次瀏覽。")
         edited_port = st.data_editor(
             st.session_state.hub_portfolio_df,
             num_rows="dynamic",

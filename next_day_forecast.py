@@ -338,8 +338,9 @@ def _fetch_forecast_snapshot(bucket: int, us_data: list[dict] | None) -> dict:
             if is_bp:
                 raw_diff = item.get("diff")
                 if raw_diff is not None and np.isfinite(float(raw_diff)):
-                    # 統一與訓練特徵一致：殖利率日變動百分點 * 100 = 基點 (bp)
-                    val = float(raw_diff) * 100.0
+                    # R11.4：fetch_us_live_indicators 給的 ^TNX diff 已經是基點（bps），不可再乘 100。
+                    # 舊版再乘一次，模型收到 +310 bp（實際 +3.1 bp），次日機率被嚴重扭曲。
+                    val = float(raw_diff) if str(item.get("unit", "")) == "%" else float(raw_diff) * 100.0
             else:
                 raw_pct = item.get("pct")
                 if raw_pct is not None and np.isfinite(float(raw_pct)):
@@ -551,6 +552,10 @@ def next_day_forecast_fragment(us_data: list[dict] | None = None, tw_base_index:
     oos_r2 = res.get("oos_r2")
     r2_str = f"{oos_r2:.4f}" if oos_r2 is not None else "N/A"
     st.caption(f"🕒 更新：{snap['fetched_at']}（約 {next_sec} 秒後局部更新）｜樣本：{meta.get('train_samples', 0)} 日｜OOS R²：{r2_str}")
+    if oos_r2 is not None and oos_r2 <= 0:
+        # R11.4：樣本外 R² ≤ 0 代表模型在沒看過的資料上不比「猜平均」好，機率不能當成預測
+        st.warning(f"⚠️ 本模型樣本外解釋力 R² = {oos_r2:.4f}（≤ 0），對次日漲跌沒有可驗證的預測力；"
+                   "上方機率只是模型輸出，請勿據以判斷方向。")
 
     st.caption(
         f"📡 本次推論前瞻特徵：TSM `{feats['tsm_ret']*100:+.2f}%` ｜ SOXX `{feats['soxx_ret']*100:+.2f}%` ｜ "
