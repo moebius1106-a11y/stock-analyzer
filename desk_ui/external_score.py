@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 from datetime import date, timedelta
 
-REFRESH_REVISION = "11120-r124"
+REFRESH_REVISION = "11120-r125"
 # 2026/12/22 一次性回測的結論；公式或期間改變時必須重測，不可只改文字
 BACKTEST_NOTE = ("⚠️ 這套公式未通過回測：2017～2026 年 50 檔大型股，照它的部位進出，扣成本後三段期間都虧損，也都輸給買進持有。"
                  "分數只適合用來描述目前的技術面，「強力買進」「偏空」都不是買賣訊號；進出場請以個股頁的主結論與主防守價為準。")
@@ -295,9 +295,9 @@ def granville(closes: list[float], volumes: list[float], period: int, limit: flo
     avg = _mean(recent) if recent else 0
     ratio = volumes[-1] / avg if avg > 0 and _finite(volumes[-1]) else None
     trend = "上升" if slope > 0 else "下降" if slope < 0 else "持平"
-    cross = ("今日由下往上穿越均線" if up else "今日由上往下跌破均線" if dn else
-             f"收盤 {c[-1]:,.2f} 在均線 {ma[0]:,.2f} {'之上' if c[-1] > ma[0] else '之下' if c[-1] < ma[0] else '同價'}，今日沒有穿越")
-    move = f"今日{'上漲' if c[-1] > c[-2] else '下跌' if c[-1] < c[-2] else '持平'} {abs(c[-1] / c[-2] - 1) * 100:.2f}%"
+    cross = ("當日由下往上穿越均線" if up else "當日由上往下跌破均線" if dn else
+             f"收盤 {c[-1]:,.2f} 在均線 {ma[0]:,.2f} {'之上' if c[-1] > ma[0] else '之下' if c[-1] < ma[0] else '同價'}，當日沒有穿越")
+    move = f"當日{'上漲' if c[-1] > c[-2] else '下跌' if c[-1] < c[-2] else '持平'} {abs(c[-1] / c[-2] - 1) * 100:.2f}%"
     a, b = f"{cross}；均線{trend}", f"收盤在均線{'之上' if c[-1] > ma[0] else '之下'}、{move}；均線{trend}"
     vol = "" if ratio is None else f"；量為 20 日均量 {ratio:.2f} 倍"
     notes = {1: a + (vol if hit[1] else ""), 2: a + (vol if hit[2] else ""), 3: b, 4: f"乖離 {bias:+.2f}%，門檻 -{limit:g}%",
@@ -329,8 +329,8 @@ def entry_exit(series: dict) -> dict:
     x1 = c[-1] < a and c[-2] < a1
     x2 = vr >= 2 and ch < 1 and h[-1] < max(h[-60:]) or vr >= 1.5 and (c[-1] / o[-1] - 1) * 100 <= -5
     pend = {"triggered": False, "note": "★待核對"}
-    return {"entry": [{"name": "均線突破＋爆量", "triggered": e1, "note": f"今日由下往上突破月線，且量達 20 日均量 1.5 倍（目前 {vr:.2f} 倍）"},
-                      {"name": "回檔支撐反彈", "triggered": e2, "note": "月線在季線之上，回檔到月線或前波高點附近後，今日收高"},
+    return {"entry": [{"name": "均線突破＋爆量", "triggered": e1, "note": f"當日由下往上突破月線，且量達 20 日均量 1.5 倍（目前 {vr:.2f} 倍）"},
+                      {"name": "回檔支撐反彈", "triggered": e2, "note": "月線在季線之上，回檔到月線或前波高點附近後，當日收高"},
                       {"name": "法人籌碼連續買超", **pend}, {"name": "營收年增成長", **pend}],
             "exit": [{"name": "跌破關鍵均線", "triggered": x1, "note": "連續 2 個交易日收盤低於月線"},
                      {"name": "爆量不漲或長黑K", "triggered": x2, "note": f"量達 2 倍但漲幅不到 1%，或放量長黑（目前 {vr:.2f} 倍、{ch:+.2f}%）"},

@@ -36,7 +36,7 @@ NY_TZ = pytz.timezone('America/New_York')
 EDGE_R2 = 0.02            # 樣本外 R² 至少 2% 才稱為有解釋力
 EDGE_MIN_COUNT = 100
 FEATURES = ("tsm_ret", "soxx_ret", "nq_ret", "tnx_bp")
-REFRESH_REVISION = "11120-r124"
+REFRESH_REVISION = "11120-r125"
 # R12.3 重驗（2017～2026，標準先寫定、最後 20% 只看一次）
 VALIDATION_NOTE = ("歷史重驗（2025/6～2026/12，369 日）：樣本外 R² 0.28、方向命中 71%；"
                    "其中多數漲跌在開盤跳空時就已反映，開盤後的 R² 只剩約 0.09。")
@@ -398,6 +398,10 @@ def _fetch_session_features(bucket: int) -> dict:
     hist = {s: yf.Ticker(s).history(period="1mo", interval="1d", auto_adjust=False)
             for s in ("TSM", "SOXX", "NQ=F", "^NDX", "^TNX")}
     feats = _us_features(_us_close_series(hist))
+    # 23 小時交易後，夜盤與盤前就可能出現當天的 K 棒；正規盤開盤前只用上一場收盤
+    ny = datetime.now(TAIPEI_TZ).astimezone(ZoneInfo("America/New_York"))
+    opened = ny.date() if (ny.hour, ny.minute) >= (9, 30) else ny.date() - timedelta(days=1)
+    feats = feats[[d.date() <= opened for d in feats.index]]
     if feats.empty:
         raise RuntimeError("美股日線暫無資料")
     last = feats.iloc[-1]

@@ -4,8 +4,8 @@
 - 模組 41｜⚡ 一鍵跨市連線與全日 54 時段（09:00–13:30）每 5 分鐘規則式情境估算引擎（未經回測校準）：
   平行連線最新華爾街終盤（費半、博通、美光、輝達、超微、谷哥、台積電 ADR、那指期、VIX、美債、美元、日圓、油金、BTC）
   與台股加權／台指期貨，結合 60 日波浪費波防線，自動產出四版本條件機率矩陣與全 54 時段 5 分鐘節奏表。
-- 模組 42｜📋 2330 & ★8039 波浪三維度硬驗證 ＋ 全 67 檔自選股戰報 ＋ LINE 記事本 5,000 字自動切篇一鍵複製：
-  串接 mobile_chip_hub.analyze_elliott_wave_v11() 與 quant_enhancer.FULL_WATCHLIST_67，平行掃描全 67 檔（含 ★8039 台虹與台積電擴廠 6 檔），
+- 模組 42｜📋 2330 & ★8039 波浪三維度硬驗證 ＋ 全 101 檔自選股戰報 ＋ LINE 記事本 5,000 字自動切篇一鍵複製：
+  串接 mobile_chip_hub.analyze_elliott_wave_v11() 與 quant_enhancer.FULL_WATCHLIST_67，平行掃描全 101 檔（含 ★8039 台虹與台積電擴廠 6 檔），
   封裝為零 HTML 標籤、每篇嚴格 <= 5,000 字元之 LINE 純文字一鍵複製框，支援預設極淨白科技與深空曜石雙主題。
 """
 
@@ -115,15 +115,23 @@ MY_GROUP = "📌我的自選"
 _CODE_RE = re.compile(r"[0-9]{4,6}[A-Z]?")
 
 
-def build_watchlist_specs(extra_symbols=None, base_codes=None) -> list[tuple[str, str, str, str, str]]:
+def build_watchlist_specs(extra_symbols=None, base_codes=None, lookup=None) -> list[tuple[str, str, str, str, str]]:
     """內建清單加上使用者自選股（去重；已下市代號歸入已下市組）。extra_symbols 為 [(yf 代號, 名稱), ...]。
 
     R10：base_codes 為「⭐ 我的清單」的代號順序；給定時只保留清單內的內建標的，清單外的代號當自選股加入。"""
     builtin = {s[0]: s for s in FULL_WATCHLIST_67}
+    # lookup：只用來查清單外代號的市場別（.TWO）與名稱，不會因此加進清單
+    known = {}
+    for item in [*(extra_symbols or []), *(lookup or [])]:
+        try:
+            sym, name = item
+        except (TypeError, ValueError):
+            continue
+        known.setdefault(re.sub(r"\.TWO?$", "", str(sym or "").strip().upper()), (sym, name))
     if base_codes:
         order = [str(c).strip().upper() for c in base_codes if str(c).strip()]
         specs = [builtin[c] for c in dict.fromkeys(order) if c in builtin]
-        extra_symbols = [(c, c) for c in order if c not in builtin] + list(extra_symbols or [])
+        extra_symbols = [known.get(c, (c, c)) for c in order if c not in builtin] + list(extra_symbols or [])
     else:
         specs = list(FULL_WATCHLIST_67)
     seen = {s[0] for s in specs}
@@ -177,6 +185,14 @@ def _quote_time(q, now):
     return now
 
 
+def ma_tag(code: str, above_ma20: bool, v_ratio: float, chg_pct: float) -> str:
+    if code in _policy.LEVERAGED_ETFS:
+        return "槓桿 ETF・反彈遇壓分批調節"
+    if above_ma20:
+        return "站穩月線量增・ROD分批觀察" if v_ratio >= 1.1 else "守穩月線・拉回限價"
+    return "跌停/重挫消化・09:30前禁接刀" if chg_pct <= -8.5 else "月線下方整理・防禦觀望"
+
+
 def apply_live_quotes(rows: list[dict[str, Any]], quotes: dict[str, dict[str, Any]] | None,
                       now: datetime | None = None) -> list[dict[str, Any]]:
     """用證交所當日實際成交價覆蓋日線收盤。參考價（未成交）不覆蓋；每列標示價格來源與時間。"""
@@ -209,6 +225,7 @@ def apply_live_quotes(rows: list[dict[str, Any]], quotes: dict[str, dict[str, An
             row["close"] = round(px, 2)
             row["chg_pct"] = round((px / prev - 1.0) * 100.0, 2)
             row["live_prev"] = prev
+            row["_retag"] = True
             row["live_ohl"] = tuple(q.get(k) for k in ("open", "high", "low"))
             try:
                 row["vol_lots"] = int(q.get("lots") or row.get("vol_lots") or 0)
@@ -223,6 +240,9 @@ def apply_live_quotes(rows: list[dict[str, Any]], quotes: dict[str, dict[str, An
             row["live"] = False
             if row.get("ok"):
                 row["src"] = f"日線 {row.get('bar_date', '')}".strip()
+        if row.pop("_retag", False) and row.get("ma20") and "v_ratio" in row:
+            # 盤中站上或跌破月線時，位階說明要跟著改，不能停在昨天
+            row["tag"] = ma_tag(row["code"], row["above_ma20"], row["v_ratio"], row["chg_pct"])
         if "quarter_basis" in row:
             row["ma60"] = quarter_average(row["quarter_basis"], now.date(), px if live_ok else None)
         out.append(row)
@@ -416,8 +436,11 @@ def _fetch_single_quote_raw(sym: str) -> dict[str, Any]:
 
 def taifex_session(now: datetime) -> str:
     """台指期目前該看哪一盤：'0' 日盤（08:45–15:00）、'1' 夜盤（15:00–隔日 08:45，週末沿用週五夜盤）。"""
+    from stock_analysis_v117 import _is_tw_trading_day
+    if now.tzinfo is not None:
+        now = now.astimezone(TAIPEI_TZ)
     hm = now.hour * 100 + now.minute
-    return "0" if now.weekday() < 5 and 845 <= hm < 1500 else "1"
+    return "0" if _is_tw_trading_day(now.date()) and 845 <= hm < 1500 else "1"
 
 
 def parse_taifex(payload: dict[str, Any], session: str) -> dict[str, Any]:
@@ -425,10 +448,10 @@ def parse_taifex(payload: dict[str, Any], session: str) -> dict[str, Any]:
     suffix = "-F" if session == "0" else "-M"
     for x in ((payload or {}).get("RtData") or {}).get("QuoteList") or []:
         sym = str(x.get("SymbolID", ""))
-        if sym.startswith("TXF") and sym.endswith(suffix):
+        if re.fullmatch(r"TXF[A-Z][0-9]" + suffix, sym):   # 排除價差合約（如 TXFA7/B7-F）
             last, ref = _safe_f(x.get("CLastPrice")), _safe_f(x.get("CRefPrice"))
             if not last or not ref or last <= 0 or ref <= 0:
-                break
+                continue        # 結算日近月沒有成交時，改看次月
             d, t = str(x.get("CDate", "")), str(x.get("CTime", "")).zfill(6)
             return {"ok": True, "symbol": sym, "price": last, "prev": ref, "diff": last - ref,
                     "pct": round((last / ref - 1) * 100, 2), "last_date": f"{d[:4]}-{d[4:6]}-{d[6:8]}",
@@ -439,16 +462,24 @@ def parse_taifex(payload: dict[str, Any], session: str) -> dict[str, Any]:
 def _fetch_taifex_quote(now: datetime | None = None) -> dict[str, Any]:
     """R11.7：Yahoo 沒有台指期報價，改讀期交所行情網（唯讀公開資料）。"""
     import requests
-    session = taifex_session(now or datetime.now(TAIPEI_TZ))
-    try:
+    first = taifex_session(now or datetime.now(TAIPEI_TZ))
+
+    def _one(session):
         r = requests.post("https://mis.taifex.com.tw/futures/api/getQuoteList", timeout=(2.0, 4.0),
                           json={"MarketType": session, "SymbolType": "F", "KindID": "1", "CID": "TXF", "ExpireMonth": "",
                                 "RowSize": "全部", "PageNo": "", "SortColumn": "", "AscDesc": "A"},
                           headers={"User-Agent": "Mozilla/5.0", "Referer": "https://mis.taifex.com.tw/futures/",
                                    "Origin": "https://mis.taifex.com.tw"})
         return parse_taifex(r.json(), session)
-    except Exception:
-        return {"ok": False, "symbol": "TXF"}
+
+    for session in (first, "0" if first == "1" else "1"):   # 這一盤還沒有成交時，沿用前一盤（畫面會標日盤／夜盤與時間）
+        try:
+            got = _one(session)
+        except Exception:
+            continue
+        if got["ok"]:
+            return got
+    return {"ok": False, "symbol": "TXF"}
 
 
 def _build_wave_df_from_hist(hist: pd.DataFrame | None) -> pd.DataFrame | None:
@@ -761,16 +792,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None, hist_map=None)
         raw_prob = 52 + int(round(expected_mid * 9.0)) + (5 if above_ma20 else -4)
         up_prob = max(32, min(84, raw_prob))
 
-        if code == "00631L":
-            tag = "槓桿 ETF・反彈遇壓分批調節"
-        elif above_ma20 and v_ratio >= 1.1:
-            tag = "站穩月線量增・ROD分批觀察"
-        elif above_ma20:
-            tag = "守穩月線・拉回限價"
-        elif chg_pct <= -8.5:
-            tag = "跌停/重挫消化・09:30前禁接刀"
-        else:
-            tag = "月線下方整理・防禦觀望"
+        tag = ma_tag(code, above_ma20, v_ratio, chg_pct)
 
         atr_abs = float(tr.tail(14).mean()) if len(tr) >= 5 else c1 * 0.028
         low20 = float(lows.tail(20).min())
@@ -796,6 +818,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None, hist_map=None)
                 "chg_pct": chg_pct,
                 "vol_lots": v_lots,
                 "above_ma20": above_ma20,
+                "v_ratio": round(float(v_ratio), 3),
                 "ma20": round(ma20, 2),
                 "est_lo": est_lo,
                 "est_hi": est_hi,
@@ -814,7 +837,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None, hist_map=None)
 
 @st.cache_data(ttl=300, show_spinner=False)
 def fetch_full_warroom_bundle(extra_symbols: tuple = ()) -> dict[str, Any]:
-    """平行整合華爾街終盤、全球五維度週報、大盤／2330／★8039 深度波浪與全 67 檔即時數據."""
+    """平行整合華爾街終盤、全球五維度週報、大盤／2330／★8039 深度波浪與全 101 檔即時數據."""
     us_quotes: dict[str, dict[str, Any]] = {}
     from market_live import background_jobs, _ready
     macro_job = (background_jobs().submit("weekly_macro", fetch_global_weekly_radar_snapshot)
@@ -835,9 +858,12 @@ def fetch_full_warroom_bundle(extra_symbols: tuple = ()) -> dict[str, Any]:
             except Exception:
                 us_quotes[k] = {"ok": False}
 
-        tw_pack = fut_tw.result(timeout=12)
-        p2330 = fut_2330.result(timeout=12)
-        p8039 = fut_8039.result(timeout=12)
+        def _pack(f):
+            try:
+                return f.result(timeout=12) or {"ok": False}
+            except Exception:       # 單一標的逾時只標 ★待核對，不讓整份戰報失敗
+                return {"ok": False}
+        tw_pack, p2330, p8039 = _pack(fut_tw), _pack(fut_2330), _pack(fut_8039)
         try:
             wl_hist = fut_hist.result(timeout=20)
         except Exception:
@@ -1115,7 +1141,7 @@ def _format_leader_wave_section(
         lines.append("1. 艾略特波浪：★待核對（有效波段轉折資料累積中）")
 
     ma60_str = f"{ma60:,.1f}" if ma60 else "★待核對"
-    ma_status = "🟢 站穩月線" if c >= ma20 else "🔴 月線下方修正"
+    ma_status = "▲ 站上月線" if c >= ma20 else "▼ 月線下方修正"
     vol_str = (
         f"5D/20D 均量比 {v_ratio:.2f}x（5日均 {int(pack['v5_lots']):,} 張 vs 20日均 {int(pack['v20_lots']):,} 張）"
         if v_ratio is not None
@@ -1141,8 +1167,13 @@ def split_line_memo_parts(
     max_chars: int = 4850,
 ) -> list[str]:
     """將完整戰報依段落安全切分為多篇純文字（每篇嚴格 <= 5,000 字元、零 HTML 標籤、每篇附免責聲明）."""
-    clean_sections = [re.sub(r"<[^>]+>", "", s).strip() for s in sections if s and s.strip()]
-    body_budget = max(2000, min(max_chars, 4950) - 260)
+    clean_sections = [re.sub(r"</?[A-Za-z][^<>]*>", "", s).strip() for s in sections if s and s.strip()]
+    # 頁首、頁尾與兩次免責聲明都要算進字數，不能用固定值估
+    overhead = 2 * len(DISCLAIMER_LINE) + len(report_title) + len(meta_line) + 3 * len(DIVIDER) + 140
+    limit = min(max_chars, 4950)
+    body_budget = max(500, limit - overhead)
+    clean_sections = ["\n".join(ln[i:i + body_budget - 60] for ln in s.splitlines()
+                                for i in range(0, max(len(ln), 1), body_budget - 60)) for s in clean_sections]
 
     chunks: list[list[str]] = []
     cur_lines: list[str] = []
@@ -1204,7 +1235,7 @@ def split_line_memo_parts(
         ftr = (
             f"\n{DIVIDER}\n⬇️ 請接續複製【第 {idx + 1} 篇／共 {total_parts} 篇】"
             if idx < total_parts
-            else (f"\n{DIVIDER}\n✅ V11.12.0 R12.4 一鍵戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
+            else (f"\n{DIVIDER}\n✅ V11.12.0 R12.5 一鍵戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
                   f"\n{DISCLAIMER_LINE}")
         )
         part_txt = hdr + "\n" + "\n".join(ch_lines) + ftr
@@ -1430,7 +1461,8 @@ def build_warroom_report_parts(
     for row in wl67:
         by_grp.setdefault(row["group"], []).append(row)
 
-    target_groups = GROUP_DISPLAY_ORDER[:4] if compact_mode else GROUP_DISPLAY_ORDER
+    core = (_policy.G_SPECIAL, _policy.G_STAR, _policy.G_FIVE, _policy.G_CORE, MY_GROUP)
+    target_groups = [g for g in GROUP_DISPLAY_ORDER if g[0] in core] if compact_mode else GROUP_DISPLAY_ORDER
     top6 = top6_candidates(wl67)  # R11.2：Top 8
     top_lines = [f"💎【五之一、{target_wd_str} 零股可入手 Top 8（規則式篩選：站上月線、未拉高、防守距離 0.5 ATR～8%；非推薦）】"]
     for n, (it, plan) in enumerate(top6, 1):
@@ -1506,7 +1538,7 @@ def build_warroom_report_parts(
                  f"｜台指期：{wtx_str}｜台股紅漲綠跌")
     if direct:
         meta_line = (f"{context98}｜個股查詢 {live_at}｜背景資料 {bundle['generated_at']}｜台股紅漲綠跌")
-    report_title = f"V11.12.0 R12.4 一鍵戰報｜燈號 ✕ 總經 ✕ 54時段 ✕ Top8 ✕ 全{len(wl67)}檔買賣點（{target_wd_str}）"
+    report_title = f"V11.12.0 R12.5 一鍵戰報｜燈號 ✕ 總經 ✕ 54時段 ✕ Top8 ✕ 全{len(wl67)}檔買賣點（{target_wd_str}）"
 
     parts = split_line_memo_parts(
         report_title=report_title,
@@ -1568,7 +1600,14 @@ def render_daily_warroom_report_mode(
     pooled = collect_extra_symbols(stock_names=stock_names, session=st.session_state, typed=typed)
     extra = tuple((str(a), str(b)) for a, b in list(extra_symbols or []) + pooled)
     my_codes = st.session_state.get("mqd_watch_codes")
-    specs = build_watchlist_specs(extra, base_codes=my_codes if isinstance(my_codes, list) and my_codes else None)
+    my_codes = my_codes if isinstance(my_codes, list) and my_codes else None
+    if my_codes:
+        # 使用「我的清單」時以清單為準：自選卡與庫存只提供名稱和市場別，不會把已移除的股票加回來
+        added = collect_extra_symbols(stock_names=stock_names, session={}, typed=typed)
+        specs = build_watchlist_specs(added, base_codes=my_codes, lookup=extra)
+        extra = tuple((str(a), str(b)) for a, b in added)
+    else:
+        specs = build_watchlist_specs(extra)
     if my_codes:
         st.caption(f"⭐ 依「我的清單」{len(my_codes)} 檔產出（到「⚡ 一鍵戰報 → ⭐ 我的清單」可還原完整 101 檔）")
     n_total = len(specs)
@@ -1624,14 +1663,11 @@ def render_daily_warroom_report_mode(
         @st.fragment(run_every=1)
         def _finish_report():
             if pending.done():
-                if pending.exception() is None:
-                    st.rerun()
-                else:
-                    st.warning("跨市背景資料讀取失敗，可手動刷新重試。")
+                st.rerun()      # 失敗時也重畫一次：上方會改顯示原因，並停止每秒檢查
         _finish_report()
 
 
-REFRESH_REVISION = "11120-r124"
+REFRESH_REVISION = "11120-r125"
 FILL_TRIES = 3
 FILL_EVERY = 4
 

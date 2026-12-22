@@ -22,7 +22,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 from html import escape
 
-REFRESH_REVISION = "11120-r124"
+REFRESH_REVISION = "11120-r125"
 
 import numpy as np
 import pandas as pd
@@ -353,6 +353,33 @@ def lean_text(rates: dict) -> str:
         return f"碰到上檔目標（{u:.0f}%）與跌到回檔支撐（{s:.0f}%）的機率相近"
     return (f"碰到上檔目標的機率（{u:.0f}%）高於跌到回檔支撐（{s:.0f}%）" if u > s else
             f"跌到回檔支撐的機率（{s:.0f}%）高於碰到上檔目標（{u:.0f}%）")
+
+
+def mini_html(res: dict | None, idx: dict | None = None, *, dark: bool = False) -> str:
+    """各頁頁首的大盤目標價精簡列；完整說明在首頁與「大盤分時」。"""
+    ink, sub, card, line = (("#EEF6FF", "#B8C7D9", "#0D1626", "#2B3C55") if dark
+                            else ("#10233D", "#3E5571", "#FFFFFF", "#C9D6E3"))
+    up, dn, am = ("#FF7C83", "#42DCA0", "#F5B14C") if dark else ("#C8233F", "#037D58", "#975800")
+    box = (f'<section aria-label="大盤目標價與回檔" style="background:{card};color:{ink};border:1px solid {line};border-radius:12px;'
+           'padding:8px 12px;margin:0 0 8px;font-size:13px;line-height:1.6;font-variant-numeric:tabular-nums">')
+    if not res:
+        return box + '🎯 <b>大盤目標價與回檔</b>　★待核對（加權日線載入中或不足）</section>'
+    lv, r, d = res["levels"], res["rates"], res.get("day")
+    if res["target_day"] == "今日":
+        when, day = "今日", d["date"] if d else None
+    else:
+        when, day = "下一交易日", next_session(res["base_day"])
+    head = f'<b>🎯 大盤{when}{f"（{day:%m/%d}）" if day else ""}</b>'
+    if res["flat"]:
+        return box + head + f'　{FLAT_NOTE}</section>'
+    seen = lambda k: ("　✓ 已觸及" if d["hit_" + k] else "　未觸及") if d and d["price"] and not d["final"] and not d["flat"] else ""
+    pull = (f'{"今日收盤" if d["final"] else "目前"}自高點回檔 {d["pull"]:.2f}%' if d and d["price"] else
+            f'收盤回檔 1% 以上的機率 {res["pull_prob"][1.0]:.0f}%')
+    return (box + '<div style="display:flex;flex-wrap:wrap;gap:0 14px;align-items:baseline">' + head
+            + f'<span style="color:{up}">上檔目標 <b>{lv["R1"]:,.0f}</b>（{r["R1"]:.0f}%）{seen("R1")}</span>'
+            + f'<span style="color:{dn}">回檔支撐 <b>{lv["S1"]:,.0f}</b>（{r["S1"]:.0f}%）{seen("S1")}</span>'
+            + f'<span style="color:{am}">{pull}</span>'
+            + f'<span style="color:{sub};font-size:12px">括號為過去 {res["samples"]} 個交易日碰到的比例，不是保證</span></div></section>')
 
 
 def hero_html(res: dict | None, idx: dict | None = None, *, dark: bool = False, loading: bool = False) -> str:

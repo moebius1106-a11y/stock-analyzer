@@ -14,7 +14,7 @@ from __future__ import annotations
 import datetime as _dt
 import math
 
-REFRESH_REVISION = "11120-r124"
+REFRESH_REVISION = "11120-r125"
 
 BULL, BEAR, NEUTRAL = "bull", "bear", "neutral"
 
@@ -489,7 +489,7 @@ def _flag_steps(p):
     return (f"旗形 5 步：①找旗桿：從最低 {f['pole_lo']:,.2f} 衝到最高 {f['top']:,.2f}，旗桿長 {f['pole']:,.2f} ✓"
             f"　②畫旗子：上緣連旗面高點、下緣畫平行線，回檔 {f['retrace']:.0%}（掉超過旗桿一半就不算）✓"
             f"　③看成交量：{step3}　④等突破：{step4}"
-            f"　⑤停損和目標：停損放旗子最低點下面 {f['stop']:,.2f}；目標＝把旗桿往上再量一次 ≈ {f['target']:,.2f}。"
+            f"　⑤停損和目標：型態停損參考旗子最低點下面 {f['stop']:,.2f}（實際停損以主防守價為準）；目標＝把旗桿往上再量一次 ≈ {f['target']:,.2f}。"
             "先等它站上去，再決定要不要買；步驟都對，也可能賠。")
 
 
@@ -643,7 +643,7 @@ def analyze(rows):
     if sup:
         z = sup[-1]
         lines.append(f"⑤ 回測區：下方 {z['label']} {z['lo']:,.2f}～{z['hi']:,.2f}，價格回到這裡且收回上方，才是比較好的觀察位置；"
-                     f"停損設缺口下緣 {z['lo']:,.2f} 之下，{tgt}。")
+                     f"缺口下緣 {z['lo']:,.2f} 是型態參考線，跌破代表這個觀察失效；實際停損看主結論的主防守價。{tgt}。")
     if res:
         z = res[-1]
         lines.append(f"⑤ 上方壓力：{z['label']} {z['lo']:,.2f}～{z['hi']:,.2f}。")
@@ -719,5 +719,6 @@ def brief(rows) -> str:
         if ev["i"] >= n - 3:
             bits.append(ev["label"])
     for p in res["patterns"][:1]:
-        bits.append(p["name"].split("（")[0] + {"forming": "形成中", "broken": "突破", "fake": "假突破"}[p["status"]])
+        bits.append(p["name"].split("（")[0] + {"forming": "形成中", "broken": "突破" if p["tone"] == "bull" else "跌破",
+                                                  "fake": "假突破" if p["tone"] == "bull" else "假跌破"}[p["status"]])
     return "・".join(bits[:3])

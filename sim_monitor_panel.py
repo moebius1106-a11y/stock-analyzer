@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 from html import escape
 import math
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ except ImportError:  # pragma: no cover
     st = None  # type: ignore[assignment]
 
 BASE_DIR = Path(__file__).resolve().parent
+REFRESH_REVISION = "11120-r125"
 TAIPEI_TZ = timezone(timedelta(hours=8))
 HEARTBEAT_STALE_SECONDS = 60
 
@@ -98,6 +100,10 @@ def format_signed_ntd(val: Any) -> tuple[str, str]:
 def classify_heartbeat(ts_str: str | None, now_dt: datetime | None = None) -> dict[str, Any]:
     """Classify heartbeat freshness without ever claiming normal trading when stale."""
     ref = now_dt or datetime.now(TAIPEI_TZ)
+    if ref.tzinfo is None:
+        ref = ref.replace(tzinfo=TAIPEI_TZ)       # 沒有時區的時間一律視為台灣時間
+    if ts_str and not re.search(r"\d[T ]\d{2}:\d{2}", str(ts_str)):
+        return {"status": "INVALID", "badge": "🔴 心跳只有日期、沒有時間", "stale": True, "age_s": None}
     if not ts_str:
         return {"status": "MISSING", "badge": "🔴 缺心跳時間", "stale": True, "age_s": None}
     try:
@@ -220,7 +226,7 @@ def round_stats(df: Any, pnl_col: str) -> dict[str, Any]:
     """
     if pd is None or df is None or pnl_col not in getattr(df, "columns", []):
         return {"total": 0, "wins": 0, "losses": 0, "ties": 0, "net": None, "skipped": 0}
-    rows = df
+    rows = df.loc[:, ~df.columns.duplicated()]      # 重複欄名只取第一欄
     if "closed" in rows.columns:
         closed = rows["closed"].astype(str).str.strip()
         rows = rows[rows["closed"].notna() & (closed != "") & (closed.str.lower() != "nan")]
@@ -347,6 +353,24 @@ def _auto_find_v22_data_dir() -> Path | None:
     return None
 
 
+def _render_account_csv(plan: str, cp: Path) -> None:
+    if cp.exists() and pd is not None:
+        try:
+            df_c = pd.read_csv(cp)
+            if not df_c.empty:
+                st.dataframe(df_c.tail(20), use_container_width=True, hide_index=True)
+                st.download_button(
+                    f"💾 下載 {plan} 帳戶對帳 CSV",
+                    data=csv_download(df_c),
+                    file_name=f"{plan}.csv",
+                    mime="text/csv",
+                    use_container_width=True,
+                    key=f"v116_v22_dl_{plan}",
+                )
+        except Exception as exc:
+            st.warning(f"⚠️ `{cp.name}` 讀取失敗：{exc}")
+
+
 def _render_v22_accounts(data_dir: Path) -> bool:
     """唯讀渲染 TWQuant v2.2 原生 A/B 雙帳戶狀態（data/A.json, B.json, A.csv, B.csv, *.audit.json）."""
     found_any = False
@@ -368,6 +392,7 @@ def _render_v22_accounts(data_dir: Path) -> bool:
         st.markdown(f"#### 🤖 {title}")
         if view["unavailable"]:
             st.error(f"⚠️ 無法讀取 `{plan}.json`（{view['reason']}），請勿誤判為零獲利或空帳。")
+            _render_account_csv(plan, cp)     # 狀態檔壞了，對帳檔仍可看
             continue
 
         hb = view["heartbeat"]
@@ -399,22 +424,14 @@ def _render_v22_accounts(data_dir: Path) -> bool:
             unsafe_allow_html=True,
         )
 
-        if cp.exists() and pd is not None:
-            try:
-                df_c = pd.read_csv(cp)
-                if not df_c.empty:
-                    st.dataframe(df_c.tail(20), use_container_width=True, hide_index=True)
-                    st.download_button(
-                        f"💾 下載 {plan} 帳戶對帳 CSV",
-                        data=csv_download(df_c),
-                        file_name=f"{plan}.csv",
-                        mime="text/csv",
-                        use_container_width=True,
-                        key=f"v116_v22_dl_{plan}",
-                    )
-            except Exception as exc:
-                st.warning(f"⚠️ `{cp.name}` 讀取失敗：{exc}")
+        _render_account_csv(plan, cp)
     return found_any
+
+
+def _cents(raw: Any) -> float | None:
+    """帳本以「分」儲存；缺欄位回傳 None，不以 0 代替。"""
+    v = normalize_number(raw)
+    return None if v is None else v / 100
 
 
 def parse_auto_status_v28(data: Any) -> dict[str, Any] | None:
@@ -441,9 +458,9 @@ def parse_auto_status_v28(data: Any) -> dict[str, Any] | None:
     for e in recent:
         kinds[str(e.get("kind"))] = kinds.get(str(e.get("kind")), 0) + 1
     return {"time": str(data.get("time") or ""), "rows": rows,
-            "fut_equity": (normalize_number(fut.get("equity")) or 0) / 100,
-            "fut_net": (normalize_number(fut.get("net_realized")) or 0) / 100,
-            "fut_halt": bool(fut.get("halt_new")), "kinds": kinds, "recent": recent[-10:]}
+            "fut_equity": _cents(fut.get("equity")),
+            "fut_net": _cents(fut.get("net_realized")),
+            "fut_halt": fut.get("halt_new") if isinstance(fut.get("halt_new"), bool) else None, "kinds": kinds, "recent": recent[-10:]}
 
 
 def _render_auto_status_v28(view: dict[str, Any]) -> None:
@@ -455,13 +472,42 @@ def _render_auto_status_v28(view: dict[str, Any]) -> None:
     if pd is not None:
         st.dataframe(pd.DataFrame(view["rows"]), hide_index=True, use_container_width=True)
     c1, c2, c3 = st.columns(3)
-    c1.metric("期貨帳權益（元）", f"{view['fut_equity']:,.0f}")
-    c2.metric("期貨已實現淨損益（元）", f"{view['fut_net']:+,.0f}")
-    c3.metric("期貨新倉", "暫停" if view["fut_halt"] else "允許")
+    c1.metric("期貨帳權益（元）", "★待核對" if view["fut_equity"] is None else f"{view['fut_equity']:,.0f}")
+    c2.metric("期貨已實現淨損益（元）", format_signed_ntd(None if view["fut_net"] is None else round(view["fut_net"]))[0])
+    c3.metric("期貨新倉", "★待核對" if view["fut_halt"] is None else "暫停" if view["fut_halt"] else "允許")
     if view["kinds"]:
         st.caption("最近 30 筆事件：" + "、".join(f"{k} {v}" for k, v in sorted(view["kinds"].items())))
     if view["kinds"].get("FETCH_ERROR", 0) >= 10:
         st.warning("最近事件多數是行情取得失敗（FETCH_ERROR），開盤區間可能無法成形，當天不會進場。")
+
+
+def _render_v22_upload(view: dict[str, Any]) -> None:
+    hb = view["heartbeat"]
+    if hb["stale"]:
+        st.warning(f"{hb['badge']} — 過期快照不可視為正常交易。")
+    if view["pending"]:
+        st.warning(f"🔒 跨日待平倉（PENDING_EXIT）：原時段 {', '.join(view['pending'])}")
+    if view["issue"] or view["errors"]:
+        st.warning(f"模擬程式告警：{view['issue'] or '未註明'}（錯誤 {view['errors']} 次）")
+    d_txt, d_cls = format_signed_ntd(view["day_net"])
+    w_txt, w_cls = format_signed_ntd(view["week_net"])
+    st.markdown(
+        f"""
+        <div class="sm-grid">
+            <div class="sm-box">
+                <div class="sm-lbl">帳戶 {escape(view['plan'])} 當日 / 當週已實現</div>
+                <div class="sm-val {d_cls}">{d_txt}</div>
+                <div class="sm-meta">單週：<span class="{w_cls}">{w_txt}</span> ｜ 浮動：{format_signed_ntd(view["mark"])[0]}</div>
+            </div>
+            <div class="sm-box">
+                <div class="sm-lbl">風控 / 心跳狀態</div>
+                <div class="sm-val">{escape(view['gate_label'])}</div>
+                <div class="sm-meta">事件：{escape(view['event'])} ｜ {hb['badge']}</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def render_sim_monitor_panel_mode() -> None:
@@ -491,9 +537,9 @@ def render_sim_monitor_panel_mode() -> None:
 
     # 2. 相容 LocalSim live_status.json / daily_rounds_reconcile.csv 與雲端手機上傳
     local_status = _auto_find_local_file([
+        "data/paper_auto/auto_status.json",
         "state/live_status.json",
         "../TWQuantAutoTrader/state/live_status.json",
-        "../TWQuant-v2.7-claude/data/paper_auto/auto_status.json",
         "../TWQuant/data/paper_auto/auto_status.json",
     ])
     local_csv = _auto_find_local_file([
@@ -550,43 +596,25 @@ def render_sim_monitor_panel_mode() -> None:
     v28 = parse_auto_status_v28(status_data) if status_data is not None else None
     if v28 is not None:
         _render_auto_status_v28(v28)
-        return
+        status_data = None              # 已顯示；繼續往下畫同時上傳的對帳 CSV
     if status_data is not None and "books" in status_data:
         st.error("auto_status.json 欄位不完整或型別不符，暫不顯示（不以零代替）。")
-        return
+        status_data = None
 
     # 若上傳的是 TWQuant v2.2 格式（含 plan + gate + time）
     if status_data is not None and ("plan" in status_data or "gate" in status_data):
-        view = parse_v22_account_status(str(status_data.get("plan", "?")), json.dumps(status_data))
+        plan = str(status_data.get("plan") or "").strip().upper()
+        if not plan:                    # 舊檔沒有帳戶欄位時，用檔名 A.json／B.json 判斷
+            m = re.match(r"([AB])(?=[^A-Za-z]|$)", str(getattr(up_json, "name", "")).upper())
+            plan = m.group(1) if m else "?"
+        view = parse_v22_account_status(plan, json.dumps(status_data))
         if view["unavailable"]:
-            st.error("狀態格式異常，請核對帳戶與欄位。")
-            return
-        hb = view["heartbeat"]
-        if hb["stale"]:
-            st.warning(f"{hb['badge']} — 過期快照不可視為正常交易。")
-        d_txt, d_cls = format_signed_ntd(view["day_net"])
-        w_txt, w_cls = format_signed_ntd(view["week_net"])
-        st.markdown(
-            f"""
-            <div class="sm-grid">
-                <div class="sm-box">
-                    <div class="sm-lbl">帳戶 {escape(view['plan'])} 當日 / 當週已實現</div>
-                    <div class="sm-val {d_cls}">{d_txt}</div>
-                    <div class="sm-meta">單週：<span class="{w_cls}">{w_txt}</span></div>
-                </div>
-                <div class="sm-box">
-                    <div class="sm-lbl">風控 / 心跳狀態</div>
-                    <div class="sm-val">{escape(view['gate_label'])}</div>
-                    <div class="sm-meta">事件：{escape(view['event'])} ｜ {hb['badge']}</div>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+            st.error("狀態格式異常，請核對帳戶與欄位。" + ("（檔案沒有帳戶欄位，檔名請用 A.json 或 B.json）" if plan == "?" else ""))
+        else:
+            _render_v22_upload(view)
+    elif status_data is not None and not valid_legacy(status_data):
+        st.error("無法辨識模擬狀態或欄位異常，請確認來源。")
     elif status_data is not None:
-        if not valid_legacy(status_data):
-            st.error("無法辨識模擬狀態或欄位異常，請確認來源。")
-            return
         act_cnt = int(normalize_number(status_data.get("active_rounds_count")) or 0)
         cls_cnt = int(normalize_number(status_data.get("closed_rounds_count")) or 0)
         tot_txt, pnl_cls = format_signed_ntd(status_data.get("total_net_pnl_ntd"))

@@ -37,9 +37,10 @@ def _align_release():
     with _release_lock():
         for name in ("desk_ui.external_score", "desk_ui.daily_levels", "desk_ui.verdict", "desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report",
                      "gemini_client", "taiex_19modules", "ai_research_agents", "tradermonty_suite",
-                     "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui"):
+                     "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
+                     "desk_ui.us_market", "quant_enhancer", "sim_monitor_panel"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r124":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r125":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -4780,6 +4781,15 @@ if st.session_state.pop("_mqd_guide_save", False):
     _store_cmd["guide_done"] = True
 _mqd_stored = _muse.store(**_store_cmd)
 _mylist.restore_from_browser(_mqd_stored)
+# R12.5：最上層的美股即時時段（23 小時交易），全站每頁都有；純時間推算，不連網
+@st.fragment(run_every=20)
+def _us_session_bar():
+    from desk_ui import us_market as _usm
+    st.markdown(_usm.bar_html(datetime.now(TAIPEI_TZ), dark="深空曜石" in str(user_memory.get("ui_theme", ""))),
+                unsafe_allow_html=True)
+
+
+_us_session_bar()
 _market_top = st.empty()
 _market_strip = st.empty()
 
@@ -4807,23 +4817,36 @@ else:
     _header_quote()
 
 # R11.8：進站第一眼——大盤目標價與回檔機率（只放首頁；詳細數據在「大盤分時」）
+def _index_levels():
+    """加權指數的當日目標價與回檔（首頁大卡與各頁精簡列共用）。"""
+    from desk_ui import daily_levels as _dl
+    _job = market98.background_jobs().submit(("bench", "^TWII"), fetch_and_calc, "^TWII")
+    _wait_daily([_job], timeout=0.8)
+    _df = market98._ready(_job)
+    _df = df_market if _df is None else _df
+    _idx = st.session_state.get("market98_index")
+    _idx = market98.classify(_idx, datetime.now(TAIPEI_TZ)) if _idx else None
+    try:
+        _res = _dl.index_result(_df, _idx, datetime.now(TAIPEI_TZ)) if _df is not None else None
+    except Exception:
+        _res = None
+    return _dl, _res, _idx, _df is None and not _job.done()
+
+
 if st.session_state.main_mode == "mobile_chip_live":
     @st.fragment(run_every=15)
     def _home_index_hero():
-        from desk_ui import daily_levels as _dl
-        _job = market98.background_jobs().submit(("bench", "^TWII"), fetch_and_calc, "^TWII")
-        _wait_daily([_job], timeout=0.8)
-        _df = market98._ready(_job)
-        _df = df_market if _df is None else _df
-        _idx = st.session_state.get("market98_index")
-        _idx = market98.classify(_idx, datetime.now(TAIPEI_TZ)) if _idx else None
-        try:
-            _res = _dl.index_result(_df, _idx, datetime.now(TAIPEI_TZ)) if _df is not None else None
-        except Exception:
-            _res = None
+        _dl, _res, _idx, _loading = _index_levels()
         st.markdown(_dl.hero_html(_res, _idx, dark="深空曜石" in str(user_memory.get("ui_theme", "")),
-                                  loading=_df is None and not _job.done()), unsafe_allow_html=True)
+                                  loading=_loading), unsafe_allow_html=True)
     _home_index_hero()
+else:
+    @st.fragment(run_every=30)
+    def _index_level_line():
+        _dl, _res, _idx, _ = _index_levels()
+        st.markdown(_dl.mini_html(_res, _idx, dark="深空曜石" in str(user_memory.get("ui_theme", ""))),
+                    unsafe_allow_html=True)
+    _index_level_line()
 
 
 # === V11.5 置頂單手直達導航列（『⚡ 一鍵戰報』緊鄰『📡 即時』置頂，按下去立即產出全 67 檔戰報） ===

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 
-REFRESH_REVISION = "11120-r124"
+REFRESH_REVISION = "11120-r125"
 
 G_CY_A = "🛡️資安・體質優先"
 G_CY_B = "🛡️資安・強勢等回測"

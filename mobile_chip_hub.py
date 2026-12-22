@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r124"
+REFRESH_REVISION = "11120-r125"
 
 
 def _refresh_ticks_if_due(
@@ -2474,7 +2474,7 @@ def parse_portfolio_rows(frame: pd.DataFrame | None) -> tuple[list[dict[str, Any
     problems: list[str] = []
     for i, row in enumerate(frame.head(PF_MAX_ROWS).itertuples(index=False), start=1):
         raw_code, raw_shares, raw_cost = (list(row) + [None, None, None])[:3]
-        if (raw_code is None or str(raw_code).strip() in ("", "nan", "None")) and (
+        if (raw_code is None or raw_code is pd.NA or str(raw_code).strip() in ("", "nan", "None", "<NA>")) and (
                 raw_shares is None or pd.isna(raw_shares)):
             continue
         code, err = _validate_switch_code(str(raw_code or ""), "")
@@ -2492,7 +2492,7 @@ def parse_portfolio_rows(frame: pd.DataFrame | None) -> tuple[list[dict[str, Any
             problems.append(f"第 {i} 列 {code} 股數需為正整數（1 張 = 1000 股）")
             continue
         cost: float | None = None
-        if raw_cost is not None and not (isinstance(raw_cost, float) and np.isnan(raw_cost)) and str(raw_cost).strip():
+        if raw_cost is not None and not pd.isna(raw_cost) and str(raw_cost).strip():
             try:
                 if isinstance(raw_cost, bool):
                     raise ValueError
@@ -2830,9 +2830,11 @@ def render_portfolio_page(fetch_fn: Callable[[str], dict | None], stock_names: d
                     loaded = pd.read_csv(up, dtype={"代號": str}, encoding="utf-8-sig", nrows=PF_MAX_ROWS + 1)
                     loaded.columns = [str(col).strip() for col in loaded.columns]
                     if list(loaded.columns[:3]) == PF_COLUMNS:
-                        base = loaded[PF_COLUMNS]
-                        if st.session_state.get("pf_csv_sig") != (up.name, getattr(up, "size", 0)):
-                            st.session_state["pf_csv_sig"] = (up.name, getattr(up, "size", 0))
+                        # 同一次上傳只匯入一次；之後的編輯、清空、載入示範都不會再被檔案蓋掉
+                        sig = getattr(up, "file_id", None) or (up.name, getattr(up, "size", 0))
+                        if st.session_state.get("pf_csv_sig") != sig:
+                            st.session_state["pf_csv_sig"] = sig
+                            st.session_state["pf_table"] = base = loaded[PF_COLUMNS]
                             st.session_state.pop("pf_editor", None)
                     else:
                         st.warning("CSV 欄位需依序為：代號、股數、成本均價")
@@ -2865,6 +2867,11 @@ def render_portfolio_page(fetch_fn: Callable[[str], dict | None], stock_names: d
         def _pulse():
             _refresh_holdings(fetch_fn, stock_names, market_fn, batch_fn, holdings, focus)
         _pulse()
+
+
+def _is_open_day(day) -> bool:
+    from stock_analysis_v117 import _is_tw_trading_day
+    return _is_tw_trading_day(day)
 
 
 def _align_portfolio_dates(rows, days, today):
@@ -2905,7 +2912,7 @@ def _refresh_holdings(fetch_fn, stock_names, market_fn, batch_fn, holdings, focu
     pulse = compute_portfolio_pulse(rows, matched)
     pulse["historical"] = bool(days and now.date().isoformat() not in days)
     if pulse["historical"]:
-        session_day = max(r["day"] for r in pulse["rows"] if r.get("day"))
+        session_day = max((r["day"] for r in pulse["rows"] if r.get("day")), default="★待核對")
         st.caption(f"資料日 {session_day} · 以下為該日收盤變化，暫停與今日加權比較。")
     if pulse["pending"]:
         st.caption(f"尚有 {len(pulse['pending'])} 檔無同日價格，市值與損益僅包含可估值持股。")
@@ -3006,6 +3013,10 @@ def render_mobile_chip_hub_mode(
                     current.pop("twse_live", None)
                     _clear_tape(new_c)
                 if current is None:
+                    # 自訂檢視最多留 30 檔，避免越查越多、每輪報價越來越慢
+                    custom = [r for r in st.session_state["mc_watchlist"] if r.get("tags") == ["自訂檢視"]]
+                    for old in custom[29:]:
+                        st.session_state["mc_watchlist"].remove(old)
                     st.session_state["mc_watchlist"].insert(
                         0,
                         {
@@ -3082,7 +3093,7 @@ def render_mobile_chip_hub_mode(
         return
 
     now_tw = datetime.now(TAIPEI_TZ)
-    in_market_hours = (now_tw.weekday() < 5) and ("08:55" <= now_tw.strftime("%H:%M") <= "13:40")
+    in_market_hours = _is_open_day(now_tw.date()) and ("08:55" <= now_tw.strftime("%H:%M") <= "13:40")
 
     with r_c1:
         live_auto = st.toggle("自動 10 秒", value=in_market_hours, key="v11_live_auto")
@@ -3190,10 +3201,10 @@ def render_mobile_chip_hub_mode(
             ma60_val = None
             local_now = datetime.now(TAIPEI_TZ)
             if isinstance(daily, pd.DataFrame) and {"date", "close"} <= set(daily):
-                confirmed = twse_live and regular_trade(twse_live, local_now)
-                if not twse_live or confirmed:
-                    ma60_val = quarter_average(quarter_basis(daily["date"], daily["close"]),
-                                               local_now.date(), row.get("price") if confirmed else None)
+                confirmed = twse_live and (regular_trade(twse_live, local_now) or feeds.delayed_close(twse_live, local_now))
+                # 盤前盤後的參考價不是成交，不併入均線；季線照日線收盤計算，不能整欄空白
+                ma60_val = quarter_average(quarter_basis(daily["date"], daily["close"]),
+                                           local_now.date(), row.get("price") if confirmed else None)
             ma60_badge = compute_ma60_badge(row.get("price"), ma60_val)
             row["ma60"] = ma60_val
             row["ma60_badge"] = ma60_badge
@@ -3237,7 +3248,7 @@ def render_mobile_chip_hub_mode(
         # 兩個固定位置輪流使用：同一檔的 10 秒刷新在原地更新（不閃白）；
         # 換股時改用另一個位置，舊位置立刻換成空白元件，上一檔的法人／防守價不會殘留。
         parity = int(st.session_state.get("mc_slot", 0))
-        if code_changed:
+        if code_changed or changed:
             parity = 1 - parity
             st.session_state["mc_slot"] = parity
         box = None
@@ -3305,7 +3316,8 @@ def render_mobile_chip_hub_mode(
         twse_live = cur.get("twse_live")
         badge = (quote_status_fn(twse_live) if twse_live and quote_status_fn
                  else cur.get("status_label", ""))
-        if twse_live and not regular_trade(twse_live, datetime.now(TAIPEI_TZ)):
+        if twse_live and not (regular_trade(twse_live, datetime.now(TAIPEI_TZ))
+                              or feeds.delayed_close(twse_live, datetime.now(TAIPEI_TZ))):
             _clear_tape(sel_code)
             twse_live = None
 
