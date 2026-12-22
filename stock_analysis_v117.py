@@ -1,4 +1,4 @@
-"""V11.7 深度個股技術分析與風險決策輔助模組（模組 44｜單層扁平・參考 Vercel 股票分析系統的頁面架構重寫，公式不同）.
+"""V11.7 深度個股技術分析與風險決策輔助模組（模組 44｜單層扁平・評分公式與 Vercel 外部風險站一致，見 desk_ui/external_score.py）.
 
 完整收錄 6 大核心分析引擎（純函式計算核心，支援零外部依賴離線單元測試）：
 1. 十大技術指標評分與衝突偵測（SMA 20/60、MACD、ADX/DI、RSI、KD、CCI、BBANDS、ATR、OBV、MFI）
@@ -93,7 +93,7 @@ INDUSTRY_WEIGHTS = {
 # ============================================================================
 
 INDICATOR_BASIS_NOTE = (
-    "📐 指標參數：RSI(14，Wilder 平滑)、MACD(12, 26, 9；表內為柱狀 OSC＝DIF－DEA)、KD(9, 3, 3)、"
+    "📐 指標參數：RSI(14，Wilder 平滑)、MACD(12, 26, 9；表內為柱狀 OSC＝DIF－DEA)、KD(9, 3, 3) 簡單平均、CCI(14)、"
     "均線 5／20／60 日、ATR(14，Wilder)｜價格基準：yfinance 未還原權息日 K（不含盤中即時價）"
 )
 
@@ -866,7 +866,7 @@ def _fetch_stock_ohlcv_and_valuation(code: str) -> tuple[list[dict[str, Any]], d
         sym = f"{code}{suffix}"
         try:
             tk = yf.Ticker(sym)
-            df = tk.history(period="1y", interval="1d", auto_adjust=False)
+            df = tk.history(period="2y", interval="1d", auto_adjust=False)   # R12：外部站取 400 個日曆天，由 window() 裁切
             if df is None or df.empty:
                 continue
             if isinstance(df.columns, pd.MultiIndex):
@@ -915,35 +915,25 @@ def _fetch_stock_ohlcv_and_valuation(code: str) -> tuple[list[dict[str, Any]], d
     return [], {}, ""
 
 
-def _fetch_overnight_and_vix(industry: str, use_overnight: bool, use_vix: bool) -> tuple[float | None, float | None]:
+def _fetch_overnight_and_vix(industry: str, use_overnight: bool, use_vix: bool) -> tuple[float | None, dict | None]:
+    """R12：美股隔夜分數與 VIX 分級改用外部風險站公式（desk_ui/external_score.py）；只採已收盤交易日。"""
     if yf is None:
         return None, None
-    overnight_score = None
-    if use_overnight:
-        weights = INDUSTRY_WEIGHTS.get(industry, INDUSTRY_WEIGHTS["半導體/電子/科技"])
-        weighted_ret, w_sum = 0.0, 0.0
-        for sym, w in weights.items():
-            try:
-                h = completed_us_frame(yf.Ticker(sym).history(period="10d", interval="1d"))
-                if (closes := _recent_closes(h, 2)):
-                    c1, c0 = closes
-                    if c1 > 0:
-                        weighted_ret += ((c0 - c1) / c1 * 100.0) * w
-                        w_sum += w
-            except Exception:
-                continue
-        if w_sum > 0:
-            overnight_score = max(-100.0, min(100.0, round((weighted_ret / w_sum) * 20.0, 1)))
+    from desk_ui import external_score as xs
 
-    vix_level = None
-    if use_vix:
+    def closes(sym, period, need):
         try:
-            vh = completed_us_frame(yf.Ticker("^VIX").history(period="10d", interval="1d"))
-            if (closes := _recent_closes(vh, 1)):
-                vix_level = round(closes[0], 2)
+            h = completed_us_frame(yf.Ticker(sym).history(period=period, interval="1d", auto_adjust=False))
+            return _recent_closes(h.dropna(subset=["Close"]), need)
         except Exception:
-            vix_level = None
-    return overnight_score, vix_level
+            return None
+
+    overnight = None
+    if use_overnight:
+        weights = xs.US_WEIGHTS.get(industry, xs.US_WEIGHTS["半導體/電子/科技"])
+        overnight = xs.overnight_score({k: closes(k, "6mo", 60) or [] for k in weights}, industry)
+    vix = xs.vix_state(closes("^VIX", "2y", 260) or []) if use_vix else None
+    return overnight, vix
 
 
 def data_age_days(last_date: str, today: date | None = None) -> int | None:
@@ -1117,15 +1107,40 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
 
     with st.spinner(f"正在載入 {code} 歷史價量與跨市風險數據…"):
         bars, val, sym_used = _fetch_stock_cached(code)
-        overnight_score, vix_level = _fetch_overnight_cached(industry, use_overnight, use_vix)
+        overnight_score, vix = _fetch_overnight_cached(industry, use_overnight, use_vix)
 
     if len(bars) < 25 or not valid_daily_bars(bars):
         st.error(f"無法取得 `{code}` 足夠歷史 K 線資料（★待核對），請確認代號或網路連線。")
         return
 
+    # R12：評分、葛蘭碧、結論全部採外部風險站公式；日 K 只取最近 400 個日曆天
+    from desk_ui import external_score as xs
+    bars = xs.window(bars)
     series = compute_series(bars)
-    ind_rows, tech_score = evaluate_ten_indicators(series)
-    dec = compute_final_decision(tech_score, overnight_score, use_overnight, vix_level, use_vix)
+    ind = xs.indicators(bars, series)
+    if ind is None:
+        st.warning(f"`{code}` 只有 {len(bars)} 根日 K，不足以計算季線與十大指標（★待核對），僅顯示歷史圖表。")
+        _render_plotly_chart(bars[-120:], {k: v[-120:] for k, v in series.items()}, chart_opts, dark=dark)
+        return
+    series.update(xs.kd_cci(bars))
+    tech_score, cats = xs.technical_score(ind)
+    clash = xs.conflicts(ind)
+    failed = xs.buy_filter(ind, cats, series, overnight_score if use_overnight else None)
+    vix_info = vix if isinstance(vix, dict) else None
+    res = xs.decide(tech_score, overnight_score if use_overnight else None, vix_info if use_vix else None, failed)
+    pos_pct = int(round(res["position"] * 100))
+    if not use_vix:
+        vix_txt = "未啟用"
+    elif vix is None:
+        vix_txt = "★待核對"
+    elif vix_info:
+        vix_txt = f"{vix_info['label']}（{vix_info['close']:.2f}）"
+    else:
+        vix_txt = f"{float(vix):.1f}"
+    icon = "🟢" if res["final"] >= 35 and pos_pct else "🔴" if res["final"] <= -35 or "風險過高" in res["label"] else "⚪"
+    dec = {"final_score": res["final"], "vix_status": vix_txt, "suggested_pos_pct": pos_pct,
+           "badge": f"{icon} {res['label']}",
+           "banner": f"{icon} {res['label']}" + ("（不建議買進，也不做空）" if res["final"] <= -35 else "")}
     disp_name = (stock_names or {}).get(code) or val.get("name") or code
     close_now = series["close"][-1]
     atr_now = series["atr"][-1]
@@ -1152,21 +1167,21 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     k1, k2, k3 = st.columns(3)
     k1.metric("收盤價", f"{close_now:,.2f}")
     k2.metric("參考分數（暫停判讀）" if paused else "最終方向分數", f"{dec['final_score']:+.1f}")
-    k3.metric("個股技術分數", f"{tech_score:+.1f}")
+    k3.metric("個股技術分數", f"{tech_score:+.1f}", help="四大類加權：趨勢 35%、動能 25%、波動 20%、量能 20%")
     k4, k5, k6 = st.columns(3)
     k4.metric("美股隔夜分數", f"{overnight_score:+.1f}" if (use_overnight and overnight_score is not None) else ("未啟用" if not use_overnight else "★待核對"))
     k5.metric("VIX 風險狀態", dec["vix_status"])
     k6.metric("建議部位（佔標準部位）", "暫停（★待核對）" if paused else f"{dec['suggested_pos_pct']}%")
 
     # 中文判斷說明
-    risks = [f"{r['指標']} 呈「{r['方向']}」（{r['目前數值']}）" for r in ind_rows if r["方向"] == "偏空"][:4]
-    st.caption("ℹ️ 本頁和外部風險站用同一份日 K，但不是同一套公式：KD（本頁為台股慣用的遞迴平滑，外部站為簡單平均）與 "
-               "CCI（本頁 20 日，外部站 14 日）算法不同；技術／隔夜權重為本頁 75%／25%、外部站 80%／20%；指標配分、隔夜分數、"
-               "VIX 分級與葛蘭碧條件也不同，所以數值與結論可能不一樣，不能直接比大小。VIX 與美股隔夜以最近一個已收盤交易日計算。")
+    ups, downs = ([f"{xs.NAMES[k]}（{v['value']}）" for k, v in ind.items() if v["score"] * sign > 0] for sign in (1, -1))
+    vix_more = (f"（一年百分位 {vix_info['percentile']:.0f}%，買進門檻 {vix_info['threshold']} 分、"
+                f"建議部位上限 {vix_info['ratio'] * 100:.0f}%）" if vix_info else "")
     st.markdown("#### 📝 中文判斷說明")
     st.markdown(
-        f"- **綜合分數**：最終方向分數 `{dec['final_score']:+.1f}`（個股技術 `{tech_score:+.1f}`；VIX `{dec['vix_status']}`）。\n"
-        + ("- **主要風險**：" + "、".join(risks) + "\n" if risks else "- **主要風險**：目前技術面未見明顯偏空集中警示。\n")
+        f"- **綜合分數**：最終方向分數 `{dec['final_score']:+.1f}`（個股技術 `{tech_score:+.1f}`；VIX `{dec['vix_status']}`{vix_more}）。\n"
+        f"- **偏多指標**：{'、'.join(ups) or '無'}\n- **偏空指標**：{'、'.join(downs) or '無'}\n"
+        f"- **買進條件檢查**：{'；'.join(failed) if failed else '通過'}\n"
         + (f"- **最終判斷**：{dec['badge']}（僅供檢視，不提供部位建議）。" if paused
            else f"- **最終判斷**：{dec['badge']}，建議部位佔標準部位 `{dec['suggested_pos_pct']}%`。")
     )
@@ -1174,9 +1189,12 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     # 十大技術指標摘要
     st.markdown("#### 📊 十大技術指標摘要")
     if pd is not None:
-        # V11.8：手機只看得到前兩三欄，把「方向／分數」放在指標名稱之後
-        _cols = ["指標", "方向", "分數", "目前數值", "前一日數值", "交叉", "與多數衝突"]
-        st.dataframe(pd.DataFrame(ind_rows)[_cols], use_container_width=True, hide_index=True)
+        group = {k: name for name, _, keys in xs.CATEGORIES for k in keys}
+        st.dataframe(pd.DataFrame([{
+            "指標": xs.NAMES[k], "方向": "偏多" if v["score"] > 0 else "偏空" if v["score"] < 0 else "中立",
+            "分數（-2～+2）": v["score"], "目前數值": v["value"], "前一日數值": v["prev"],
+            "交叉": {1: "黃金交叉", -1: "死亡交叉"}.get(v["cross"], "無"), "與多數衝突": "是" if k in clash else "否",
+            "類別": group[k], "計分方式": v["why"]} for k, v in ind.items()]), use_container_width=True, hide_index=True)
     st.caption(INDICATOR_BASIS_NOTE + f"｜計算基準日：{bars[-1]['date']}")
 
     # 估值指標 5 卡
@@ -1197,10 +1215,12 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
         _render_plotly_chart(bars[-120:], {k: v[-120:] for k, v in series.items()}, chart_opts, dark=dark)
         return
 
-    timing = enrich_timing_with_public_data(evaluate_entry_exit_rules(series), code)
+    timing = enrich_timing_with_public_data(xs.entry_exit(series), code)
     # 進出場時機建議
     st.markdown("#### 🎯 進出場時機建議（價量技術面）")
     st.caption(timing["summary"])
+    st.caption("除「跌破關鍵均線」外，價量規則的門檻外部站沒有公開，本頁依實際觸發案例推估，偶爾可能與外部站不同；"
+               "法人買賣超以證交所最新日報為準，外部站可能慢一天。")
     ec1, ec2 = st.columns(2)
     with ec1:
         st.markdown("**進場時機（4 項規則）**")
@@ -1232,20 +1252,25 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     gt1, gt2, gt3 = st.tabs(["月線（20日均線 ±8%）", "季線（60日均線 ±12%）", "年線（200日均線 ±20%）"])
     for tab, (mk, bp) in zip((gt1, gt2, gt3), (("sma20", 8.0), ("sma60", 12.0), ("sma200", 20.0))):
         with tab:
-            g = evaluate_granville_8(series, mk, bp)
-            st.caption(g["summary"])
-            if g["available"]:
-                # V11.8：8 條規則共用同一組數據，只顯示一次（原版每條重複同一行）
-                st.caption(g["buy"][0]["detail"])
-                gb1, gb2 = st.columns(2)
-                with gb1:
-                    st.markdown("**買進訊號（規則 1–4）**")
-                    for item in g["buy"]:
-                        st.markdown(f"{'🟢' if item['triggered'] else '⚪'} {'**' + item['title'] + '**（已觸發）' if item['triggered'] else item['title']}")
-                with gb2:
-                    st.markdown("**賣出訊號（規則 5–8）**")
-                    for item in g["sell"]:
-                        st.markdown(f"{'🔴' if item['triggered'] else '⚪'} {'**' + item['title'] + '**（已觸發）' if item['triggered'] else item['title']}")
+            g = xs.granville(series["close"], series["volume"], int(mk[3:]), bp)
+            if g is None:
+                st.caption("資料筆數不足，無法計算此均線的葛蘭碧法則（★待核對）。")
+                continue
+            hits = g["hits"]
+            buys, sells = [k for k in hits if k <= 4], [k for k in hits if k > 4]
+            st.caption("買進與賣出訊號同時出現，方向分歧。" if buys and sells else
+                       "出現買進訊號：" + "、".join(xs.RULES[k] for k in buys) + "。" if buys else
+                       "出現賣出訊號：" + "、".join(xs.RULES[k] for k in sells) + "。" if sells else
+                       "目前未觸發任何買進或賣出訊號。")
+            st.caption(f"收盤 {close_now:,.2f}、均線 {g['ma']:,.2f}（乖離 {g['bias']:+.2f}%），均線近 5 日"
+                       f"{'上升' if g['slope'] > 0 else '下降' if g['slope'] < 0 else '持平'}，量為 20 日均量 {g['vol_ratio']:.2f} 倍")
+            gb1, gb2 = st.columns(2)
+            for col, title, mark, ks in ((gb1, "買進訊號（規則 1–4）", "🟢", range(1, 5)), (gb2, "賣出訊號（規則 5–8）", "🔴", range(5, 9))):
+                with col:
+                    st.markdown(f"**{title}**")
+                    for k in ks:
+                        name = f"規則{k}｜{xs.RULES[k]}"
+                        st.markdown(f"{mark} **{name}**（已觸發）" if k in hits else f"⚪ {name}")
 
     # K 線與技術圖表
     st.markdown("#### 📈 K 線與技術圖表")

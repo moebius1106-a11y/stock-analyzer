@@ -46,9 +46,9 @@ def _align_release():
     """A running Cloud process can retain imports across a source update."""
     import importlib
     with _release_lock():
-        for name in ("desk_ui.daily_levels", "desk_ui.verdict", "desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report"):
+        for name in ("desk_ui.external_score", "desk_ui.daily_levels", "desk_ui.verdict", "desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r119":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r120":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -5262,7 +5262,7 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
             "💡 LINE 內建瀏覽器若無法開啟外部連結，請點右上角或右下角「⋮」→「以預設瀏覽器開啟」，"
             "或直接複製網址：`https://stocks-two-omega.vercel.app/`"
         )
-        st.caption("外部站與本站的評分公式不同，同一檔股票的分數與結論可能不一樣；外部站的估值與法人資料有時落後一個交易日，請先看各自標示的資料日期。")
+        st.caption("「診斷 → 十大指標×葛蘭碧」已改用與外部站相同的評分公式；外部站的估值與法人資料有時落後一個交易日，本站以證交所最新公告為準。")
 
 with _primary_workspace:
     auto_refresh = False
