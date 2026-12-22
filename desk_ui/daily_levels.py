@@ -19,16 +19,17 @@ R11.6：加入大盤（加權指數，無漲跌停與升降單位）、一鍵戰
 """
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from html import escape
 
-REFRESH_REVISION = "11120-r117"
+REFRESH_REVISION = "11120-r118"
 
 import numpy as np
 import pandas as pd
 
 LIMIT_PCT = 0.10          # 台股漲跌幅限制
 CLOSE_TIME = time(13, 30)
+PULL_STEPS = (0.5, 1.0, 2.0, 3.0)
 
 
 def tick_size(price: float, is_etf: bool = False) -> float:
@@ -228,6 +229,8 @@ def compute(frame, *, now: datetime | None = None, live_price: float | None = No
         "rates": {k: float(hist[f"hit_{k}"].mean() * 100.0) for k in ("R1", "R2", "S1", "S2")}
         | {"above_P": float(hist["above_P"].mean() * 100.0)},
         "pull_close": {"median": _pct(hist["pull_close"], 50), "p80": _pct(hist["pull_close"], 80)},
+        # R11.8：收盤自當日高點回落達各門檻的歷史比例（首頁大盤重點）
+        "pull_prob": {x: float((hist["pull_close"] >= x).mean() * 100.0) for x in PULL_STEPS},
         "dip_open": {"median": _pct(hist["dip_open"], 50), "p80": _pct(hist["dip_open"], 80)},
         "after_r1": {"days": int(len(hit_r1)), "median": _pct(hit_r1["pull_close"], 50)},
         "swing": {"current": cur_dd, "median": _pct(dd_hist, 50), "p80": _pct(dd_hist, 80), "days": int(len(dd_hist)),
@@ -315,6 +318,85 @@ def strip_html(res: dict | None, *, dark: bool = False) -> str:
                    f'下一交易日：上檔目標 {_num(lv["R1"])}／{_num(lv["R2"])}，回檔支撐 {_num(lv["S1"])}／{_num(lv["S2"])}') + '</div>')
     return (out + f'<div style="font-size:12px;margin-top:4px;color:{sub}">用前一交易日高低收推算的參考價，不是買賣建議；'
             f'{"個股" if res["index"] else ""}進出場以主結論與主防守價為準。</div></section>')
+
+
+def next_session(day):
+    """day 之後的下一個台股交易日；日曆未收錄該年時回傳 None，不猜日期。"""
+    try:
+        from stock_analysis_v117 import TW_CALENDAR_YEARS, _is_tw_trading_day
+    except Exception:
+        return None
+    for i in range(1, 16):
+        n = day + timedelta(days=i)
+        if n.year not in TW_CALENDAR_YEARS:
+            return None
+        if _is_tw_trading_day(n):
+            return n
+    return None
+
+
+def lean_text(rates: dict) -> str:
+    """一句話比較上檔與回檔的歷史機率；差距 5 個百分點以內視為相近。"""
+    u, s = rates["R1"], rates["S1"]
+    if abs(u - s) <= 5:
+        return f"碰到上檔目標（{u:.0f}%）與跌到回檔支撐（{s:.0f}%）的機率相近"
+    return (f"碰到上檔目標的機率（{u:.0f}%）高於跌到回檔支撐（{s:.0f}%）" if u > s else
+            f"跌到回檔支撐的機率（{s:.0f}%）高於碰到上檔目標（{u:.0f}%）")
+
+
+def hero_html(res: dict | None, idx: dict | None = None, *, dark: bool = False, loading: bool = False) -> str:
+    """首頁頂端：大盤目標價與回檔機率重點。盤中看今日；收盤後看下一交易日，並附今日結果。"""
+    ink, sub, card = ("#EEF6FF", "#B8C7D9", "#0D1626") if dark else ("#10233D", "#3E5571", "#FFFFFF")
+    up, dn, am = ("#FF7C83", "#42DCA0", "#F5B14C") if dark else ("#C8233F", "#037D58", "#975800")
+    line = "#2B3C55" if dark else "#C9D6E3"
+    box = (f'<section aria-label="大盤目標價與回檔機率" style="background:{card};color:{ink};border:1px solid {line};'
+           'border-radius:14px;padding:12px 14px;margin:2px 0 8px;font-variant-numeric:tabular-nums">')
+    if not res:
+        why = "加權日線載入中…" if loading else "★待核對（加權日線不足或缺最近交易日）"
+        return (box + f'<b style="font-size:16px">🎯 大盤目標價與回檔機率</b><div style="font-size:13px;color:{sub};'
+                f'min-height:96px">{why}</div></section>')
+    d, lv, r, pp = res.get("day"), res["levels"], res["rates"], res["pull_prob"]
+    done = bool(d and d["final"])
+    if res["target_day"] == "今日":
+        when, day = "今日", d["date"] if d else None
+    else:
+        when, day = "下一交易日", next_session(res["base_day"])
+    px = (idx or {}).get("price")
+    now_txt = (f"加權 {px:,.2f}（{escape(str(idx.get('time', '')))} {escape(str(idx.get('status') or ''))}）" if px else
+               f"依 {res['base_day']:%m/%d} 收盤 {res['prev_close']:,.2f} 推算")
+    head = (f'<div style="display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline">'
+            f'<b style="font-size:17px">🎯 大盤{when}目標價與回檔機率{f"（{day:%m/%d}）" if day else ""}</b>'
+            f'<span style="font-size:12.5px;color:{sub}">{now_txt}</span></div>')
+
+    def tile(color, label, big, prob, note, basis=138):
+        return (f'<div style="flex:1 1 {basis}px;box-sizing:border-box;border:1px solid {color}66;border-top:4px solid {color};border-radius:10px;padding:8px 10px">'
+                f'<div style="font-size:13px;color:{sub}">{label}</div>'
+                f'<div style="display:flex;flex-wrap:wrap;gap:0 10px;align-items:baseline;color:{color}">'
+                f'<b style="font-size:23px;line-height:1.25">{big}</b><b style="font-size:15px">{prob}</b></div>'
+                f'<div style="font-size:12.5px;color:{sub}">{note}</div></div>')
+
+    def note(a, b):
+        second = f'第二{"目標" if a == "R1" else "支撐"} {lv[b]:,.0f}（{r[b]:.0f}%）'
+        if d and d["price"] and not d["flat"]:
+            hit = d["hit_" + b] and 2 or d["hit_" + a] and 1 or 0
+            txt = ("✓ 已到第二" + ("目標" if a == "R1" else "支撐") if hit == 2 else "✓ 已觸及" if hit else "未觸及")
+            second += (f'<br>今日 {d["levels"][a]:,.0f}：{txt}' if done else f'<br><b>今日 {txt}</b>')
+        return second
+
+    if res["flat"]:
+        tiles = f'<div style="font-size:13px">{FLAT_NOTE}</div>'
+    else:
+        tiles = (tile(up, "上檔目標", f"{lv['R1']:,.0f}", f"機率 {r['R1']:.0f}%", note("R1", "R2"))
+                 + tile(dn, "回檔支撐", f"{lv['S1']:,.0f}", f"機率 {r['S1']:.0f}%", note("S1", "S2")))
+    pull_note = f"回檔 2% 以上 {pp[2.0]:.0f}%・3% 以上 {pp[3.0]:.0f}%"
+    if d and d["price"]:
+        pull_note += f'<br><b>今日自高點回檔 {d["pull"]:.2f}%</b>'
+    tiles += tile(am, "收盤自當日高點回檔 1% 以上", f"{pp[1.0]:.0f}%", "機率", pull_note, basis=220)
+    lean = "" if res["flat"] else f'<div style="font-size:14px;margin-top:8px"><b>重點：</b>{lean_text(r)}。</div>'
+    return (box + head + '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">'
+            + tiles + '</div>' + lean
+            + f'<div style="font-size:12px;color:{sub};margin-top:4px">機率＝過去 {res["samples"]} 個交易日用同一算法實際發生的比例，'
+              '是歷史統計，不是保證，也沒有判斷當天消息面；不是買賣建議。</div></section>')
 
 
 def _cells(d: dict, rates: dict | None, dark: bool) -> str:

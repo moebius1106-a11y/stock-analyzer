@@ -48,7 +48,7 @@ def _align_release():
     with _release_lock():
         for name in ("desk_ui.daily_levels", "desk_ui.verdict", "desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r117":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r118":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -4817,6 +4817,25 @@ else:
     def _header_quote():
         _refresh_market()
     _header_quote()
+
+# R11.8：進站第一眼——大盤目標價與回檔機率（只放首頁；詳細數據在「大盤分時」）
+if st.session_state.main_mode == "mobile_chip_live":
+    @st.fragment(run_every=15)
+    def _home_index_hero():
+        from desk_ui import daily_levels as _dl
+        _job = market98.background_jobs().submit(("bench", "^TWII"), fetch_and_calc, "^TWII")
+        _wait_daily([_job], timeout=0.8)
+        _df = market98._ready(_job)
+        _df = df_market if _df is None else _df
+        _idx = st.session_state.get("market98_index")
+        _idx = market98.classify(_idx, datetime.now(TAIPEI_TZ)) if _idx else None
+        try:
+            _res = _dl.index_result(_df, _idx, datetime.now(TAIPEI_TZ)) if _df is not None else None
+        except Exception:
+            _res = None
+        st.markdown(_dl.hero_html(_res, _idx, dark="深空曜石" in str(user_memory.get("ui_theme", "")),
+                                  loading=_df is None and not _job.done()), unsafe_allow_html=True)
+    _home_index_hero()
 
 
 # === V11.5 置頂單手直達導航列（『⚡ 一鍵戰報』緊鄰『📡 即時』置頂，按下去立即產出全 67 檔戰報） ===

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from html import escape
 
-REFRESH_REVISION = "11120-r117"
+REFRESH_REVISION = "11120-r118"
 
 TONE = {"ok": ("符合", "#C8233F", "#FF7C83"), "warn": ("觀望", "#975800", "#F5B14C"),
         "bad": ("不新增", "#037D58", "#42DCA0"), "na": ("待核對", "#5F7590", "#8FA3BA")}
