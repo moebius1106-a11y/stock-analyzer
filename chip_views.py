@@ -11,6 +11,7 @@ from plotly.subplots import make_subplots
 import chip_research as cr
 from stock_analysis_v117 import is_date_stale
 
+REFRESH_REVISION = "11120-r123"
 PAGES = ("法人日報", "資券變化", "股權分散", "分點與分價量", "均線扣抵")
 LINKS = {
     "T86": "https://www.twse.com.tw/zh/trading/foreign/t86.html",
@@ -43,10 +44,15 @@ def get_day(day, kind):
 
 @st.cache_data(ttl=300, max_entries=4, show_spinner=False)
 def latest(today, kind):
-    for i in range(7):
+    from stock_analysis_v117 import _is_tw_trading_day
+    tried = 0
+    for i in range(20):   # 春節可連休 9～11 天，以交易日計最多往回 5 天
         d = today - timedelta(days=i)
-        if d.weekday() >= 5:
+        if not _is_tw_trading_day(d):
             continue
+        tried += 1
+        if tried > 5:
+            break
         result = get_day(d, kind)
         if result:
             return d, result

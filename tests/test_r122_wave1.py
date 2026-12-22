@@ -242,7 +242,10 @@ def test_low_yield_is_not_multiplied(monkeypatch):
 
 
 @pytest.mark.parametrize("sym,want", [("2314.TW", "終止上市"), ("76101", "可轉債")])
-def test_suite_tabs_block_symbol(sym, want):
+def test_suite_tabs_block_symbol(monkeypatch, sym, want):
+    for name in ("compute_exit_and_vol_plan", "compute_vcp_intraday_check", "compute_exposure_and_top_risk",
+                 "compute_dividend_defense_ranking"):
+        monkeypatch.setattr(tm, name, getattr(tm, name))   # 頁面腳本會換掉，測完還原
     at = AppTest.from_string(f'''
 import streamlit as st, pandas as pd
 import tradermonty_suite as tm

@@ -36,9 +36,10 @@ def _align_release():
     import importlib
     with _release_lock():
         for name in ("desk_ui.external_score", "desk_ui.daily_levels", "desk_ui.verdict", "desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report",
-                     "gemini_client", "taiex_19modules", "ai_research_agents", "tradermonty_suite"):
+                     "gemini_client", "taiex_19modules", "ai_research_agents", "tradermonty_suite",
+                     "next_day_forecast", "chip_views"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r122":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r123":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -1139,7 +1140,8 @@ def fetch_vix_percentile():
         if df_vix is not None and not df_vix.empty:
             if isinstance(df_vix.columns, pd.MultiIndex):
                 df_vix.columns = df_vix.columns.get_level_values(0)
-            closes = df_vix['Close'].dropna()
+            from stock_analysis_v117 import completed_us_frame
+            closes = completed_us_frame(df_vix)['Close'].dropna()   # 延長時段的未完成 K 棒不算收盤
             if len(closes) > 20:
                 curr_vix = float(closes.iloc[-1])
                 pct = (closes < curr_vix).mean() * 100.0
@@ -3745,7 +3747,7 @@ def render_institutional_research_panel(res, ticker_raw, mode_type="tw"):
             report_md = f"""# 🏛️ 【{disp_name}】機構級四維度深度研究報告
 - **報告生成時間**：{datetime.now(TAIPEI_TZ).strftime('%Y-%m-%d %H:%M')}
 - **當前最新報價**：{res['close']:.2f} {curr_sym} ｜ **量化綜合總分**：{res['total_score']} / 100
-- **建議波段停損價**：{res['stop_loss']:.2f} {curr_sym} ｜ **波段目標價**：{res['target_60d']:.2f} {curr_sym}
+- **建議波段停損價**：{f"{res['stop_loss']:.2f} {curr_sym}" if res.get('stop_loss') else '★待核對'} ｜ **波段目標價**：{res['target_60d']:.2f} {curr_sym}
 
 ---
 ## 1. 📊 Financial Analysis（財務分析）
@@ -3800,10 +3802,17 @@ def _main_verdict(res, df_asset, mode_type):
         from desk_ui import entry as _entry, verdict as _verdict
         v = _verdict.unify(_entry.analyze(_verdict.frame_from_ohlc(df_asset)), res.get("close"))
     except Exception:
-        return res, None
-    if v and v.get("stop"):
-        res = dict(res, model_stop=res.get("stop_loss"), stop_loss=v["stop"], stop_capped=False)
-    return res, v
+        v = None
+    # 沒有主防守價時 stop_loss 為 None（畫面標 ★待核對），不用 2×ATR 試算值頂替
+    return dict(res, model_stop=res.get("stop_loss"), stop_loss=(v or {}).get("stop"), stop_capped=False), v
+
+
+def scan_badge(tone, score, labels):
+    """掃描頁燈號：主結論不是「符合」時最多給黃燈；不新增或待核對給紅燈。"""
+    good, mid, low = labels
+    if tone in ("bad", "na") or score < 60:
+        return low
+    return good if tone == "ok" and score >= 75 else mid
 
 
 def tw_diagnosis_gate(ticker, df_asset=None, today=None):
@@ -3836,7 +3845,8 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             st.warning(res["analyst_data"]["target_flag"])
         if res.get("model_stop"):
             st.caption(f"本頁的 2×ATR 模型停損 {safe_float(res['model_stop']):.2f} 只用來對照波動，不是停損；"
-                       f"停損、風險與可買張數一律以主防守價 {safe_float(res['stop_loss']):.2f} 計算（與個股頁相同）。")
+                       + (f"停損、風險與可買張數一律以主防守價 {res['stop_loss']:.2f} 計算（與個股頁相同）。" if res.get("stop_loss")
+                          else "目前沒有低於現價的主防守價（★待核對），停損、風險與可買張數暫停計算。"))
         # R11.5／R11.7：當日目標價與回檔（台股與 ETF；美股無漲跌停與台股升降單位，不套用）
         if mode_type in ("tw", "etf") and df_asset is not None:
             try:
@@ -3864,6 +3874,9 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
     else:
         risk_unit = max(close * 0.015, 1.0)
     target_1 = (close + (1.5 * risk_unit)) if (not is_downtrend and not is_spot_fallback) else None
+    no_stop = mode_type != "futures" and not (0 < raw_stop < close)   # 沒有主防守價就不試算風險與張數
+    if no_stop:
+        target_1 = None
     an_data = res['analyst_data']
     stable_key_suffix = f"{mode_type}_{ticker_raw or 'default'}"
 
@@ -3877,6 +3890,8 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
     else:
         currency_sym = "元"
         unit_name = "張 (Lots)"
+
+    stop_txt = "★待核對" if no_stop else f"{raw_stop:.2f} {currency_sym}"
 
     if fallback_warning:
         st.info(fallback_warning)
@@ -3913,8 +3928,8 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         c3.metric("建議防守價 (停損)", "停用")
         c4.metric("最大預期風險", "停用")
     else:
-        c3.metric("建議防守價 (停損)", f"{res['stop_loss']:.2f} {currency_sym}")
-        c4.metric("最大預期風險", f"{risk_pct:.2f}%")
+        c3.metric("建議防守價 (停損)", f"{stop_txt}")
+        c4.metric("最大預期風險", "★待核對" if no_stop else f"{risk_pct:.2f}%")
     if res.get("stop_capped"):
         atr_gap = (close - safe_float(res.get("atr_stop"))) / close * 100.0 if close > 0 else 0.0
         st.caption(
@@ -4104,15 +4119,17 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         elif main_v is not None and main_v.get("tone") in ("bad", "warn") and not is_downtrend:
             # R11.4：主結論不是「符合」時不給進場區間，避免同頁一邊「不新增」一邊「分批布局」
             st.warning(f"⏸️ **主結論：{main_v['title']}**　{main_v['reason']}"
-                       f"　本卡暫不提供進場區間；持有者依主防守價 `{res['stop_loss']:.2f} {currency_sym}` 控管。")
+                       f"　本卡暫不提供進場區間；持有者依主防守價 `{stop_txt}` 控管。")
         elif is_downtrend:
             _ma20v = safe_float(res['ma_status']['ma20_val'])
-            st.error(f"🚫 **月線之下不新增部位**：現價 {close:.2f} {currency_sym} 低於月線 {_ma20v:.2f} {currency_sym}（差 {_ma20v - close:.2f} {currency_sym}，{(close / _ma20v - 1) * 100 if _ma20v else 0:+.2f}%）。差距再小也依同一規則，站回月線後再評估。持有者依主防守價 `{res['stop_loss']:.2f} {currency_sym}` 控管。")
+            st.error(f"🚫 **月線之下不新增部位**：現價 {close:.2f} {currency_sym} 低於月線 {_ma20v:.2f} {currency_sym}（差 {_ma20v - close:.2f} {currency_sym}，{(close / _ma20v - 1) * 100 if _ma20v else 0:+.2f}%）。差距再小也依同一規則，站回月線後再評估。持有者依主防守價 `{stop_txt}` 控管。")
+        elif no_stop:
+            st.warning("⏸️ **沒有主防守價（★待核對）**：日線不足，或現價已在近 20 日低點之下。沒有防守價就不給進場區間與目標價。")
         else:
             t1_str = f"{target_1:.2f}" if target_1 is not None else "--"
             st.markdown(f"""
             1. **建議進場區間**：**`{close:.2f} {currency_sym}`**（回測 5MA 不破分批布局）。
-            2. **波段防守點位**：**`{res['stop_loss']:.2f} {currency_sym}`**（跌破點位立即退場，絕不凹單）。
+            2. **波段防守點位**：**`{stop_txt}`**（跌破點位立即退場，絕不凹單）。
             3. **第一獲利目標**：**`{t1_str} {currency_sym}`**（達成 1.5R 盈虧比，平倉 1/2 入袋並上移防守至成本）。
             4. **波段獲利目標**：**`{res['target_60d']:.2f} {currency_sym}`**（近 60 日高點；已在高點之上時以 2.5×ATR 推算，不採用分析師目標價）。
             """)
@@ -4121,15 +4138,19 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         if not has_ma20_flag:
             st.warning("### ⏳ 觀察（MA20 暖機未滿 20 筆）：均線資料累積中，阻斷買進建議，部位維持 0")
             st.write("- 由於歷史 K 線樣本尚未達 20 筆，月線（20MA）生命線無法精確計算，為避免訊號失真，請先觀望待資料充足。")
+        elif is_spot_fallback:
+            st.info("### ⚪ 現貨參考模式：不提供期貨結論\n目前點位取自加權指數現貨，沒有真實期貨報價，暫停多空結論與防守價。")
         elif is_downtrend:
             st.error(f"### 🔴 空方架構：現價（{close:.2f} {currency_sym}）跌破月線生命線（{res['ma_status']['ma20_val']:.2f} {currency_sym}），嚴禁追價摸底！")
-            st.write(f"- 當前價位位於月線（20MA）之下，短中期均線蓋頭下壓，等待止跌築底翻揚再行介入。建議防守價位：**{res['stop_loss']:.2f} {currency_sym}**。")
+            st.write(f"- 當前價位位於月線（20MA）之下，短中期均線蓋頭下壓，等待止跌築底翻揚再行介入。建議防守價位：**{stop_txt}**。")
         elif main_v is not None and main_v.get("tone") in ("bad", "warn"):
             st.warning(f"### 🟡 以主結論為準：{main_v['title']}")
             st.write(f"- {main_v['reason']}")
-            st.write(f"- 綜合決策總分 {res['total_score']} 分只描述指標強弱；能否新增部位以主結論為準，持有者依主防守價 **{res['stop_loss']:.2f} {currency_sym}** 控管。")
+            st.write(f"- 綜合決策總分 {res['total_score']} 分只描述指標強弱；能否新增部位以主結論為準，持有者依主防守價 **{stop_txt}** 控管。")
+        elif no_stop:
+            st.warning("### ⏸️ 沒有主防守價（★待核對）：不新增部位")
         elif res['total_score'] >= 75:
-            st.success(f"### 🟢 積極偏多：技術量價動能同步翻多，適合進場 (防守: {res['stop_loss']:.2f} {currency_sym})")
+            st.success(f"### 🟢 積極偏多：技術量價動能同步翻多，適合進場 (防守: {stop_txt})")
         elif 60 <= res['total_score'] < 75:
             st.warning("### 🟡 穩健觀察：指標整理或分歧，僅限輕倉試單")
         else:
@@ -4335,11 +4356,13 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         elif is_spot_fallback:
             st.info("⚪ 目前處於現貨參考模式，請俟取得真實期貨合約撮合點位後再行規劃進出場目標。")
         elif is_downtrend:
-            st.warning(f"🚫 空方弱勢架構：現價已跌破月線（20MA），系統暫停提供多單目標，嚴禁逆勢摸底做多！持有部位請嚴格以防守點位 **`{res['stop_loss']:.2f}` {currency_sym}** 退場止血。")
+            st.warning(f"🚫 空方弱勢架構：現價已跌破月線（20MA），系統暫停提供多單目標，嚴禁逆勢摸底做多！持有部位請嚴格以防守點位 **`{stop_txt}`** 退場止血。")
+        elif no_stop:
+            st.info("★待核對：目前沒有主防守價，暫不提供分階出場價位。")
         else:
             t1_val_str = f"{target_1:.2f}" if target_1 is not None else "--"
             st.markdown(f"""
-            - **初始防守停損**：跌破 **`{res['stop_loss']:.2f}` {currency_sym}** 嚴格離場，絕不凹單。
+            - **初始防守停損**：跌破 **`{stop_txt}`** 嚴格離場，絕不凹單。
             - **第一階段目標（減碼 1/2）**：達 **`{t1_val_str}` {currency_sym}**（1.5R 盈虧比），平倉半數部位入袋並上移防守至成本價（鎖定保本）。
             - **第二階段目標（波段收割）**：達 **`{res['target_60d']:.2f}` {currency_sym}** 分批落袋。
             - **移動停利（Trailing Stop）**：其餘部位收盤跌破 5 日線全數獲利了結。
@@ -4398,6 +4421,8 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             b4.metric("預期盈虧比 (R/R)", "--")
         elif is_spot_fallback:
             st.warning("⚪ **現貨參考模式**：由於未能取得真實期貨合約撮合報價，已停用自動可下口數試算與保證金槓桿建議。")
+        elif no_stop:
+            st.warning(f"⏸️ **沒有主防守價（★待核對）**：無法計算每{unit_name}的停損金額，建議進場數量為 **0 {unit_name}**。")
         elif is_downtrend:
             st.warning(f"⚠️ **空方弱勢警示**：目前處於跌破月線格局，系統建議進場數量為 **0 {unit_name}**（觀望為宜）。若依個人風控上限計算，最多承受規模為 **{suggested_pos} {unit_name}**。")
             b1, b2 = st.columns(2)
@@ -4514,9 +4539,9 @@ else:
     _first_market = market98.snapshot(st.session_state)
 df_market = bench_dict.get("^TWII")
 df_futures_bench = bench_dict.get("WTX=F")
-df_tsm = bench_dict.get("TSM")
-df_sox = bench_dict.get("^SOX")
-df_spx = bench_dict.get("^GSPC")
+# 標示為「日線」的美股資料只用已收盤的交易日；美股盤中的未完成 K 棒不算
+from stock_analysis_v117 import completed_us_frame
+df_tsm, df_sox, df_spx = (completed_us_frame(bench_dict.get(s)) for s in ("TSM", "^SOX", "^GSPC"))
 if _first_market["fx"]:
     _f = _first_market["fx"]
     global_forex.update(twd_rate=_f["price"], source=market98.view_meta(_f),
@@ -4730,7 +4755,7 @@ if df_sox is not None and len(df_sox) >= 2:
     _s0 = safe_float(df_sox["Close"].iloc[-2])
     _sp = ((_s1 - _s0) / (_s0 + 1e-9)) * 100.0
     _sc = "tw-up" if _sp > 0 else ("tw-down" if _sp < 0 else "tw-flat")
-    _us_pill = f"費半日線 <span class='{_sc}'>{_sp:+.2f}%</span>"
+    _us_pill = f"費半日線 {df_sox.index[-1]:%m/%d} <span class='{_sc}'>{_sp:+.2f}%</span>"
 
 _tsm_pill = ""
 if df_tsm is not None and len(df_tsm) >= 2:
@@ -4738,7 +4763,7 @@ if df_tsm is not None and len(df_tsm) >= 2:
     _t0 = safe_float(df_tsm["Close"].iloc[-2])
     _tp = ((_t1 - _t0) / (_t0 + 1e-9)) * 100.0
     _tc = "tw-up" if _tp > 0 else ("tw-down" if _tp < 0 else "tw-flat")
-    _tsm_pill = f"<span class='v113-ticker-item'>TSM 日線 <span class='{_tc}'>{_tp:+.2f}%</span></span>"
+    _tsm_pill = f"<span class='v113-ticker-item'>TSM 日線 {df_tsm.index[-1]:%m/%d} <span class='{_tc}'>{_tp:+.2f}%</span></span>"
 
 from desk_ui import install as _install_desk
 _install_desk()
@@ -5843,7 +5868,9 @@ with _primary_workspace:
                             asset_type="tw",
                             include_inst_suite=False
                         )
+                        r, _v = _main_verdict(r, df_stk, "etf")   # 與個股頁同一個主結論與防守價
                         return {
+                            "主結論": (_v or {}).get("tone", "na"), "結論說明": (_v or {}).get("title", "★待核對（日線不足）"),
                             "名稱": name,
                             "代碼": code,
                             "類別": cat,
@@ -5884,7 +5911,7 @@ with _primary_workspace:
             if etf_results:
                 df_etf = pd.DataFrame(etf_results).sort_values(by="總評分", ascending=False).reset_index(drop=True)
                 for rank, row in df_etf.iterrows():
-                    badge = "🟢 偏多" if row['總評分'] >= 75 else ("🟡 定額區" if row['總評分'] >= 60 else "🔴 觀望")
+                    badge = scan_badge(row["主結論"], row["總評分"], ("🟢 偏多", "🟡 定額區", "🔴 觀望"))
                     with st.container():
                         c1, c2, c3 = st.columns([2, 1, 1])
                         c1.markdown(f"**#{rank+1} {row['名稱']} ({row['代碼']})**")
@@ -5896,7 +5923,8 @@ with _primary_workspace:
                         c_m1.caption(f"現價: **{row['現價']:.2f}**")
                         yield_disp = f"{row['殖利率']:.1f}%" if row['殖利率'] is not None else "--"
                         c_m2.caption(f"殖利率: **{yield_disp}**")
-                        c_m3.caption(f"模型防守參考: **{row['建議防守']:.2f}**")
+                        c_m3.caption(f"主防守價: **{row['建議防守']:.2f}**" if pd.notna(row["建議防守"]) else "主防守價: ★待核對")
+                        st.caption(f"主結論：{row['結論說明']}")
                         st.write("---")
 
             if failed_etfs:
@@ -5940,7 +5968,9 @@ with _primary_workspace:
                             asset_type="tw",
                             include_inst_suite=False
                         )
+                        r, _v = _main_verdict(r, df_stk, "etf")   # 與個股頁同一個主結論與防守價
                         return {
+                            "主結論": (_v or {}).get("tone", "na"), "結論說明": (_v or {}).get("title", "★待核對（日線不足）"),
                             "名稱": name,
                             "代碼": code,
                             "產業地位": desc,
@@ -5979,7 +6009,7 @@ with _primary_workspace:
             if scan_results:
                 df_res = pd.DataFrame(scan_results).sort_values(by="總評分", ascending=False).reset_index(drop=True)
                 for rank, row in df_res.iterrows():
-                    badge = "🟢 優選" if row['總評分'] >= 75 else ("🟡 觀察" if row['總評分'] >= 60 else "🔴 暫緩")
+                    badge = scan_badge(row["主結論"], row["總評分"], ("🟢 優選", "🟡 觀察", "🔴 暫緩"))
                     with st.container():
                         c1, c2, c3 = st.columns([2, 1, 1])
                         c1.markdown(f"**#{rank+1} {row['名稱']} ({row['代碼']})**")
@@ -5992,7 +6022,7 @@ with _primary_workspace:
                         _roe = row['ROE']
                         c_m2.caption(f"ROE: **{_roe:.1f}%**" if (_roe is not None and pd.notna(_roe)) else "ROE: --（ETF／未揭露）")
                         c_m3.caption(f"PE: **{row['本益比']:.1f}x**" if (row['本益比'] is not None and row['本益比'] > 0) else "PE: --")
-                        st.caption(f"本頁模型防守參考: **{row['建議防守']:.2f} 元**（實際停損以個股頁主防守價為準）")
+                        st.caption(f"主結論：{row['結論說明']}　主防守價：" + (f"**{row['建議防守']:.2f} 元**" if pd.notna(row["建議防守"]) else "★待核對"))
                         st.write("---")
 
             if failed_stocks:

@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r122"
+REFRESH_REVISION = "11120-r123"
 
 
 def _refresh_ticks_if_due(
@@ -3183,7 +3183,7 @@ def render_mobile_chip_hub_mode(
             dp = hp.get("defense_price")
             if row.get("price") and dp:
                 dist = ((float(row["price"]) - float(dp)) / float(dp)) * 100.0
-                tags.append("破防守警戒" if dist < 0 else ("近防守線" if dist <= 1.8 else "站穩防線"))
+                tags.append("破波動參考線" if dist < 0 else ("近波動參考線" if dist <= 1.8 else "站穩波動參考線"))
             from market_screener_v1110 import compute_ma60_badge, quarter_average, quarter_basis
 
             daily = hp.get("df")
@@ -3358,7 +3358,8 @@ def render_mobile_chip_hub_mode(
         from desk_ui import entry as _entry, verdict as _verdict
         entry_res = _entry.analyze(frame) if frame is not None and not frame.empty else None
         main_v = _verdict.unify(entry_res, cur.get("price"))
-        main_stop = (main_v or {}).get("stop") or hp.get("defense_price")
+        # 有主結論但沒有主防守價時顯示 ★待核對，不用 ATR 試算值頂替；日線不足、沒有主結論時才沿用舊參考線
+        main_stop = main_v.get("stop") if main_v else hp.get("defense_price")
         if not restricted:
             st.markdown(_verdict.banner_html(main_v, cur.get("name") or sel_code, sel_code,
                                              dark=_is_dark_theme(), stamp=badge), unsafe_allow_html=True)
@@ -3423,7 +3424,7 @@ def render_mobile_chip_hub_mode(
 
         # ★ R9 進場條件檢核：用與 K 線圖相同的日線，逐項判斷目前狀況（條件檢核，不是買賣建議）
         if frame is not None and not frame.empty:
-            st.markdown(_entry.checklist_html(st.session_state, f"ec_{sel_code}", _entry.analyze(frame) if entry_res is None else entry_res,
+            st.markdown(_entry.checklist_html(st.session_state, f"ec_{sel_code}", _entry.analyze(frame) if entry_res is None else _verdict.with_main_stop(entry_res, main_v),
                                               dark=_is_dark_theme()), unsafe_allow_html=True)
             # R11.5：每日目標價與回檔數據（同一份日 K；參考線，不取代主防守價）
             with st.expander("📏 每日目標價與回檔數據（命中率與近 10 日）", expanded=False):

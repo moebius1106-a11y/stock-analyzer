@@ -12,7 +12,10 @@ from __future__ import annotations
 import math
 from html import escape
 
-REFRESH_REVISION = "11120-r122"
+import numpy as np
+import pandas as pd
+
+REFRESH_REVISION = "11120-r123"
 
 OK, WARN, BAD, INFO, NA = "ok", "warn", "bad", "info", "na"
 
@@ -25,6 +28,22 @@ def _ema(xs, n):
         prev = sum(xs[i + 1 - n:i + 1]) / n if prev is None else x * k + prev * (1 - k)
         out[i] = prev
     return out
+
+
+MAX_STOP_PCT = 0.10   # 主防守價距現價上限；全站只有這一個值
+
+
+def stop_floor(price: float) -> float:
+    """防守價下限（無條件進位到分）。四捨五入會讓低價股的距離略超過 10%。"""
+    return math.ceil(price * (1 - MAX_STOP_PCT) * 100 - 1e-6) / 100
+
+
+def _clean(df):
+    """剔除缺值、非有限與不合理的 K 棒；缺值不能進入檢核，否則比較結果會被當成「符合」。"""
+    cols = ["open", "high", "low", "close"]
+    num = df[cols].apply(pd.to_numeric, errors="coerce")
+    ok = np.isfinite(num).all(axis=1) & (num > 0).all(axis=1) & (num["low"] <= num["high"])
+    return df[ok.to_numpy()]
 
 
 def _series(df):
@@ -98,7 +117,10 @@ def classify_candle(o, h, l, c, prior_trend):
 
 def analyze(df):
     """回傳 {'items': [...], 'verdict': (狀態, 標題, 說明), 'defense': ..., 'score': (符合, 計分項)}。"""
-    if df is None or len(df) < 30:
+    if df is None or len(df) == 0 or not {"open", "high", "low", "close"} <= set(df.columns):
+        return None
+    df = _clean(df)
+    if len(df) < 30:
         return None
     o, h, l, c, v = _series(df)
     n, px = len(c), c[-1]
@@ -163,15 +185,16 @@ def analyze(df):
         add("macd", "MACD", NA, "★待核對", "資料不足。")
     else:
         up = hist[-1] > 0
-        k = 0
+        k = None
         for i in range(n - 1, 0, -1):
             if hist[i] is None or hist[i - 1] is None:
                 break
             if (hist[i] > 0) != (hist[i - 1] > 0):
                 k = n - 1 - i
                 break
-        when = f"{k} 天前" if k else "今天"
-        add("macd", "MACD", OK if up else BAD, f"{'往上' if up else '往下'}交叉（{when}）",
+        cross = (f"維持在{'上' if up else '下'}方，資料期間內沒有交叉" if k is None else
+                 f"{'往上' if up else '往下'}交叉（{f'{k} 天前' if k else '今天'}）")
+        add("macd", "MACD", OK if up else BAD, cross,
             "MACD 線在訊號線之上，動能向上。" if up else "MACD 線在訊號線之下，動能變弱。")
 
     # 5 成本線：近 20 日量加權均價（成交均價的日線替代）
@@ -239,8 +262,9 @@ def analyze(df):
     # R11.3：距離上限 10%（與診斷頁 MAX_STOP_PCT 相同）。近 20 日低點太遠時（如急殺後反彈），
     # 防守失去意義，改用現價下 10% 並標示原始低點，全站仍只有這一個數字。
     defense_raw = defense
-    if defense and (px - defense) / px > 0.10:
-        defense = round(px * 0.90, 2)
+    if defense:
+        defense = max(defense, stop_floor(px))
+        defense = defense if defense < px else None
     risk = (px - defense) / px if defense else None
 
     # 分母固定為有資料的計分項（含「參考」），讓「幾項符合」的意義一致；待核對的項目不計入。

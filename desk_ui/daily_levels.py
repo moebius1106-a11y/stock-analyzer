@@ -22,7 +22,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 from html import escape
 
-REFRESH_REVISION = "11120-r122"
+REFRESH_REVISION = "11120-r123"
 
 import numpy as np
 import pandas as pd
@@ -103,6 +103,8 @@ def _levels_vec(h, l, c, is_etf, limit, index=False):
     for k, v in pivots(h, l, c).items():
         if limit:
             v = np.minimum(np.maximum(v, c * (1 - limit)), c * (1 + limit))
+        elif not index:
+            v = np.maximum(v, 0.01)     # 興櫃沒有跌幅限制，振幅很大時公式可能算出負價
         out[k] = _round_vec(v, is_etf, "down" if k[0] == "R" else "up" if k[0] == "S" else "nearest", index)
     return out
 
@@ -138,6 +140,15 @@ def _missed(last_day, today):
     except Exception:
         m = None
     return m if m is not None else (0 if (today - last_day).days <= 4 else 1)
+
+
+def _is_open_day(day):
+    """證交所是否開市（含國定假日）。"""
+    try:
+        from stock_analysis_v117 import _is_tw_trading_day
+        return bool(_is_tw_trading_day(day))
+    except Exception:
+        return day.weekday() < 5
 
 
 def _merge_today(df, bar, today):
@@ -187,7 +198,7 @@ def compute(frame, *, now: datetime | None = None, live_price: float | None = No
     base_day = done["date"].iloc[-1]
     if today and base_day and base_day < today and _missed(base_day, today) > 0:
         return None
-    before_close = now is not None and now.weekday() < 5 and now.time() < CLOSE_TIME
+    before_close = now is not None and _is_open_day(today) and now.time() < CLOSE_TIME
     is_today = intraday or bool(before_close and base_day and base_day < today)
 
     o, h, l, c = (done[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close"))
@@ -425,7 +436,8 @@ def summary_lines(res: dict, main_stop: float | None = None) -> list[str]:
     d = res.get("day")
     lines = [
         f"{res['target_day']}參考價位（依 {res['base_day']} 收盤 {res['prev_close']:,.2f} 推算）："
-        f"上檔 R1 {lv['R1']:,.2f}／R2 {lv['R2']:,.2f}，下檔 S1 {lv['S1']:,.2f}／S2 {lv['S2']:,.2f}。",
+        + ("上下檔不適用。" if res.get("flat") else
+           f"上檔 R1 {lv['R1']:,.2f}／R2 {lv['R2']:,.2f}，下檔 S1 {lv['S1']:,.2f}／S2 {lv['S2']:,.2f}。"),
         f"過去 {res['samples']} 個交易日：最高價碰到 R1 的比例 {_f(r['R1'],0)}%、R2 {_f(r['R2'],0)}%；"
         f"最低價碰到 S1 {_f(r['S1'],0)}%、S2 {_f(r['S2'],0)}%。",
         f"常見回檔：收盤距當日高點中位數 {_f(res['pull_close']['median'])}%（80% 的日子在 {_f(res['pull_close']['p80'])}% 以內）；"
@@ -449,7 +461,7 @@ def summary_lines(res: dict, main_stop: float | None = None) -> list[str]:
     if t:
         lines.append(f"今日盤中：最高 {t['high']:,.2f}，現價 {t['price']:,.2f}，自高點回落 {t['pull']:.2f}%"
                      + ("，已大於過去 80% 交易日的收盤回落幅度" if t["deep"] else "") + "。")
-    if main_stop and lv["S2"] < main_stop:
+    if main_stop and not res.get("flat") and lv["S2"] < main_stop:
         lines.append(f"S2 {lv['S2']:,.2f} 已低於主防守價 {main_stop:,.2f}，回檔到主防守價就依主結論處理，不必等 S2。")
     return lines
 
@@ -522,7 +534,8 @@ def row_result(row: dict, now: datetime) -> dict | None:
     ohl = row.get("live_ohl") if live else None
     code = str(row.get("code", ""))
     # 槓桿 ETF 漲跌幅限制為 2 倍；興櫃沒有漲跌幅限制
-    limit = None if row.get("type") == "興櫃" else 0.20 if code == "00631L" else LIMIT_PCT
+    from desk_ui import policy
+    limit = None if row.get("type") == "興櫃" else policy.price_limit(code)
     return compute(pd.DataFrame(bars), now=now, is_etf=code.startswith("00"), recent=0, limit=limit,
                    live_price=row.get("close") if live else None,
                    prev_ref=row.get("live_prev") if live else None,
@@ -587,7 +600,7 @@ def table(rows: list[dict], results: dict) -> pd.DataFrame:
             d = res["day"] or {}
             fin = bool(d.get("final"))
             lv = {k: None for k in lv} if res["flat"] else lv
-            gap = lambda v: None if v is None else (v / px - 1) * 100
+            gap = lambda v: None if v is None or not px else (v / px - 1) * 100
             item |= {"今日R1": d["levels"]["R1"] if fin and not d["flat"] else None,
                      "今日S1": d["levels"]["S1"] if fin and not d["flat"] else None,
                      "今日最高": d.get("high"), "今日最低": d.get("low"), "R1": lv["R1"], "距R1%": gap(lv["R1"]), "碰R1%": r["R1"], "R2": lv["R2"], "碰R2%": r["R2"],

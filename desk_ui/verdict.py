@@ -12,9 +12,10 @@
 """
 from __future__ import annotations
 
+import math
 from html import escape
 
-REFRESH_REVISION = "11120-r122"
+REFRESH_REVISION = "11120-r123"
 
 TONE = {"ok": ("符合", "#C8233F", "#FF7C83"), "warn": ("觀望", "#975800", "#F5B14C"),
         "bad": ("不新增", "#037D58", "#42DCA0"), "na": ("待核對", "#5F7590", "#8FA3BA")}
@@ -24,7 +25,10 @@ def frame_from_ohlc(df):
     """把診斷頁的 Open/High/Low/Close/Volume 欄位轉成 entry.analyze 需要的小寫欄位。"""
     if df is None or len(df) == 0:
         return None
-    cols = {c.lower(): c for c in df.columns}
+    if getattr(df.columns, "nlevels", 1) > 1:
+        df = df.copy()
+        df.columns = df.columns.get_level_values(0)
+    cols = {str(c).lower(): c for c in df.columns}
     need = ("open", "high", "low", "close")
     if not all(k in cols for k in need):
         return None
@@ -40,16 +44,39 @@ def unify(entry_res, close=None):
     stop 只在低於現價時採用；否則為 None（顯示 ★待核對，不編數字）。"""
     if not entry_res:
         return None
+    from desk_ui.entry import stop_floor
     state, title, reason = entry_res["verdict"]
-    px = float(close) if close else float(entry_res.get("price") or 0)
+    try:
+        px = float(close) if close else float(entry_res.get("price") or 0)
+    except (TypeError, ValueError):
+        px = 0.0
+    if not math.isfinite(px) or px <= 0:
+        px = float(entry_res.get("price") or 0)
     stop = entry_res.get("defense")
     if not stop or not px or stop >= px:
         stop = None
+    else:
+        # 盤中價離開日線收盤時重算 10% 上限，距離永遠以現價為準
+        stop = max(stop, stop_floor(px))
+        stop = stop if stop < px else None
+    ma20 = entry_res.get("ma20")
+    if state == "ok" and ma20 and px < ma20:
+        # 日線檢核後價格跌破月線：同一條月線規則，不能還顯示「符合」
+        state, title = "warn", f"低於月線 {ma20 - px:,.2f} 元：先等站回"
+        reason = f"現價 {px:,.2f} 在 20 日均線 {ma20:,.2f} 之下。全站規則：月線之下不新增部位，站回月線後再重新檢核。"
     return {"tone": state if state in TONE else "na", "title": title, "reason": reason, "stop": stop,
             "stop_note": (("近 20 日低點太遠，採現價下 10% 上限" if (entry_res.get("defense_raw") or 0) < stop
                            else "近 20 日低點與近 10 日大量 K 棒低點取較高者") if stop
                           else "★待核對：目前沒有低於現價的防守依據"),
-            "ma20": entry_res.get("ma20"), "score": entry_res.get("score")}
+            "ma20": ma20, "price": px, "score": entry_res.get("score")}
+
+
+def with_main_stop(entry_res, v):
+    """檢核卡改用主結論的防守價，同頁不出現第二個數字。"""
+    if not entry_res or not v:
+        return entry_res
+    stop, px = v["stop"], v["price"]
+    return dict(entry_res, defense=stop, risk=(px - stop) / px if stop and px else None)
 
 
 def banner_html(v, name, code, *, dark=False, stamp=""):

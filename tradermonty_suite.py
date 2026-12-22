@@ -30,7 +30,7 @@ import yfinance as yf
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
-REFRESH_REVISION = "11120-r122"
+REFRESH_REVISION = "11120-r123"
 
 from desk_ui import policy as _policy
 
@@ -308,8 +308,12 @@ def compute_exit_and_vol_plan(raw_symbol: str, target_vol_pct: float = 15.0) -> 
     if is_00631L:
         raw_weight = min(raw_weight, 10.0)
 
+    from desk_ui import entry as _entry, verdict as _verdict
+    main = _verdict.unify(_entry.analyze(_verdict.frame_from_ohlc(df)), last) or {}
     return {
         "ok": True,
+        "main_stop": main.get("stop"),
+        "main_title": main.get("title", "★待核對（日線不足）"),
         "symbol": sym,
         "code": code,
         "price": last,
@@ -508,7 +512,7 @@ def render_tradermonty_suite_hub_mode() -> None:
         g3 = st.checkbox("3. 並非在 09:00～10:00 開盤衝動追高或接急跌刀", value=False, key="tm_g3")
         g4 = st.checkbox("4. 不對槓桿型 ETF（如 00631L，波動約大盤兩倍）加碼或攤平", value=True, key="tm_g4")
         g5 = st.checkbox("5. 保留防禦現金已達標（常態 25%～40%，紅燈 35%～40%）", value=True, key="tm_g5")
-        g6 = st.checkbox("6. 已先寫好「論點推翻條件」與 2.0x ATR 防守底線", value=False, key="tm_g6")
+        g6 = st.checkbox("6. 已先寫好「論點推翻條件」與主防守價", value=False, key="tm_g6")
 
         passed = all([g1, g2, g3, g4, g5, g6])
         if passed:
@@ -554,6 +558,9 @@ def render_tradermonty_suite_hub_mode() -> None:
             pct_cls = "tm-up" if plan["pct"] > 0 else "tm-dn"
             st.markdown(
                 f"""
+                <div class="tm-box"><b>主結論：{plan['main_title']}</b><br>
+                    主防守價 <b>{f"{plan['main_stop']:,.2f}" if plan['main_stop'] else '★待核對'}</b>
+                    （與個股頁相同；下方 ATR 與均線只是波動參考，不是停損）</div>
                 <div class="tm-grid">
                     <div class="tm-card">
                         <div class="tm-title">{plan['symbol']} 最新價</div>
@@ -566,12 +573,12 @@ def render_tradermonty_suite_hub_mode() -> None:
                         <div class="tm-sub">單日平均震幅參考</div>
                     </div>
                     <div class="tm-card">
-                        <div class="tm-title">短波段保護 (1.5x ATR)</div>
+                        <div class="tm-title">波動參考 (1.5x ATR)</div>
                         <div class="tm-val">{plan['stop_15atr']:,.2f}</div>
                         <div class="tm-sub">5MA {plan['ma5']:,.1f} / 10MA {plan['ma10']:,.1f}</div>
                     </div>
                     <div class="tm-card">
-                        <div class="tm-title">波段防插針 (2.0x ATR)</div>
+                        <div class="tm-title">波動參考 (2.0x ATR)</div>
                         <div class="tm-val">{plan['stop_20atr']:,.2f}</div>
                         <div class="tm-sub">20MA {plan['ma20']:,.1f} / 60MA {plan['ma60']:,.1f}</div>
                     </div>
@@ -580,7 +587,7 @@ def render_tradermonty_suite_hub_mode() -> None:
                     <b>📋 現股波段三階分批保護參考（純分析・非投資建議）</b><br>
                     • <b>第 1 階（高檔獲利保護）</b>：乖離過大或爆量留長上影線時，可評估先減碼部分鎖定現金。<br>
                     • <b>第 2 階（短線轉弱警戒）</b>：收盤有效跌破 <b>10MA（{plan['ma10']:,.2f}）</b> 或 <b>1.5x ATR（{plan['stop_15atr']:,.2f}）</b> 時停止加碼。<br>
-                    • <b>第 3 階（波段結構失效）</b>：帶量有效跌破 <b>20MA（{plan['ma20']:,.2f}）</b> 與 <b>2.0x ATR（{plan['stop_20atr']:,.2f}）</b> 時啟動防禦減倉。
+                    • <b>第 3 階（波段結構失效）</b>：帶量有效跌破 <b>20MA（{plan['ma20']:,.2f}）</b> ，或跌破<b>主防守價（{f"{plan['main_stop']:,.2f}" if plan['main_stop'] else '★待核對'}）</b>時依紀律離場。
                 </div>
                 """,
                 unsafe_allow_html=True,
