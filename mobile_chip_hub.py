@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r114"
+REFRESH_REVISION = "11120-r115"
 
 
 def _refresh_ticks_if_due(
@@ -3413,6 +3413,12 @@ def render_mobile_chip_hub_mode(
         if frame is not None and not frame.empty:
             st.markdown(_entry.checklist_html(st.session_state, f"ec_{sel_code}", _entry.analyze(frame) if entry_res is None else entry_res,
                                               dark=_is_dark_theme()), unsafe_allow_html=True)
+            # R11.5：每日目標價與回檔數據（同一份日 K；參考線，不取代主防守價）
+            with st.expander("📏 每日目標價與回檔數據", expanded=True):
+                from desk_ui import daily_levels as _dl
+                _dl_res = _dl.compute(frame, now=datetime.now(TAIPEI_TZ), live_price=cur.get("price"),
+                                      is_etf=str(sel_code).startswith("00"))
+                st.markdown(_dl.html(_dl_res, dark=_is_dark_theme(), main_stop=main_stop), unsafe_allow_html=True)
 
         with st.expander("進階圖層　費波測距、量價與防線", expanded=False):
             if frame is not None:

@@ -48,7 +48,7 @@ def _align_release():
     with _release_lock():
         for name in ("desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r114":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r115":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -3873,6 +3873,17 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         if res.get("model_stop"):
             st.caption(f"本頁的 2×ATR 模型停損 {safe_float(res['model_stop']):.2f} 只用來對照波動，不是停損；"
                        f"停損、風險與可買張數一律以主防守價 {safe_float(res['stop_loss']):.2f} 計算（與個股頁相同）。")
+        # R11.5：每日目標價與回檔數據（台股與 ETF；美股無漲跌停與台股升降單位，不套用）
+        if mode_type in ("tw", "etf") and df_asset is not None:
+            with st.expander("📏 每日目標價與回檔數據", expanded=False):
+                try:
+                    from desk_ui import daily_levels as _dl
+                    _dl_res = _dl.compute(df_asset, now=datetime.now(TAIPEI_TZ), live_price=res.get("close"),
+                                          is_etf=(mode_type == "etf" or _code.startswith("00")))
+                    st.markdown(_dl.html(_dl_res, dark=_dark, main_stop=(main_v or {}).get("stop")),
+                                unsafe_allow_html=True)
+                except Exception:
+                    st.caption("每日目標價與回檔數據：★待核對（日線格式無法解析）")
     has_ma20_flag = res.get('ma_status', {}).get('has_ma20', True)
     is_downtrend = bool(has_ma20_flag and (res.get('is_breakdown', False) or (res['close'] < res['ma_status']['ma20_val'])))
     close = safe_float(res.get('close', 0.0))
