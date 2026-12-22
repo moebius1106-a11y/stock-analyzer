@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r121"
+REFRESH_REVISION = "11120-r122"
 
 
 def _refresh_ticks_if_due(
@@ -3350,8 +3350,10 @@ def render_mobile_chip_hub_mode(
             note += " · 末筆取自證交所日報"
         ew_res = analyze_elliott_wave_v11(frame, reversal_pct=rev_pct)
         restricted = sel_code in RESTRICTED_CODES or sel_code in ISOLATED_CODES
-        if restricted or sel_code == "00631L":
+        if restricted:
             st.warning("已下市標的，僅保留歷史紀錄，不給買賣點。")
+        elif _policy.leverage_text(sel_code):
+            st.info(_policy.leverage_text(sel_code))
         # R11.3：主結論與主防守價（單一來源）。圖上防守線、價格位置卡、進階圖層都用同一個數字。
         from desk_ui import entry as _entry, verdict as _verdict
         entry_res = _entry.analyze(frame) if frame is not None and not frame.empty else None
@@ -3364,7 +3366,7 @@ def render_mobile_chip_hub_mode(
         from desk_ui import daily_levels as _dl
         try:
             _dl_res = _dl.compute(frame, now=datetime.now(TAIPEI_TZ), live_price=cur.get("price"),
-                                  is_etf=str(sel_code).startswith("00"), limit=0.20 if sel_code == "00631L" else 0.10,
+                                  is_etf=str(sel_code).startswith("00"), limit=_policy.price_limit(sel_code),
                                   prev_ref=_dl.reference_price(twse_live, datetime.now(TAIPEI_TZ)))
         except Exception:
             _dl_res = None

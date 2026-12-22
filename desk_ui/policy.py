@@ -10,7 +10,9 @@
 """
 from __future__ import annotations
 
-REFRESH_REVISION = "11120-r121"
+import re
+
+REFRESH_REVISION = "11120-r122"
 
 G_CY_A = "🛡️資安・體質優先"
 G_CY_B = "🛡️資安・強勢等回測"
@@ -97,14 +99,41 @@ CONVERTIBLE: dict[str, str] = {"76101": "7610"}
 PERMANENT_BAN: frozenset[str] = frozenset()
 # 不給買賣點的代號（目前只有已下市）
 BLOCKED_CODES: frozenset[str] = frozenset(DELISTED)
+# 槓桿 ETF：可查詢檢核與防守價，但一律附波動警語（R12.2 起集中在這裡）
+LEVERAGED_ETFS: frozenset[str] = frozenset({"00631L"})
 
 DISCLAIMER = "僅供量化研究參考，非投資建議。"
 PROB_NOTE = "規則式情境估算，未經回測校準"
 
 
+def bare(code: str) -> str:
+    """去掉 .TW／.TWO 的代號。"""
+    return re.sub(r"\.TWO?$", "", str(code or "").strip().upper())
+
+
+def leverage_text(code: str) -> str:
+    code = bare(code)
+    if code not in LEVERAGED_ETFS:
+        return ""
+    return (f"{code} 是槓桿型 ETF，單日波動約為加權指數兩倍，長期持有會有波動耗損。"
+            "僅供檢核參考，不建議加碼或攤平；部位大小請依防守價距離計算。")
+
+
+def price_limit(code: str) -> float | None:
+    """單日漲跌幅上限：興櫃沒有，槓桿 ETF 20%，其餘 10%。"""
+    code = bare(code)
+    return None if code in EMERGING else 0.20 if code in LEVERAGED_ETFS else 0.10
+
+
+def no_diagnosis_text(code: str) -> str:
+    """不能診斷的原因（已下市、可轉債）；可以診斷時回傳空字串。"""
+    return blocked_text(code) or convertible_text(code)
+
+
 def blocked_text(code: str) -> str:
     """不給買賣點的原因（給畫面與戰報使用）。"""
-    d = DELISTED.get(str(code).strip().upper())
+    code = bare(code)
+    d = DELISTED.get(code)
     if not d:
         return ""
     return (f"{code} {d['name']} 已於 {d['delisted']} 終止上市（{d['reason']}，最後交易日 {d['last_trade']}），"
@@ -112,7 +141,8 @@ def blocked_text(code: str) -> str:
 
 
 def convertible_text(code: str) -> str:
-    parent = CONVERTIBLE.get(str(code).strip().upper())
+    code = bare(code)
+    parent = CONVERTIBLE.get(code)
     if not parent:
         return ""
     return f"{code} 為可轉債，無日 K 來源：K 線與檢核標 ★待核對，價格連動母股 {parent} 計算折溢價。"

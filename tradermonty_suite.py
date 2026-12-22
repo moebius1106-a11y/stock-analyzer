@@ -30,6 +30,7 @@ import yfinance as yf
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
+REFRESH_REVISION = "11120-r122"
 
 from desk_ui import policy as _policy
 
@@ -206,16 +207,20 @@ def compute_exposure_and_top_risk() -> dict[str, Any]:
     def _ftd_status(df: pd.DataFrame | None) -> str:
         if df is None or len(df) < 20:
             return "★待核對"
-        sub = df.tail(20)
-        low_idx = sub["Low"].idxmin() if "Low" in sub.columns else sub["Close"].idxmin()
-        pos = sub.index.get_loc(low_idx)
+        # 漲幅與量增要在切片前算好，否則第 4 日沒有前一日可比，永遠算不到
+        full = df.assign(_ret=df["Close"].pct_change(),
+                         _vol_up=(df["Volume"] > df["Volume"].shift(1)) if "Volume" in df.columns else False)
+        sub = full.tail(20)
+        lows = pd.to_numeric(sub["Low"] if "Low" in sub.columns else sub["Close"], errors="coerce").to_numpy()
+        if np.isnan(lows).all():
+            return "★待核對"
+        pos = int(np.nanargmin(lows))
         days_since_low = (len(sub) - 1) - pos
         if days_since_low < 4:
             return f"反彈第 {days_since_low} 日（尚未進入第 4-10 日跟進窗）"
         if days_since_low <= 10:
             recent = sub.iloc[pos + 4 :]
-            rets = recent["Close"].pct_change()
-            if (rets >= 0.0125).any():
+            if ((recent["_ret"] >= 0.0125) & recent["_vol_up"]).any():
                 return f"第 {days_since_low} 日窗口出現放量強彈訊號（仍須防破低）"
             return f"反彈第 {days_since_low} 日（等待單日 >= +1.25% 帶量跟進日）"
         return "距近期低點逾 10 日（依均線結構判定）"
@@ -240,7 +245,12 @@ def compute_exposure_and_top_risk() -> dict[str, Any]:
         risk_score += 10
     risk_score = max(0, min(100, risk_score))
 
-    if risk_score >= 70:
+    if any(x is None for x in (tw_dist, sp_dist, vix_last, tw_below_ma20)):
+        # 四項缺任何一項都不給綠燈：缺資料不等於沒有風險
+        missing = "、".join(n for n, x in (("台股出貨日", tw_dist), ("美股出貨日", sp_dist), ("VIX", vix_last),
+                                          ("台股月線", tw_below_ma20)) if x is None)
+        posture, cash_band, light, risk_score = f"缺少{missing}，暫不判斷", "35%～40%", "★待核對", None
+    elif risk_score >= 70:
         posture, cash_band, light = "高防禦警戒（收縮曝險）", "35%～40%", "🔴 紅燈防禦"
     elif risk_score >= 45:
         posture, cash_band, light = "中性警戒（分批限價、禁追高）", "30%～35%", "🟡 黃燈警戒"
@@ -294,7 +304,7 @@ def compute_exit_and_vol_plan(raw_symbol: str, target_vol_pct: float = 15.0) -> 
     ref_vol = max(vol20 or 20.0, 5.0)
     raw_weight = min(100.0, round((target_vol_pct / ref_vol) * 100.0, 1))
     # 針對 00631L 等槓桿 ETF 額外壓低建議權重參考（波動約為大盤兩倍）
-    is_00631L = code == "00631L"
+    is_00631L = code in _policy.LEVERAGED_ETFS
     if is_00631L:
         raw_weight = min(raw_weight, 10.0)
 
@@ -395,9 +405,9 @@ def compute_dividend_defense_ranking() -> pd.DataFrame:
         ma20 = float(c.rolling(20).mean().iloc[-1])
         above = last >= ma20
         vol = float(c.pct_change().dropna().tail(60).std() * np.sqrt(252) * 100)
-        dy_raw = _safe_float(info.get("dividendYield"))
-        # yfinance dividendYield 有時已為百分比（如 5.2）或小數（如 0.052）
-        dy_pct = (dy_raw * 100.0) if (dy_raw is not None and dy_raw < 0.5) else dy_raw
+        # 與十大指標頁共用同一算法（年配息 ÷ 股價優先；Yahoo 的 dividendYield 已是百分比，不再乘 100）
+        from stock_analysis_v117 import dividend_yield_pct
+        dy_pct = dividend_yield_pct(info, last)
         pe = _safe_float(info.get("trailingPE"))
 
         score = 40
@@ -468,7 +478,7 @@ def render_tradermonty_suite_hub_mode() -> None:
             <div class="tm-grid">
                 <div class="tm-card">
                     <div class="tm-title">啟發式做頭風險分</div>
-                    <div class="tm-val">{exp['risk_score']} / 100</div>
+                    <div class="tm-val">{f"{exp['risk_score']} / 100" if exp['risk_score'] is not None else '★待核對'}</div>
                     <div class="tm-sub">&gt;=70 高防禦 / &lt;45 穩健</div>
                 </div>
                 <div class="tm-card">
@@ -496,7 +506,7 @@ def render_tradermonty_suite_hub_mode() -> None:
         g1 = st.checkbox("1. 本次為「現股零股 ROD 限價單」（絕不做空、不放空、不當沖、零槓桿）", value=True, key="tm_g1")
         g2 = st.checkbox("2. 標的非已下市股（2314 台揚已於 2026/12/21 終止上市）", value=True, key="tm_g2")
         g3 = st.checkbox("3. 並非在 09:00～10:00 開盤衝動追高或接急跌刀", value=False, key="tm_g3")
-        g4 = st.checkbox("4. 並非對 00631L（正2槓桿 ETF）進行加碼或攤平", value=True, key="tm_g4")
+        g4 = st.checkbox("4. 不對槓桿型 ETF（如 00631L，波動約大盤兩倍）加碼或攤平", value=True, key="tm_g4")
         g5 = st.checkbox("5. 保留防禦現金已達標（常態 25%～40%，紅燈 35%～40%）", value=True, key="tm_g5")
         g6 = st.checkbox("6. 已先寫好「論點推翻條件」與 2.0x ATR 防守底線", value=False, key="tm_g6")
 
@@ -531,14 +541,15 @@ def render_tradermonty_suite_hub_mode() -> None:
                     st.session_state.tm_sym = qs
                     st.rerun()
 
-        plan = compute_exit_and_vol_plan(st.session_state.tm_sym, 15.0)
-        if not plan.get("ok"):
+        stop_text = _policy.no_diagnosis_text(st.session_state.tm_sym)   # 已下市、可轉債不試算
+        plan = {} if stop_text else compute_exit_and_vol_plan(st.session_state.tm_sym, 15.0)
+        if stop_text:
+            st.warning(stop_text)
+        elif not plan.get("ok"):
             st.warning(plan.get("error"))
         else:
-            if plan["is_isolated"]:
-                st.error("🚫 " + _policy.blocked_text(st.session_state.tm_sym))
-            elif plan["is_00631L"]:
-                st.info("💎 **00631L 槓桿型 ETF**：波動約為加權兩倍，權重參考上限 10%；可依下方均線與 ATR 規劃分批 ROD 限價與防守價。")
+            if plan["is_00631L"]:
+                st.info(_policy.leverage_text(plan["code"]) + "權重參考上限 10%。")
 
             pct_cls = "tm-up" if plan["pct"] > 0 else "tm-dn"
             st.markdown(
@@ -580,8 +591,10 @@ def render_tradermonty_suite_hub_mode() -> None:
         st.markdown("### ⚖️ 實現波動率目標權重控管（`volatility-target-sizer`）")
         st.caption("純粹以波動率推算權重比例上限（不詢問也不試算您的個人總資金）")
         target_vol = st.slider("設定目標年化波動率上限 (%)", min_value=8, max_value=25, value=15, step=1, key="tm_tvol")
-        vplan = compute_exit_and_vol_plan(st.session_state.tm_sym, float(target_vol))
-        if vplan.get("ok"):
+        vplan = {} if stop_text else compute_exit_and_vol_plan(st.session_state.tm_sym, float(target_vol))
+        if stop_text:
+            st.warning(stop_text)
+        elif vplan.get("ok"):
             v20 = vplan["vol20"]
             v60 = vplan["vol60"]
             cap = vplan["target_weight_cap"]
@@ -613,8 +626,10 @@ def render_tradermonty_suite_hub_mode() -> None:
     with tabs[3]:
         st.markdown("### 🎯 VCP 5 分 K 盤中結構純檢核（`vcp-intraday-entry`）")
         st.caption("⚠️ 本功能僅供盤中量價結構觀察與防追高警示，**絕不建議當沖或市價追單**。")
-        chk = compute_vcp_intraday_check(st.session_state.tm_sym)
-        if not chk.get("ok"):
+        chk = {} if stop_text else compute_vcp_intraday_check(st.session_state.tm_sym)
+        if stop_text:
+            st.warning(stop_text)
+        elif not chk.get("ok"):
             st.warning(chk.get("error"))
         else:
             rvol_str = f"{chk['rvol']:.2f}x" if chk["rvol"] is not None else "★待核對（休市）"

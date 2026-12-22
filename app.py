@@ -1,5 +1,4 @@
 import streamlit as st
-from taiex_19modules import determine_market_light, calc_available_fund, generate_line_memo
 def next_day_forecast_fragment(*args, **kwargs):
     """R4：延後載入次日預測（scipy／scikit-learn 約 1.3 秒，雲端更久），只在第一次開啟預測時載入，首頁不用等。"""
     from next_day_forecast import next_day_forecast_fragment as _impl
@@ -19,16 +18,6 @@ import os
 import re
 import time
 import uuid
-from ai_research_agents import (
-    compute_enhanced_backtest_metrics,
-    render_stock_ai_agents_expander,
-    render_ai_research_hub_mode,
-)
-from quant_enhancer import (
-    render_single_stock_quant_expander,
-    render_quant_enhancer_hub_mode,
-)
-from research_desk import render_research_desk_hub_mode
 import sys
 from pathlib import Path
 
@@ -46,15 +35,29 @@ def _align_release():
     """A running Cloud process can retain imports across a source update."""
     import importlib
     with _release_lock():
-        for name in ("desk_ui.external_score", "desk_ui.daily_levels", "desk_ui.verdict", "desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report"):
+        for name in ("desk_ui.external_score", "desk_ui.daily_levels", "desk_ui.verdict", "desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report",
+                     "gemini_client", "taiex_19modules", "ai_research_agents", "tradermonty_suite"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r121":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r122":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
 
 _align_release()
 
+# 本地模組要在 _align_release() 之後匯入，否則會綁到舊版函式
+import gemini_client
+from taiex_19modules import determine_market_light, calc_available_fund, generate_line_memo
+from ai_research_agents import (
+    compute_enhanced_backtest_metrics,
+    render_stock_ai_agents_expander,
+    render_ai_research_hub_mode,
+)
+from quant_enhancer import (
+    render_single_stock_quant_expander,
+    render_quant_enhancer_hub_mode,
+)
+from research_desk import render_research_desk_hub_mode
 from tradermonty_suite import render_tradermonty_suite_hub_mode
 
 _MOBILE_CHIP_IMPORT_ERR = ""
@@ -752,7 +755,7 @@ def validate_and_sanitize_settings(data, default_s=None):
     sanitized["capital_fut"] = max(min(val_fut, 1_000_000_000.0), 10_000.0)
     
     val_risk = safe_float(data.get("risk_pct"), default=default_s["risk_pct"])
-    sanitized["risk_pct"] = max(min(val_risk, 10.0), 0.1)
+    sanitized["risk_pct"] = max(min(val_risk, 5.0), 0.5)   # 與輸入欄範圍一致
     
     val_disc = safe_float(data.get("daytrade_fee_discount"), default=default_s["daytrade_fee_discount"])
     sanitized["daytrade_fee_discount"] = max(min(val_disc, 1.0), 0.10)
@@ -3373,47 +3376,30 @@ def analyze_full_stock(ticker, df_stock, df_market, df_futures, df_tsm, df_sox, 
 FUTURES_MARGIN_SOURCE = "臺灣期貨交易所 (TAIFEX) 基準參數（人工定期校驗）"
 
 # ----------------- Gemini 輕量按鈕觸發・質化操盤劇本模組 -----------------
-GEMINI_DEFAULT_MODEL = "gemini-2.5-flash"
-GEMINI_FALLBACK_MODEL = "gemini-2.0-flash"
-
 def get_gemini_api_key() -> str:
-    """安全取得 Gemini API Key（優先讀取 st.secrets 與環境變數，其次讀取當前 Session）"""
+    """使用者在本次連線填的金鑰優先，其次才是 st.secrets 與環境變數。"""
+    own = str(st.session_state.get("session_gemini_api_key", "")).strip()
+    if own:
+        return own
     try:
         if "GEMINI_API_KEY" in st.secrets and str(st.secrets["GEMINI_API_KEY"]).strip():
             return str(st.secrets["GEMINI_API_KEY"]).strip()
     except Exception:
         pass
-    env_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if env_key:
-        return env_key
-    return str(st.session_state.get("session_gemini_api_key", "")).strip()
+    return os.environ.get("GEMINI_API_KEY", "").strip()
+
 
 @st.cache_data(ttl=86400, show_spinner=False)
 def get_available_gemini_models(api_key: str):
-    """使用安全 Header 向 Google 查詢可用現代模型清單，過濾已淘汰舊版模型"""
-    if not api_key:
-        return []
-    url = "https://generativelanguage.googleapis.com/v1beta/models"
-    headers = {"x-goog-api-key": api_key}
-    try:
-        resp = requests.get(url, headers=headers, timeout=(2.5, 4.0))
-        if resp.status_code == 200:
-            data = resp.json().get("models", [])
-            valid_models = []
-            for item in data:
-                methods = item.get("supportedGenerationMethods", [])
-                if "generateContent" in methods:
-                    name = item.get("name", "").replace("models/", "").strip()
-                    if name and not any(old in name.lower() for old in ["1.5", "1.0", "gemini-pro"]):
-                        valid_models.append(name)
-            flashes = [m for m in valid_models if "flash" in m.lower()]
-            pros = [m for m in valid_models if "pro" in m.lower() and m not in flashes]
-            return flashes + pros
-    except Exception as e:
-        logging.warning(f"ListModels 連線異常: {e}")
-    return [GEMINI_DEFAULT_MODEL, GEMINI_FALLBACK_MODEL]
+    """帳號可用的文字模型；查詢失敗會丟例外，不快取失敗結果。"""
+    return gemini_client.list_models(api_key)
+
 
 @st.cache_data(ttl=1800, show_spinner=False)
+def _gemini_playbook_cached(api_key: str, model_name: str, prompt: str, discovered: tuple):
+    return gemini_client.generate(prompt, api_key, requested=model_name, discovered=discovered, max_tokens=4096, timeout=(3.5, 20.0))
+
+
 def fetch_gemini_qualitative_playbook(
     api_key: str,
     model_name: str,
@@ -3433,7 +3419,7 @@ def fetch_gemini_qualitative_playbook(
     news_titles_tuple: tuple
 ):
     """
-    輕量級 Gemini API 質化劇本解讀（使用 x-goog-api-key 安全 Header + 30分鐘快取隔離）
+    輕量級 Gemini API 質化劇本解讀（成功結果快取 30 分鐘，失敗不快取）
     """
     if not api_key:
         return False, "⚠️ 尚未設定 Gemini API Key。請展開頁面頂部「⚙️ 個人風控本金、當沖折讓與看盤備忘錄」填入金鑰，或於 Streamlit Secrets 設定 `GEMINI_API_KEY`。"
@@ -3458,62 +3444,21 @@ def fetch_gemini_qualitative_playbook(
         f"- 近期焦點外電標題：{news_str}\n\n"
         f"請嚴格依以下三個小標題輸出 Markdown：\n"
         f"1. 🎯 **多空結構與籌碼定調**（判讀技術位階與相對大盤強弱）\n"
-        f"2. ⚡ **盤中實戰應變劇本**（結合開盤型態、均線乖離與 VWAP/ORB 順逆勢應對原則）\n"
-        f"3. 🚨 **VIX 宏觀波動與極限風控提醒**（點出當前最需提防的誘多/誘空或系統性風險）"
+        f"2. ⚡ **盤中實戰應變劇本**（結合開盤型態、均線乖離與防守價紀律；不得建議當沖、放空）\n"
+        f"3. 🚨 **VIX 宏觀波動與極限風控提醒**（點出當前最需提防的系統性風險）"
     )
 
-    discovered = get_available_gemini_models(api_key) if (not model_name or "自動" in str(model_name)) else []
-    clean_req_model = str(model_name).replace("models/", "").strip()
-    if not clean_req_model or "自動" in clean_req_model or any(old in clean_req_model.lower() for old in ["1.5", "1.0", "gemini-pro"]):
-        clean_req_model = discovered[0] if discovered else GEMINI_DEFAULT_MODEL
-
-    candidate_models = list(dict.fromkeys([clean_req_model] + discovered + [GEMINI_DEFAULT_MODEL, GEMINI_FALLBACK_MODEL]))
-
-    headers = {
-        "x-goog-api-key": api_key,
-        "Content-Type": "application/json"
-    }
-    payload = {
-        "contents": [{"parts": [{"text": prompt_text}]}],
-        "generationConfig": {
-            "temperature": 0.25,
-            "maxOutputTokens": 650
-        }
-    }
-
-    last_err = ""
-    for clean_model in candidate_models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
+    discovered = ()
+    if not model_name or "自動" in str(model_name):
         try:
-            resp = requests.post(url, headers=headers, json=payload, timeout=(3.5, 12.0))
-            if resp.status_code == 200:
-                r_json = resp.json()
-                candidates = r_json.get("candidates", [])
-                if candidates:
-                    parts = candidates[0].get("content", {}).get("parts", [])
-                    if parts and "text" in parts[0]:
-                        model_badge = f"*(由 `{clean_model}` 模型即時推演・30分鐘快取保護中)*\n\n"
-                        return True, model_badge + parts[0]["text"].strip()
-                last_err = f"模型 `{clean_model}` 回傳內容為空。"
-            elif resp.status_code in (401, 403):
-                return False, "⚠️ Gemini API Key 無效或未開通權限 (HTTP 401/403)。"
-            elif resp.status_code == 429:
-                return False, "⚠️ Gemini API 呼叫頻率達上限 (HTTP 429 Quota Exceeded)，請稍候幾分鐘再試。"
-            elif resp.status_code == 404:
-                last_err = f"模型 `{clean_model}` 不存在 (HTTP 404)"
-                continue
-            elif resp.status_code >= 500:
-                last_err = f"Google 雲端服務暫時異常 (HTTP {resp.status_code})"
-                continue
-            else:
-                last_err = f"HTTP {resp.status_code}: {resp.text[:140]}"
-        except requests.Timeout:
-            last_err = f"連線 `{clean_model}` 逾時 (Timeout)"
-        except Exception as e:
-            logging.warning(f"Gemini Playbook 連線異常 ({clean_model}): {e}")
-            last_err = f"連線逾時或網路異常 ({str(e)})"
-
-    return False, f"⚠️ Gemini AI 暫時無法回應（{last_err}）。系統量化指標與下單風控計算機均維持正常運作。"
+            discovered = tuple(get_available_gemini_models(api_key))
+        except gemini_client.GeminiError:
+            pass   # 查不到清單就用預設模型
+    try:
+        used, text = _gemini_playbook_cached(api_key, str(model_name or ""), prompt_text, discovered)
+    except gemini_client.GeminiError as exc:
+        return False, f"⚠️ Gemini AI 暫時無法回應（{exc}）。系統量化指標與風控計算均維持正常運作。"
+    return True, f"*(由 `{used}` 產出・30 分鐘內重複使用同一結果)*\n\n{text}"
 
 FUTURES_MARGIN_UPDATED_AT = "2026-11-01"  # 基準日：請以期交所最新公告為準
 
@@ -3861,6 +3806,24 @@ def _main_verdict(res, df_asset, mode_type):
     return res, v
 
 
+def tw_diagnosis_gate(ticker, df_asset=None, today=None):
+    """台股診斷前的標的檢查，回傳要顯示的原因；可以診斷時回傳空字串。
+
+    已下市與可轉債不診斷；日線缺漏太多交易日（停牌或來源中斷）時也不拿舊 K 線給買賣點。"""
+    from desk_ui import policy as _policy
+    text = _policy.no_diagnosis_text(ticker)
+    if text or df_asset is None or df_asset.empty:
+        return text
+    from stock_analysis_v117 import is_date_stale
+    last = df_asset.index[-1]
+    last = (last.tz_convert(TAIPEI_TZ) if getattr(last, "tzinfo", None) is not None else last).strftime("%Y-%m-%d")
+    stale, _ = is_date_stale(last, today=today)
+    if stale:
+        return (f"★待核對：{_policy.bare(ticker)} 的日線停在 {last}，可能停牌或行情來源中斷。"
+                "資料恢復前暫停判讀，不顯示買賣點、防守價與部位試算。")
+    return ""
+
+
 def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallback_warning=None, ticker_raw=None, is_spot_fallback=False):
     res, main_v = _main_verdict(res, df_asset, mode_type)
     if mode_type != "futures":
@@ -3877,11 +3840,11 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         # R11.5／R11.7：當日目標價與回檔（台股與 ETF；美股無漲跌停與台股升降單位，不套用）
         if mode_type in ("tw", "etf") and df_asset is not None:
             try:
-                from desk_ui import daily_levels as _dl
+                from desk_ui import daily_levels as _dl, policy as _policy
                 _now = datetime.now(TAIPEI_TZ)
                 _dl_res = _dl.compute(df_asset, now=_now, live_price=res.get("close"),
                                       is_etf=(mode_type == "etf" or _code.startswith("00")),
-                                      limit=0.20 if _code == "00631L" else 0.10,
+                                      limit=_policy.price_limit(_code),
                                       prev_ref=_dl.reference_price(fetch_twse_realtime(ticker_raw), _now))
                 st.markdown(_dl.strip_html(_dl_res, dark=_dark), unsafe_allow_html=True)
                 with st.expander("📏 每日目標價與回檔數據（命中率與近 10 日）", expanded=False):
@@ -4184,7 +4147,7 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
                 vix_pct_val = safe_float(vix_d.get("vix_pct"), 50.0) if vix_d.get("has_data") else 50.0
                 n_items = fetch_stock_news(ticker_raw) if (ticker_raw and mode_type != "futures") else []
                 n_titles = tuple( item["title"] for item in n_items[:3] ) if n_items else ()
-                sel_model = str(st.session_state.get("gemini_model_choice", GEMINI_DEFAULT_MODEL))
+                sel_model = str(st.session_state.get("gemini_model_choice", ""))
                 ok_flag, ai_text = fetch_gemini_qualitative_playbook(
                     api_key=get_gemini_api_key(),
                     model_name=sel_model,
@@ -4232,7 +4195,7 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         ticker_raw=str(ticker_raw or "MARKET"),
         mode_type=mode_type,
         api_key=get_gemini_api_key(),
-        model_name=str(st.session_state.get("gemini_model_choice", GEMINI_DEFAULT_MODEL)),
+        model_name=str(st.session_state.get("gemini_model_choice", "")),
         vix_info=_vix_snap,
         news_items=_news_snap,
     )
@@ -4397,7 +4360,7 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
                 default_cap = int(user_memory.get("capital_tw", 1000000))
                 cap_step = 100000
                 cap_label = "總操作資金 (NTD)"
-            total_capital = st.number_input(cap_label, value=default_cap, step=cap_step, key=f"calc_cap_{stable_key_suffix}")
+            total_capital = st.number_input(cap_label, value=default_cap, step=cap_step, min_value=0, key=f"calc_cap_{stable_key_suffix}")
         with col_risk:
             default_r = float(user_memory.get("risk_pct", 1.0))
             risk_tolerance = st.slider("單筆最大承受損失比率 (%)", min_value=0.5, max_value=5.0, value=min(max(default_r, 0.5), 5.0), step=0.1, key=f"calc_risk_{stable_key_suffix}")
@@ -5051,11 +5014,11 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
 
         p_c1, p_c2 = st.columns(2)
         with p_c1:
-            u_cap_tw = st.number_input("台股預設本金(NTD)", value=int(user_memory.get("capital_tw", 1000000)), step=100000, key="prof_cap_tw")
-            u_cap_us = st.number_input("美股預設本金(USD)", value=int(user_memory.get("capital_us", 50000)), step=5000, key="prof_cap_us")
+            u_cap_tw = st.number_input("台股預設本金(NTD)", value=int(user_memory.get("capital_tw", 1000000)), step=100000, min_value=0, key="prof_cap_tw")
+            u_cap_us = st.number_input("美股預設本金(USD)", value=int(user_memory.get("capital_us", 50000)), step=5000, min_value=0, key="prof_cap_us")
         with p_c2:
-            u_cap_fut = st.number_input("期貨預設本金(NTD)", value=int(user_memory.get("capital_fut", 1000000)), step=100000, key="prof_cap_fut")
-            u_risk = st.number_input("單筆風險(%)", min_value=0.5, max_value=5.0, value=float(user_memory.get("risk_pct", 1.0)), step=0.1, key="prof_risk")
+            u_cap_fut = st.number_input("期貨預設本金(NTD)", value=int(user_memory.get("capital_fut", 1000000)), step=100000, min_value=0, key="prof_cap_fut")
+            u_risk = st.number_input("單筆風險(%)", min_value=0.5, max_value=5.0, value=min(max(safe_float(user_memory.get("risk_pct"), 1.0), 0.5), 5.0), step=0.1, key="prof_risk")
 
         u_disc = st.slider("券商手續費折讓（2.8 折輸入 0.28）", min_value=0.10, max_value=1.00, value=float(user_memory.get("daytrade_fee_discount", 0.28)), step=0.01, key="prof_disc")
         u_note = st.text_area("📝 個人看盤備忘錄", value=user_memory.get("personal_note", ""), height=68, key="prof_note")
@@ -5074,7 +5037,7 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
         with ai_c2:
             u_gemini_model = st.selectbox(
                 "首選推演模型",
-                options=["自動最佳模型 (推薦)", "gemini-2.5-flash", "gemini-2.0-flash"],
+                options=["自動最佳模型 (推薦)", *gemini_client.DEFAULT_MODELS],
                 index=0,
                 key="gemini_model_choice",
             )
@@ -5088,8 +5051,8 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
             user_memory["daytrade_fee_discount"] = u_disc
             user_memory["font_scale"] = u_font
             user_memory["personal_note"] = u_note
-            if u_gemini_key.strip():
-                st.session_state["session_gemini_api_key"] = u_gemini_key.strip()
+            # 清空欄位並儲存＝移除本次連線的金鑰
+            st.session_state["session_gemini_api_key"] = u_gemini_key.strip()
             save_user_data()
             st.success("已儲存並套用偏好設定！")
             st.rerun()
@@ -5111,9 +5074,9 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
         st.info(f"**目前推演燈號**：{light_res['light']} ｜ **建議防禦現金**：{light_res['cash_target_range']} ｜ **動用上限**：{light_res['max_action_limit_pct']*100:.1f}%")
 
         c_f1, c_f2, c_f3 = st.columns(3)
-        u_tot = c_f1.number_input("台股總資金 (NTD)", value=int(user_memory.get("capital_tw", 1000000)), step=100000, key="sys_u_tot")
-        u_csh = c_f2.number_input("目前帳戶現金 (NTD)", value=300000, step=50000, key="sys_u_csh")
-        u_t2 = c_f3.number_input("T+2 已買未交割款", value=0, step=10000, key="sys_u_t2")
+        u_tot = c_f1.number_input("台股總資金 (NTD)", value=int(user_memory.get("capital_tw", 1000000)), step=100000, min_value=0, key="sys_u_tot")
+        u_csh = c_f2.number_input("目前帳戶現金 (NTD)", value=300000, step=50000, min_value=0, key="sys_u_csh")
+        u_t2 = c_f3.number_input("T+2 已買未交割款", value=0, step=10000, min_value=0, key="sys_u_t2")
 
         floor_pct = float(light_res['cash_target_range'].split("%")[0])/100.0 if "紅燈" not in light_res['light'] else 0.35
         fund_res = calc_available_fund(u_tot, u_csh, u_t2, light_res['max_action_limit_pct'], floor_pct)
@@ -5511,7 +5474,12 @@ with _primary_workspace:
 
         cleaned_tw_ticker = resolve_tw_ticker(raw_tw_input)
 
-        if exec_clicked or st.session_state.auto_run_tw:
+        gate_text = tw_diagnosis_gate(cleaned_tw_ticker)
+        if gate_text:
+            st.session_state.auto_run_tw = False
+            st.session_state.analysis_cache_tw = None
+            st.warning(gate_text)
+        elif exec_clicked or st.session_state.auto_run_tw:
             st.session_state.auto_run_tw = False
             st.session_state.selected_tw_ticker = cleaned_tw_ticker
             with st.spinner("連線 TWSE 撮合主機與四大權威機構資料庫計算中…"):
@@ -5536,7 +5504,14 @@ with _primary_workspace:
 
         if st.session_state.analysis_cache_tw is not None:
             r, df_stk, cur_t = st.session_state.analysis_cache_tw
-            render_analysis_view(r, df_stk, mode_type="tw", ticker_raw=cur_t)
+            stale_text = tw_diagnosis_gate(cur_t, df_stk)
+            if stale_text:
+                st.warning(stale_text)
+            else:
+                from desk_ui import policy as _policy
+                if _policy.leverage_text(cur_t):
+                    st.info(_policy.leverage_text(cur_t))
+                render_analysis_view(r, df_stk, mode_type="tw", ticker_raw=cur_t)
 
     # ================= 模式 2：🇺🇸 美股診斷 =================
     elif st.session_state.main_mode == "us_stock":
@@ -6179,7 +6154,7 @@ with _primary_workspace:
         _latest_rss = fetch_live_macro_rss("台股 OR 美股 OR CPI OR 聯準會 OR 台積電 OR 費半")
         render_ai_research_hub_mode(
             api_key=get_gemini_api_key(),
-            model_name=str(st.session_state.get("gemini_model_choice", GEMINI_DEFAULT_MODEL)),
+            model_name=str(st.session_state.get("gemini_model_choice", "")),
             usd_twd_rate=_fx_rate,
             latest_news_list=_latest_rss,
         )

@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 from html import escape
 
-REFRESH_REVISION = "11120-r121"
+REFRESH_REVISION = "11120-r122"
 EASE = "cubic-bezier(.23,1,.32,1)"
 
 

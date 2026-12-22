@@ -1,11 +1,26 @@
-import pandas as pd
+import math
 from datetime import datetime, timedelta, timezone
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
+REFRESH_REVISION = "11120-r122"
+VOLUME_CONFIRM_RATIO = 1.15  # 量比達此值才算量增
+
+
+def _finite(*values):
+    """全部是有限數字才回傳 True；None、NaN、無限大、布林與文字都不算。"""
+    try:
+        return all(not isinstance(v, (bool, str)) and math.isfinite(float(v)) for v in values)
+    except (TypeError, ValueError, OverflowError):
+        return False
+
 
 def determine_market_light(twii_chg_pct, is_break_support, is_stand_ma5, volume_ratio):
-    # volume_ratio 未提供明顯量增 (>=1.2) 時，漲勢預設打折
-    is_volume_confirmed = bool(volume_ratio >= 1.15)
+    if not _finite(twii_chg_pct, volume_ratio):
+        # 缺漲跌幅或量比：不判燈號，也不給可動用額度
+        return {"light": "★待核對", "cash_target_range": "35% ～ 40%", "max_action_limit_pct": 0.0,
+                "reason": "缺少大盤漲跌幅或量比，暫不判斷燈號與可動用額度"}
+    # 量比未達門檻時，漲勢不視為確認
+    is_volume_confirmed = bool(volume_ratio >= VOLUME_CONFIRM_RATIO)
 
     light = "🟡 黃燈"
     cash_target = "30% ～ 35%"
@@ -31,8 +46,11 @@ def determine_market_light(twii_chg_pct, is_break_support, is_stand_ma5, volume_
     }
 
 def calc_available_fund(total_capital, current_cash, t2_payable, light_limit_pct, cash_floor_pct):
+    if not _finite(total_capital, current_cash, t2_payable, light_limit_pct, cash_floor_pct) or total_capital <= 0:
+        # 任一金額缺漏就不核發額度，不用部分數字推算
+        return {"defend_cash_ntd": 0, "current_cash_pct": 0.0, "available_pct": 0.0, "available_ntd": 0}
     defend_cash = current_cash - t2_payable
-    current_cash_pct = defend_cash / total_capital if total_capital > 0 else 0
+    current_cash_pct = defend_cash / total_capital
     available_pct = min(light_limit_pct, current_cash_pct - cash_floor_pct)
     if available_pct < 0:
         available_pct = 0.0

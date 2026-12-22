@@ -1096,8 +1096,8 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     if code in _policy.CONVERTIBLE:
         st.warning("★待核對：" + _policy.convertible_text(code))
         return
-    if code == "00631L":
-        st.info("`00631L` 為槓桿型 ETF，單日波動約為加權指數兩倍；部位大小請依防守價距離計算。")
+    if _policy.leverage_text(code):
+        st.info(_policy.leverage_text(code))
 
     if submitted or st.session_state.get("v117_last_code") == code:
         st.session_state["v117_last_code"] = code
