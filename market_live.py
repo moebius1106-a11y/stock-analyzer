@@ -194,7 +194,10 @@ def _get(url):
     if url.startswith(MIS):
         url += "&_=" + str(int(clock().timestamp() * 1000))
         headers["Referer"] = "https://mis.twse.com.tw/stock/index.jsp"
-    r = gated_get(requests.get, url, headers=headers, timeout=(2.2, 3.5))
+    # R11.4：分時序列（getChartOhlcStatis，約 14 KB）實測回應 2.2 秒，3.5 秒讀取上限常逾時 → 放寬到 6 秒，並多等閘門額度
+    slow = "getChartOhlcStatis" in url
+    r = gated_get(requests.get, url, headers=headers, timeout=(2.2, 6.0 if slow else 3.5),
+                  **({"gate_wait": 3.0} if slow else {}))
     r.raise_for_status()
     now = clock()
     return r.json(), source_clock(r.headers.get("Date"), now), now

@@ -960,7 +960,14 @@ def fetch_categorized_news(query_str: str, max_items: int = 15):
         items.sort(key=lambda x: _p(x["published_rfc"]).timestamp() if x.get("published_rfc") else 0, reverse=True)
     except Exception:
         pass
-    return items
+    # R11.4：同標題（如每日「彭博新聞午間分享」）只留最新一則
+    seen, uniq = set(), []
+    for it in items:
+        key = re.sub(r"\s+", "", str(it.get("title", "")))
+        if key not in seen:
+            seen.add(key)
+            uniq.append(it)
+    return uniq
 
 @st.cache_data(ttl=180, show_spinner=False)
 def fetch_live_macro_rss(query_str: str = "台股 OR 美股 OR CPI OR 聯準會 OR 台積電 OR 費半"):
@@ -1044,7 +1051,7 @@ def get_auto_market_briefing(df_market_obj, df_sox_obj, forex_obj, snapshot=None
     if df_market_obj is not None and not df_market_obj.empty:
         tw_p = safe_float(df_market_obj.iloc[-1]['Close'])
         if tw_p > 0:
-            tw_txt, tw_short = f"{tw_p:,.2f}", f"{tw_p:,.0f}"
+            tw_txt, tw_short = f"{tw_p:,.2f} 點", f"{tw_p:,.0f}"
         if 'MA20' in df_market_obj.columns:
             tw_ma20 = safe_float(df_market_obj['MA20'].iloc[-1])
             if tw_ma20 > 0:
@@ -1056,9 +1063,15 @@ def get_auto_market_briefing(df_market_obj, df_sox_obj, forex_obj, snapshot=None
 
     if snapshot is not None:
         index = snapshot.get("index")
-        tw_txt = tw_short = "★待核對"
         if index and index["usable"]:
-            tw_txt = tw_short = f"{index['price']:,.2f}（{index['time']}）"
+            tw_short = f"{index['price']:,.0f}"
+            tw_txt = f"{index['price']:,.2f} 點（{index['time']}）"
+        elif index and index.get("price"):
+            # R11.4：這一輪證交所沒回應時，標明是上一筆報價與時間，不整段改成 ★待核對
+            tw_short = f"{index['price']:,.0f}"
+            tw_txt = f"{index['price']:,.2f} 點（{index.get('time', '')}・{index.get('status') or '延遲參考'}）"
+        elif tw_txt != "★待核對":
+            tw_txt = f"{tw_txt}（日線收盤參考）"
     twd_r = forex_obj.get('twd_rate') if isinstance(forex_obj, dict) else None
     twd_txt = f"{twd_r:.2f}" if twd_r else "★待核對"
 
@@ -1066,14 +1079,14 @@ def get_auto_market_briefing(df_market_obj, df_sox_obj, forex_obj, snapshot=None
         auto_title = f"🔥 即時焦點外電：{top_news['title'][:32]}..."
         auto_content = (
             f"【最新外電】**{top_news['title']}**（來源：{top_news['source']} ｜ {top_news['pub_date']}）\n\n"
-            f"📊 **即時盤勢連動**：加權指數報 **{tw_txt}** 點（月線 20MA 防守點：**{ma20_txt}** 點），"
+            f"📊 **即時盤勢連動**：加權指數報 **{tw_txt}**（月線 20MA 防守點：**{ma20_txt}** 點），"
             f"費半波動 **{sox_txt}**，美元兌新台幣報 **{twd_txt}**。\n\n"
             f"📌 **操作指引**：留意開盤跳空幅度與分時 VWAP 均價線支撐，嚴守停損與部位紀律（不建議追高、放空或當沖）。"
         )
     else:
         auto_title = f"🔥 即時量化戰情：台股現報 {tw_short} 點 vs 費半連動 ({sox_txt})"
         auto_content = (
-            f"加權指數目前報 **{tw_txt}** 點，月線 20MA 生命線位於 **{ma20_txt}** 點。\n\n"
+            f"加權指數目前報 **{tw_txt}**，月線 20MA 生命線位於 **{ma20_txt}** 點。\n\n"
             f"📌 **操作指引**：若守穩月線生命線，震盪後易有反彈；若跌破則嚴格控管曝險與現金水位。"
         )
 
@@ -1515,6 +1528,31 @@ def fetch_twse_realtime(ticker: str, payload=None):
 
 fetch_twse_realtime.last_status = {"ok": None, "reason": "尚未連線", "at": ""}
 LIVE_BATCH_CHUNK = 55
+
+
+@st.cache_data(ttl=20, show_spinner=False)
+def fetch_taifex_front(cid: str = "TXF"):
+    """R11.4：期交所行情網近月期貨報價（唯讀）。回傳 {name, symbol, last, ref, time} 或 None。"""
+    body = {"MarketType": "0", "SymbolType": "F", "KindID": "1", "CID": cid, "ExpireMonth": "",
+            "RowSize": "全部", "PageNo": "", "SortColumn": "", "AscDesc": "A"}
+    hdr = {"User-Agent": TWSE_MIS_HEADERS["User-Agent"], "Referer": "https://mis.taifex.com.tw/futures/",
+           "Origin": "https://mis.taifex.com.tw", "Content-Type": "application/json"}
+    try:
+        r = requests.post("https://mis.taifex.com.tw/futures/api/getQuoteList", json=body, headers=hdr, timeout=(2.0, 4.0))
+        rows = (r.json().get("RtData") or {}).get("QuoteList") or []
+    except Exception:
+        return None
+    for x in rows:
+        sym = str(x.get("SymbolID", ""))
+        if sym.endswith("-F") and sym.startswith(cid):
+            last = safe_float(x.get("CLastPrice"), 0.0)
+            if last <= 0:
+                return None
+            t = str(x.get("CTime", ""))
+            return {"name": str(x.get("DispCName") or sym), "symbol": sym, "last": last,
+                    "ref": safe_float(x.get("CRefPrice"), 0.0) or None,
+                    "time": f"{t[:2]}:{t[2:4]}:{t[4:6]}" if len(t) == 6 else t}
+    return None
 
 
 def fetch_twse_realtime_batch(tickers, chunk=30):
@@ -2620,6 +2658,16 @@ def fetch_and_calc(ticker: str, period: str = "1y"):
             df.columns = df.columns.get_level_values(0)
 
         from stock_analysis_v117 import checked_daily_frame
+        if ticker.endswith("=X") or ticker.startswith("^"):
+            # R11.4：Yahoo 外匯／指數日線常有個別 K 棒開收超出高低（實測 USDTWD、JPY 整段被拒，外匯頁顯示「檢索中」）。
+            # 外匯與指數只剔除不合理的那幾根，不整段捨棄；個股維持嚴格檢查。
+            _ok = ((df["Low"] > 0) & (df["Low"] <= df[["Open", "Close"]].min(axis=1) * (1 + 1e-6))
+                   & (df[["Open", "Close"]].max(axis=1) <= df["High"] * (1 + 1e-6)))
+            df = df[_ok]
+            if "Volume" in df.columns:
+                df = df.assign(Volume=df["Volume"].fillna(0).clip(lower=0))
+            if len(df) < 15:
+                return None
         df = checked_daily_frame(df)
         if df is None:
             return None
@@ -2705,6 +2753,21 @@ def fetch_fundamentals(ticker: str):
             nav_raw = info.get('navPrice', None)
 
             yield_val = safe_float(yield_raw * 100 if yield_raw is not None else None, default=None)
+            # R11.4：Yahoo 對台股 ETF 的 yield 欄位常失真（實測 00830 顯示 13.1%、00878 11.2%）。
+            # 改以近 12 個月實際配息 ÷ 現價計算；算不出時才用 Yahoo 值，且超過 30% 視為異常、標 ★待核對（None）。
+            try:
+                _px = safe_float(info.get("regularMarketPrice") or info.get("previousClose"), None)
+                _dv = yf.Ticker(ticker).dividends
+                if _px and _dv is not None and len(_dv):
+                    _idx = pd.to_datetime(_dv.index)
+                    _idx = _idx.tz_localize(None) if getattr(_idx, "tz", None) is not None else _idx
+                    _recent = _dv[_idx >= pd.Timestamp.now() - pd.Timedelta(days=365)]
+                    if len(_recent):
+                        yield_val = float(_recent.sum()) / _px * 100.0
+            except Exception:
+                pass
+            if yield_val is not None and not (0 <= yield_val <= 30):
+                yield_val = None
             beta_val = safe_float(beta_raw, default=None)
             nav_val = safe_float(nav_raw, default=None)
 
@@ -3865,9 +3928,14 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
     c2.metric("最新點位/現價", f"{close:.2f} {currency_sym}")
 
     c3, c4 = st.columns(2)
-    c3.metric("建議防守價 (停損)", f"{res['stop_loss']:.2f} {currency_sym}")
     risk_pct = (risk_unit / close * 100.0) if close > 0 else 0.0
-    c4.metric("最大預期風險", f"{risk_pct:.2f}%")
+    if is_spot_fallback:
+        # R11.4：現貨參考模式已停用停損試算，這裡不再顯示由現貨算出的期貨停損數字
+        c3.metric("建議防守價 (停損)", "停用")
+        c4.metric("最大預期風險", "停用")
+    else:
+        c3.metric("建議防守價 (停損)", f"{res['stop_loss']:.2f} {currency_sym}")
+        c4.metric("最大預期風險", f"{risk_pct:.2f}%")
     if res.get("stop_capped"):
         atr_gap = (close - safe_float(res.get("atr_stop"))) / close * 100.0 if close > 0 else 0.0
         st.caption(
@@ -5576,7 +5644,25 @@ with _primary_workspace:
             else:
                 st.caption(f"⚪ 跨市場連線：加權現貨最新收盤為 `{twii_close:.1f}` 點（期現貨日期不同步，暫停計算基差避免失真）。")
         else:
-            st.caption("⚪ 基差提示：外部資料庫目前未提供獨立 TAIFEX 撮合報價，已嚴格停用假基差計算。")
+            # R11.4：改向期交所行情網（mis.taifex.com.tw）取臺指期近月；取不到才維持停用基差
+            _tx = fetch_taifex_front("TXF")
+            try:
+                _spot = __import__("market_live").index_tick()
+                _spot = _spot if isinstance(_spot, dict) else None
+            except Exception:
+                _spot = None
+            if _tx and _spot and _spot.get("price"):
+                _basis = _tx["last"] - _spot["price"]
+                b_c1, b_c2, b_c3 = st.columns(3)
+                b_c1.metric("加權現貨（證交所）", f"{_spot['price']:,.2f}")
+                b_c2.metric(f"臺指期近月 {_tx['name']}（期交所）", f"{_tx['last']:,.0f}",
+                            f"{_tx['last'] - _tx['ref']:+,.0f}" if _tx.get("ref") else None, delta_color="normal")
+                b_c3.metric("基差（期－現）", f"{_basis:+,.0f} 點",
+                            "正價差" if _basis > 25 else ("逆價差" if _basis < -50 else "平價區間"), delta_color="off")
+                st.caption(f"期交所 {_tx['time']}・證交所 {_spot.get('time', '')}；兩邊時間不同步時基差僅供參考。"
+                           "下方診斷卡的走勢仍以加權現貨為位階參考，期貨下單建議維持停用。")
+            else:
+                st.caption("⚪ 基差提示：這一輪沒有取得期交所即時報價，已停用基差計算（不以現貨代替）。")
 
         clean_key = raw_fut_input.strip().upper().replace("=F", "")
         spec_info = TW_FUTURES_SPECS.get(clean_key, TW_FUTURES_SPECS["WTX"])
@@ -5779,7 +5865,7 @@ with _primary_workspace:
                         c_m1.caption(f"現價: **{row['現價']:.2f}**")
                         yield_disp = f"{row['殖利率']:.1f}%" if row['殖利率'] is not None else "--"
                         c_m2.caption(f"殖利率: **{yield_disp}**")
-                        c_m3.caption(f"防守: **{row['建議防守']:.2f}**")
+                        c_m3.caption(f"模型防守參考: **{row['建議防守']:.2f}**")
                         st.write("---")
 
             if failed_etfs:
@@ -5872,9 +5958,10 @@ with _primary_workspace:
                         st.caption(f"📌 {row['產業地位']}")
                         c_m1, c_m2, c_m3 = st.columns(3)
                         c_m1.caption(f"現價: **{row['現價']:.2f}**")
-                        c_m2.caption(f"ROE: **{row['ROE']:.1f}%**" if row['ROE'] is not None else "ROE: --")
+                        _roe = row['ROE']
+                        c_m2.caption(f"ROE: **{_roe:.1f}%**" if (_roe is not None and pd.notna(_roe)) else "ROE: --（ETF／未揭露）")
                         c_m3.caption(f"PE: **{row['本益比']:.1f}x**" if (row['本益比'] is not None and row['本益比'] > 0) else "PE: --")
-                        st.caption(f"防守 (停損): **{row['建議防守']:.2f} 元**")
+                        st.caption(f"本頁模型防守參考: **{row['建議防守']:.2f} 元**（實際停損以個股頁主防守價為準）")
                         st.write("---")
 
             if failed_stocks:
@@ -5996,9 +6083,9 @@ with _primary_workspace:
         fx_info = global_forex
 
         col_f1, col_f2, col_f3 = st.columns(3)
-        col_f1.metric("USD/TWD", f"{fx_info['twd_rate']:.3f}" if fx_info['twd_rate'] else "檢索中", f"{fx_info['twd_change']:+.3f}" if fx_info.get("twd_change") is not None else None)
-        col_f2.metric("美元 (DXY)", f"{fx_info['dxy_rate']:.2f}" if fx_info['dxy_rate'] else "檢索中")
-        col_f3.metric("日圓 (JPY)", f"{fx_info['jpy_rate']:.2f}" if fx_info['jpy_rate'] else "檢索中")
+        col_f1.metric("USD/TWD", f"{fx_info['twd_rate']:.3f}" if fx_info['twd_rate'] else "★待核對", f"{fx_info['twd_change']:+.3f}" if fx_info.get("twd_change") is not None else None)
+        col_f2.metric("美元 (DXY)", f"{fx_info['dxy_rate']:.2f}" if fx_info['dxy_rate'] else "★待核對")
+        col_f3.metric("日圓 (JPY)", f"{fx_info['jpy_rate']:.2f}" if fx_info['jpy_rate'] else "★待核對")
 
         st.caption(f"基準來源：**{fx_info['source']}**")
         st.write("---")
@@ -6028,7 +6115,7 @@ with _primary_workspace:
         if df_usdtwd is not None:
             st.line_chart(df_usdtwd[['Close', 'MA20']].dropna().tail(60))
         else:
-            st.write("暫時無法取得匯率走勢。")
+            st.write("★待核對：這一輪沒有取得可用的美元兌台幣日線（來源 Yahoo），稍後重新整理再試。")
 
     # ================= 模式 9：🧠 八大機構級 AI 研究員工作總部 =================
     elif st.session_state.main_mode == "ai_agents":

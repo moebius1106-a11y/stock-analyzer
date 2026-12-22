@@ -288,7 +288,7 @@ def compute_exit_and_vol_plan(raw_symbol: str, target_vol_pct: float = 15.0) -> 
 
     rets = c.pct_change().dropna()
     vol20 = float(rets.tail(20).std() * np.sqrt(252) * 100) if len(rets) >= 20 else None
-    vol60 = float(rets.tail(60).std() * np.sqrt(252) * 100) if len(rets) >= 60 else vol20
+    vol60 = float(rets.tail(60).std() * np.sqrt(252) * 100) if len(rets) >= 60 else None   # R11.4：樣本不足不沿用 20 日值
 
     # volatility-target-sizer 純比例公式（不觸及個人金額）
     ref_vol = max(vol20 or 20.0, 5.0)

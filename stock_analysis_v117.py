@@ -546,6 +546,65 @@ def evaluate_granville_8(series: dict[str, list[Any]], ma_key: str, bias_pct: fl
     return {"available": True, "summary": summary, "buy": buy, "sell": sell, "bias": bias, "vol_ratio": vol_ratio}
 
 
+def _t86_last_days(end_iso: str, n: int = 5) -> dict:
+    """近 n 個交易日證交所三大法人日報（唯讀；任一日取不到就回空，避免缺日造成假連續）。"""
+    import chip_research as cr
+    from datetime import date as _date
+    out = {}
+    for d in cr.market_days(_date.fromisoformat(end_iso), n):
+        try:
+            out[d] = cr.fetch(d, "T86")
+        except Exception:
+            return {}
+    return out
+
+
+if st is not None:
+    _t86_last_days = st.cache_data(ttl=3600, show_spinner=False)(_t86_last_days)
+
+
+def enrich_timing_with_public_data(timing: dict, code: str) -> dict:
+    """R11.4：「法人連續買超」與「營收年增」改用本站已在用的公開資料（證交所 T86、上市公司月營收），
+    取不到才維持 ★待核對。只讀，不推論缺漏。"""
+    import chip_research as cr
+    try:
+        from desk_ui import reader as _rd
+        rev = _rd._dataset("revenue").get(code, {})
+        yoy = _rd.summarize(rev, {}, {})["yoy"] if rev else None
+    except Exception:
+        yoy = None
+    if yoy is not None:
+        for grp, name, hit in (("entry", "營收年增成長", yoy > 0), ("exit", "營收年增衰退", yoy < 0)):
+            for r in timing.get(grp, []):
+                if r["name"] == name:
+                    r.update(triggered=bool(hit), note=f"最新月營收年增 {yoy:+.2f}%（上市公司月營收公告）")
+    try:
+        today = cr.taipei_today()
+        series = _t86_last_days(today.isoformat(), 5)
+        if not series or code not in next(iter(series.values()), {}):
+            series = _t86_last_days((today - timedelta(days=1)).isoformat(), 5)
+        rows, agg = cr.institution_series(series, code) if series else ([], [])
+        streak = next((a["連續同向筆數"] for a in agg if a["類別"] == "三大法人"), None)
+    except Exception:
+        streak = None
+    if streak is not None:
+        for r in timing.get("entry", []):
+            if r["name"] == "法人籌碼連續買超":
+                r.update(triggered=streak >= 3,
+                         note=(f"三大法人連續買超 {streak} 日" if streak > 0 else
+                               f"三大法人連續賣超 {-streak} 日" if streak < 0 else "最近一日三大法人無買賣超")
+                              + "（證交所 T86，門檻連續 3 日）")
+    e_cnt = sum(1 for r in timing.get("entry", []) if r["triggered"])
+    x_cnt = sum(1 for r in timing.get("exit", []) if r["triggered"])
+    if e_cnt and x_cnt:
+        timing["summary"] = "同時出現進場與出場訊號，方向矛盾，建議觀望或降低部位，等待方向明確再行動。"
+    elif x_cnt:
+        timing["summary"] = "出現出場訊號，建議考慮減碼、停損或停利，不宜貿然加碼。"
+    elif e_cnt:
+        timing["summary"] = "價量出現進場參考訊號，仍須搭配大盤風控、VIX 濾網與部位上限分批評估。"
+    return timing
+
+
 def evaluate_entry_exit_rules(series: dict[str, list[Any]]) -> dict[str, Any]:
     """Evaluate 4 Entry & 3 Exit price-volume rules with conflict detection."""
     n = len(series["close"])
@@ -1074,7 +1133,7 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
         _render_plotly_chart(bars[-120:], {k: v[-120:] for k, v in series.items()}, chart_opts, dark=dark)
         return
 
-    timing = evaluate_entry_exit_rules(series)
+    timing = enrich_timing_with_public_data(evaluate_entry_exit_rules(series), code)
     # 進出場時機建議
     st.markdown("#### 🎯 進出場時機建議（價量技術面）")
     st.caption(timing["summary"])
@@ -1090,6 +1149,8 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
 
     # 風險管理停損停利試算
     st.markdown("#### 🛡️ 風險管理建議（停損停利試算）")
+    st.caption("以下是本模組的停損停利試算線（固定 8%、2×ATR），用來比較不同停損方法；"
+               "實際停損以「即時 › 個股」與「台股診斷」最上方主結論的主防守價為準（全站同一個數字）。")
     total_cap = st.number_input("試算資金（元，由執行網站的主機計算，請使用假設金額）", min_value=10_000, max_value=500_000_000, value=1_000_000, step=50_000, key="v117_cap")
     rp = compute_risk_plan(close_now, atr_now, float(total_cap), dec["suggested_pos_pct"])
     rc = st.columns(5)

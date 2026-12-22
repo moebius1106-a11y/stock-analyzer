@@ -178,7 +178,7 @@ def public_panel(code, watch, kind, blocked):
     if subset is not None:
         missing = [s for s in watch if s not in records]
         if missing:
-            st.caption("未收錄或待核對　" + "、".join(missing))
+            st.caption("未收錄或待核對　" + "、".join(missing) + "（上櫃股不在證交所報表內，請到櫃買中心查詢）")
     fields = (
         cr.SIDES[::-1]
         if inst

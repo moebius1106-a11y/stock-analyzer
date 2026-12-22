@@ -859,6 +859,7 @@ def render_ai_research_hub_mode(
                 {"交易日期": "2026-11-12", "標的代碼": "2317.TW", "方向": "做多", "淨損益(元)": -9500, "是否遵守紀律": "否", "進出場理由": "看外電利多盤中追高，未等回測均線"},
             ])
 
+        st.caption("下表預設是範例交易紀錄（不是您的交易），請改成自己的進出場與損益；統計只就表內資料計算，資料只留在這次瀏覽。")
         edited_journal = st.data_editor(
             st.session_state.hub_journal_df,
             num_rows="dynamic",
