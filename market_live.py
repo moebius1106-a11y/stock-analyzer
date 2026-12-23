@@ -20,7 +20,7 @@ INDEX = MIS + "getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0"
 TREND = MIS + "getChartOhlcStatis.jsp?ex=tse&ch=t00.tw&it=t"
 YAHOO = "https://{}/v8/finance/chart/TWD=X?range=1d&interval=5m"
 FX_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
-REFRESH_REVISION = "11120-r125"
+REFRESH_REVISION = "11120-r125b"
 mis_sessions = local()
 MIS_HOST = "mis.twse.com.tw"
 
@@ -276,6 +276,39 @@ def _read(url, decoder):
 
 _INDEX_NAME = "發行量加權股價指數"
 _DAILY = "https://www.twse.com.tw/rwd/zh/"
+
+
+def decode_index_month(raw, today):
+    """證交所「發行量加權股價指數歷史資料」：日期、開、高、低、收。任何一列不合理就略過那一列。"""
+    if raw.get("stat") != "OK" or raw.get("fields") != ["日期", "開盤指數", "最高指數", "最低指數", "收盤指數"]:
+        return {}
+    rows = {}
+    for r in raw.get("data") or []:
+        try:
+            y, mo, d = (int(x) for x in str(r[0]).split("/"))
+            day = today.replace(year=y + 1911, month=mo, day=d)
+            o, h, l, c = map(_positive, r[1:5])
+            if day <= today and l <= min(o, c) <= max(o, c) <= h:
+                rows[day.isoformat()] = (o, h, l, c)
+        except (ValueError, TypeError, IndexError):
+            continue
+    return rows
+
+
+@st.cache_data(ttl=180, show_spinner=False)
+def _index_month(month, day):
+    try:
+        raw, _, _ = _get(_DAILY + f"TAIEX/MI_5MINS_HIST?response=json&date={month}01")
+        return decode_index_month(raw, datetime.fromisoformat(day).date())
+    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError, OSError):
+        return {}
+
+
+def index_daily():
+    """本月與上月的加權指數官方日線，用來補 Yahoo 日線的缺漏日。取不到回傳空字典。"""
+    today = clock().date()
+    last = today.replace(day=1) - timedelta(days=1)
+    return {**_index_month(f"{last:%Y%m}", today.isoformat()), **_index_month(f"{today:%Y%m}", today.isoformat())}
 
 
 def after_close(now):

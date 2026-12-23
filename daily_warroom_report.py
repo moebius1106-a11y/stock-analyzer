@@ -1271,7 +1271,8 @@ def build_warroom_report_parts(
     # R11.6：大盤與全清單的每日目標價、命中率與回檔（參考線，不取代防守價）
     from desk_ui import daily_levels as _dl
     try:
-        dl_index = _dl.index_result(pd.DataFrame(tw_pack["dl_bars"]), index, now_tw) if tw_pack.get("dl_bars") else None
+        import market_live as _ml
+        dl_index = _dl.index_result(pd.DataFrame(tw_pack["dl_bars"]), index, now_tw, _ml.index_daily()) if tw_pack.get("dl_bars") else None
     except Exception:
         dl_index = None
     dl_rows: dict[str, Any] = {}
@@ -1667,7 +1668,7 @@ def render_daily_warroom_report_mode(
         _finish_report()
 
 
-REFRESH_REVISION = "11120-r125"
+REFRESH_REVISION = "11120-r125b"
 FILL_TRIES = 3
 FILL_EVERY = 4
 

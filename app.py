@@ -40,7 +40,7 @@ def _align_release():
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
                      "desk_ui.us_market", "quant_enhancer", "sim_monitor_panel"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r125":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r125b":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -4821,16 +4821,17 @@ def _index_levels():
     """加權指數的當日目標價與回檔（首頁大卡與各頁精簡列共用）。"""
     from desk_ui import daily_levels as _dl
     _job = market98.background_jobs().submit(("bench", "^TWII"), fetch_and_calc, "^TWII")
-    _wait_daily([_job], timeout=0.8)
+    _off = market98.background_jobs().submit("index_daily", market98.index_daily)
+    _wait_daily([_job, _off], timeout=0.8)
     _df = market98._ready(_job)
     _df = df_market if _df is None else _df
     _idx = st.session_state.get("market98_index")
     _idx = market98.classify(_idx, datetime.now(TAIPEI_TZ)) if _idx else None
     try:
-        _res = _dl.index_result(_df, _idx, datetime.now(TAIPEI_TZ)) if _df is not None else None
+        _res = _dl.index_result(_df, _idx, datetime.now(TAIPEI_TZ), market98._ready(_off)) if _df is not None else None
     except Exception:
         _res = None
-    return _dl, _res, _idx, _df is None and not _job.done()
+    return _dl, _res, _idx, _res is None and not (_job.done() and _off.done())
 
 
 if st.session_state.main_mode == "mobile_chip_live":
@@ -5307,7 +5308,8 @@ with _primary_workspace:
         def _market_levels():
             from desk_ui import daily_levels as _dl
             _job = market98.background_jobs().submit(("bench", "^TWII"), fetch_and_calc, "^TWII")
-            _wait_daily([_job], timeout=1.5)
+            _off = market98.background_jobs().submit("index_daily", market98.index_daily)
+            _wait_daily([_job, _off], timeout=1.5)
             _df = market98._ready(_job)
             _df = df_market if _df is None else _df
             st.markdown("#### 📏 大盤目標價與回檔數據")
@@ -5315,7 +5317,8 @@ with _primary_workspace:
                 st.caption("加權日線載入中…")
                 return
             try:
-                _res = _dl.index_result(_df, market98.snapshot(st.session_state)["index"], datetime.now(TAIPEI_TZ))
+                _res = _dl.index_result(_df, market98.snapshot(st.session_state)["index"], datetime.now(TAIPEI_TZ),
+                                        market98._ready(_off))
             except Exception:
                 _res = None
             st.markdown(_dl.html(_res, dark="深空曜石" in curr_ui_theme), unsafe_allow_html=True)

@@ -218,3 +218,22 @@ def test_heartbeat_naive_now_and_date_only():
 
 def test_no_developer_folder_names():
     assert "TWQuant-v2.7-claude" not in (ROOT / "sim_monitor_panel.py").read_text(encoding="utf8")
+
+
+# ---- 大盤日線缺日：以證交所官方資料補齊
+def test_official_rows_fill_missing_index_day():
+    import market_live as ml
+    raw = {"stat": "OK", "fields": ["日期", "開盤指數", "最高指數", "最低指數", "收盤指數"],
+           "data": [["115/12/21", "38,879.71", "39,621.20", "38,759.42", "39,520.69"],
+                    ["115/12/22", "39,500.00", "39,100.00", "38,600.00", "38,667.49"],      # 最高低於開盤：不採用
+                    ["115/12/24", "1", "2", "1", "2"]]}
+    rows = ml.decode_index_month(raw, date(2026, 12, 23))
+    assert rows == {"2026-12-21": (38879.71, 39621.20, 38759.42, 39520.69)}
+    assert ml.decode_index_month({"stat": "查無資料"}, date(2026, 12, 23)) == {}
+    f, now = _frame(start=38000.0), T(2026, 12, 23, 7, 50)
+    full = dl.index_result(f, None, now)
+    gap = f.iloc[:-1]
+    last = f.iloc[-1]
+    assert dl.index_result(gap, None, now) is None
+    fixed = dl.index_result(gap, None, now, {"2026-12-22": tuple(float(last[k]) for k in ("open", "high", "low", "close"))})
+    assert fixed["levels"] == full["levels"] and fixed["rates"] == full["rates"] and fixed["samples"] == full["samples"]

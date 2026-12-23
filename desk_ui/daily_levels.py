@@ -22,7 +22,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 from html import escape
 
-REFRESH_REVISION = "11120-r125"
+REFRESH_REVISION = "11120-r125b"
 
 import numpy as np
 import pandas as pd
@@ -542,9 +542,21 @@ def reference_price(quote: dict | None, now: datetime) -> float | None:
 
 
 # ---------------- R11.6：大盤與一鍵戰報 ----------------
-def index_result(frame, idx: dict | None, now: datetime) -> dict | None:
+def fill_official(frame, rows: dict | None):
+    """以證交所官方開高低收補上或更正同期間的日線；沒有官方資料時原樣返回。"""
+    df = _prepare(frame) if rows else None
+    if df is None:
+        return frame
+    first = df["date"].iloc[0]
+    own = {r["date"]: (r["open"], r["high"], r["low"], r["close"]) for r in df.to_dict("records")}
+    own.update({k: v for k, v in ((_to_date(k), v) for k, v in rows.items()) if k and k >= first})
+    return pd.DataFrame([(k, *own[k]) for k in sorted(own)], columns=["date", "open", "high", "low", "close"])
+
+
+def index_result(frame, idx: dict | None, now: datetime, official: dict | None = None) -> dict | None:
     """加權指數：日 K 用現有來源，當日開高低收與昨收用證交所 MIS（market_live 的 index 快照）。"""
     idx = idx or {}
+    frame = fill_official(frame, official)
     is_now = idx.get("day") == now.date().isoformat() and bool(idx.get("price"))
     bar = ({"open": idx.get("open"), "high": idx.get("high"), "low": idx.get("low"), "close": idx["price"]}
            if is_now else None)
