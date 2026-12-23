@@ -1,7 +1,7 @@
 """V10.25 八大核心量化與風控強化模組（線上 Streamlit Cloud 完整整合版）.
 
 整合以下 8 項專業量化與財務技能：
-1. dcf-valuation: 5 年 FCF 折現估值 + Gordon Growth + 3x3 敏感度矩陣 + 59 檔觀察清單總表
+1. dcf-valuation: 5 年 FCF 折現估值 + Gordon Growth + 3x3 敏感度矩陣 + 101 檔觀察清單總表
 2. finrl-stock-trading: 市場亂流指數 (Turbulence Index) 與波動率分級
 3. backtest-expert: 無前視偏誤樣本內/樣本外 (IS 60% / OOS 40%) + 1.5x 滑價壓測 + Sharpe/Sortino/Calmar/Wilson CI
 4. position-sizer: 14 日 ATR 與 2.0x ATR 防插針警示價緩衝 + 選用式固定風險部位試算器
@@ -29,13 +29,16 @@ import yfinance as yf
 from backtest import wilson_confidence_interval
 
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
+REFRESH_REVISION = "11120-r136"
 
 BASE_DIR = Path(__file__).resolve().parent
 TAIPEI_TZ = timezone(timedelta(hours=8))
 
-# 嚴格排除永久禁區 (3443, 3037, 3374, 5274) 與風險隔離股 (2314, 76101)
-RESTRICTED_CODES = {"3443", "3037", "3374", "5274", "2314", "76101"}
-ISOLATED_WATCH_CODES = {"2314", "76101"}
+# R10：解禁 3443／3037／3374／5274／76101／00631L；只排除已下市（2314 台揚，2026-12-21 終止上市）
+from desk_ui import policy as _policy
+
+RESTRICTED_CODES = set(_policy.BLOCKED_CODES)
+ISOLATED_WATCH_CODES = set(_policy.BLOCKED_CODES)
 
 DEFAULT_CORE_UNIVERSE: list[tuple[str, str]] = [
     ("2330.TW", "2330 台積電"),
@@ -65,84 +68,14 @@ DEFAULT_CORE_UNIVERSE: list[tuple[str, str]] = [
     ("1560.TW", "1560 中砂"),
 ]
 
-# V11.1 全存檔 67 檔核心觀察清單（自動連動 DCF 即時平行估值引擎，免外部 JSON 快取檔即可運行）
+# 市場別與名稱以 desk_ui/policy.py 為準，避免兩份清單各寫各的
+_LISTED = {c: (sym, f"{c} {name}") for c, sym, name, _, _ in _policy.WATCHLIST}
+DEFAULT_CORE_UNIVERSE = [_LISTED.get(sym.split(".")[0], (sym, label)) for sym, label in DEFAULT_CORE_UNIVERSE]
+
+# R10 全 101 檔核心觀察清單（來源 desk_ui/policy.py；保留舊名 FULL_WATCHLIST_67 供既有模組相容）
 # 格式：(code, yf_symbol, name, category_group, asset_type)
-FULL_WATCHLIST_67: list[tuple[str, str, str, str, str]] = [
-    # 1. 新增重點星號 (1 檔)
-    ("8039", "8039.TW", "★台虹", "⭐重點星號", "個股"),
-    # 2. 五大重點關注 (5 檔)
-    ("00631L", "00631L.TW", "💎★元大台灣50正2(禁加碼攤平)", "💎五大重點", "ETF"),
-    ("2466", "2466.TW", "冠西電", "💎五大重點", "個股"),
-    ("3163", "3163.TWO", "波若威", "💎五大重點", "個股"),
-    ("7765", "7765.TW", "中華資安", "💎五大重點", "個股"),
-    ("6690", "6690.TWO", "安碁資訊", "💎五大重點", "個股"),
-    # 3. 台積電擴廠重要供應鏈模組 (6 檔)
-    ("2404", "2404.TW", "漢唐", "🏭台積電擴廠", "個股"),
-    ("6196", "6196.TW", "帆宣", "🏭台積電擴廠", "個股"),
-    ("6488", "6488.TWO", "環球晶", "🏭台積電擴廠", "個股"),
-    ("5434", "5434.TW", "崇越", "🏭台積電擴廠", "個股"),
-    ("3680", "3680.TWO", "家登", "🏭台積電擴廠", "個股"),
-    ("1560", "1560.TW", "中砂", "🏭台積電擴廠", "個股"),
-    # 4. 核心原型與大型權值 (8 檔)
-    ("2330", "2330.TW", "台積電", "🏛️核心權值", "個股"),
-    ("0050", "0050.TW", "元大台灣50", "🏛️核心權值", "ETF"),
-    ("2317", "2317.TW", "鴻海", "🏛️核心權值", "個股"),
-    ("2454", "2454.TW", "聯發科", "🏛️核心權值", "個股"),
-    ("3711", "3711.TW", "日月光投控", "🏛️核心權值", "個股"),
-    ("2382", "2382.TW", "廣達", "🏛️核心權值", "個股"),
-    ("2308", "2308.TW", "台達電", "🏛️核心權值", "個股"),
-    ("3008", "3008.TW", "大立光", "🏛️核心權值", "個股"),
-    # 5. AI／PCB／光通訊／散熱與設備 (24 檔)
-    ("2379", "2379.TW", "瑞昱", "⚡AI科技供應鏈", "個股"),
-    ("2345", "2345.TW", "智邦", "⚡AI科技供應鏈", "個股"),
-    ("2301", "2301.TW", "光寶科", "⚡AI科技供應鏈", "個股"),
-    ("1815", "1815.TWO", "富喬", "⚡AI科技供應鏈", "個股"),
-    ("6213", "6213.TW", "聯茂", "⚡AI科技供應鏈", "個股"),
-    ("3105", "3105.TWO", "穩懋", "⚡AI科技供應鏈", "個股"),
-    ("2368", "2368.TW", "金像電", "⚡AI科技供應鏈", "個股"),
-    ("2449", "2449.TW", "京元電子", "⚡AI科技供應鏈", "個股"),
-    ("6257", "6257.TW", "矽格", "⚡AI科技供應鏈", "個股"),
-    ("3653", "3653.TW", "健策", "⚡AI科技供應鏈", "個股"),
-    ("3017", "3017.TW", "奇鋐", "⚡AI科技供應鏈", "個股"),
-    ("2455", "2455.TW", "全新", "⚡AI科技供應鏈", "個股"),
-    ("2327", "2327.TW", "國巨*", "⚡AI科技供應鏈", "個股"),
-    ("3034", "3034.TW", "聯詠", "⚡AI科技供應鏈", "個股"),
-    ("8358", "8358.TWO", "金居", "⚡AI科技供應鏈", "個股"),
-    ("6672", "6672.TW", "騰輝電子-KY", "⚡AI科技供應鏈", "個股"),
-    ("2357", "2357.TW", "華碩", "⚡AI科技供應鏈", "個股"),
-    ("2377", "2377.TW", "微星", "⚡AI科技供應鏈", "個股"),
-    ("2376", "2376.TW", "技嘉", "⚡AI科技供應鏈", "個股"),
-    ("3231", "3231.TW", "緯創", "⚡AI科技供應鏈", "個股"),
-    ("6669", "6669.TW", "緯穎", "⚡AI科技供應鏈", "個股"),
-    ("3706", "3706.TW", "神達", "⚡AI科技供應鏈", "個股"),
-    ("2353", "2353.TW", "宏碁", "⚡AI科技供應鏈", "個股"),
-    ("3532", "3532.TW", "台勝科", "⚡AI科技供應鏈", "個股"),
-    # 6. 傳產／航運／軍工／記憶體／主動 ETF (19 檔)
-    ("2603", "2603.TW", "長榮", "🚢傳產記憶體ETF", "個股"),
-    ("2609", "2609.TW", "陽明", "🚢傳產記憶體ETF", "個股"),
-    ("2211", "2211.TW", "長榮鋼", "🚢傳產記憶體ETF", "個股"),
-    ("1101", "1101.TW", "台泥", "🚢傳產記憶體ETF", "個股"),
-    ("2002", "2002.TW", "中鋼", "🚢傳產記憶體ETF", "個股"),
-    ("2027", "2027.TW", "大成鋼", "🚢傳產記憶體ETF", "個股"),
-    ("2634", "2634.TW", "漢翔", "🚢傳產記憶體ETF", "個股"),
-    ("8033", "8033.TW", "雷虎", "🚢傳產記憶體ETF", "個股"),
-    ("2645", "2645.TW", "長榮航太", "🚢傳產記憶體ETF", "個股"),
-    ("2618", "2618.TW", "長榮航", "🚢傳產記憶體ETF", "個股"),
-    ("2646", "2646.TW", "星宇航空", "🚢傳產記憶體ETF", "個股"),
-    ("1303", "1303.TW", "南亞", "🚢傳產記憶體ETF", "個股"),
-    ("1802", "1802.TW", "台玻", "🚢傳產記憶體ETF", "個股"),
-    ("2409", "2409.TW", "友達", "🚢傳產記憶體ETF", "個股"),
-    ("1506", "1506.TW", "正道", "🚢傳產記憶體ETF", "個股"),
-    ("2408", "2408.TW", "南亞科", "🚢傳產記憶體ETF", "個股"),
-    ("3260", "3260.TWO", "威剛", "🚢傳產記憶體ETF", "個股"),
-    ("2344", "2344.TW", "華邦電", "🚢傳產記憶體ETF", "個股"),
-    ("00981A", "00981A.TW", "主動統一台股增長", "🚢傳產記憶體ETF", "ETF"),
-    # 7. 高波動警戒與隔離 (4 檔)
-    ("2305", "2305.TW", "全友", "⚠️高波動警戒", "個股"),
-    ("7610", "7610.TW", "聯友金屬-創", "⚠️高波動警戒", "個股"),
-    ("8042", "8042.TWO", "金山電", "⚠️高波動警戒", "個股"),
-    ("76101", "76101.TW", "聯友金屬一創(隔離)", "⛔風險隔離", "隔離"),
-]
+FULL_WATCHLIST_78: list[tuple[str, str, str, str, str]] = list(_policy.WATCHLIST_78)
+FULL_WATCHLIST_67 = FULL_WATCHLIST_78
 
 _WATCHLIST_SYMBOL_MAP: dict[str, str] = {c: sym for c, sym, _, _, _ in FULL_WATCHLIST_67}
 
@@ -184,10 +117,6 @@ def _get_dcf_cache_path() -> Path:
     return BASE_DIR / "dcf_58_cache.json"
 
 
-def _get_circuit_breaker_path() -> Path:
-    return BASE_DIR / "state" / "circuit_breaker.json"
-
-
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_dcf_58_raw() -> dict[str, Any]:
     cache_path = _get_dcf_cache_path()
@@ -200,7 +129,7 @@ def load_dcf_58_raw() -> dict[str, Any]:
 
 
 def resolve_quant_symbol(raw_ticker: str) -> str:
-    """將純數字台股代碼或一般代碼轉為標準 yfinance 代碼（優先查詢內建 67 檔清單映射）."""
+    """將純數字台股代碼或一般代碼轉為標準 yfinance 代碼（優先查詢內建 101 檔清單映射）."""
     t = str(raw_ticker or "").strip().upper()
     if not t:
         return "2330.TW"
@@ -346,10 +275,15 @@ def compute_ma_crossover_backtest(
         ma_f = close.rolling(fast_ma, min_periods=fast_ma).mean()
         ma_s = close.rolling(slow_ma, min_periods=slow_ma).mean()
 
-        # T 日收盤確認，T+1 日持有（嚴格杜絕前視偏誤，相容 Pandas 2.x / 3.x）
+        # T 日收盤確認訊號，T+1 日開盤成交。隔夜跳空只有前一天就持有的部位才拿得到，
+        # 舊版用收盤對收盤計算，等於把進場當天的跳空也算成獲利。
         raw_cond = (ma_f > ma_s) & ma_f.notna() & ma_s.notna()
         signal = raw_cond.astype(float).shift(1).fillna(0.0)
-        daily_ret = close.pct_change().fillna(0.0)
+        opens = pd.to_numeric(df["Open"], errors="coerce") if "Open" in df.columns else pd.Series(np.nan, index=df.index)
+        opens = opens.where(opens > 0).fillna(close)      # 缺開盤價時視為收盤才成交（較保守）
+        held = signal.shift(1).fillna(0.0)
+        gap_ret = (opens / close.shift(1) - 1.0).fillna(0.0)
+        day_ret = (close / opens - 1.0).fillna(0.0)
 
         base_slip = 0.0005 * max(1.0, float(slippage_mult))
         if is_tw:
@@ -367,8 +301,10 @@ def compute_ma_crossover_backtest(
         costs = pd.Series(0.0, index=df.index)
         costs[trades_diff > 0] = buy_cost
         costs[trades_diff < 0] = sell_cost
+        if signal.iloc[-1] > 0:
+            costs.iloc[-1] += sell_cost                   # 期末仍持有時，以賣出成本結算
 
-        strat_ret = signal * daily_ret - costs
+        strat_ret = (1.0 + held * gap_ret) * (1.0 + signal * day_ret) - 1.0 - costs
 
         # 統計完整筆數之交易勝率與 Wilson 95% 信賴區間
         entry_indices = np.where(trades_diff.values > 0)[0]
@@ -386,8 +322,9 @@ def compute_ma_crossover_backtest(
         wins = sum(1 for x in trade_pnls if x > 0)
         ci_low, ci_high = wilson_confidence_interval(wins, t_cnt) if t_cnt > 0 else (0.0, 0.0)
 
-        split_idx = int(len(strat_ret) * 0.6)
-        is_ret = strat_ret.iloc[:split_idx]
+        warm = min(int(slow_ma), len(strat_ret) - 2)      # 均線暖機期沒有訊號，不列入統計
+        split_idx = warm + int((len(strat_ret) - warm) * 0.6)
+        is_ret = strat_ret.iloc[warm:split_idx]
         oos_ret = strat_ret.iloc[split_idx:]
 
         def _calc_slice_metrics(r: pd.Series) -> dict[str, float]:
@@ -397,12 +334,11 @@ def compute_ma_crossover_backtest(
             total_ret = (float(cum.iloc[-1]) - 1.0) * 100.0
             n_days = max(1, len(r))
             cagr = ((float(cum.iloc[-1]) ** (252.0 / n_days)) - 1.0) * 100.0 if float(cum.iloc[-1]) > 0 else -100.0
-            peak = cum.cummax()
+            peak = cum.cummax().clip(lower=1.0)          # 起始本金也是高點，第一天就虧損也要計入回撤
             mdd = float(((cum - peak) / peak).min() * 100.0)
             std_all = float(r.std())
             sharpe = float((r.mean() / std_all) * np.sqrt(252)) if std_all > 1e-9 else 0.0
-            downside = r[r < 0]
-            down_std = float(downside.std()) if len(downside) > 1 else 0.0
+            down_std = float(np.sqrt((r.clip(upper=0.0) ** 2).mean()))   # 標準下行波動；只取虧損日的標準差會失真
             sortino = float((r.mean() / down_std) * np.sqrt(252)) if down_std > 1e-9 else 0.0
             calmar = float(cagr / abs(mdd)) if abs(mdd) > 1e-6 else 0.0
             return {
@@ -415,7 +351,7 @@ def compute_ma_crossover_backtest(
 
         is_m = _calc_slice_metrics(is_ret)
         oos_m = _calc_slice_metrics(oos_ret)
-        full_m = _calc_slice_metrics(strat_ret)
+        full_m = _calc_slice_metrics(strat_ret.iloc[warm:])
         overfit_warning = bool(is_m["sharpe"] > 0.3 and oos_m["sharpe"] < is_m["sharpe"] * 0.5)
 
         return {
@@ -522,6 +458,12 @@ def compute_fixed_fractional_position(
 # ==============================================================================
 # 4. DCF Valuation: 5 年顯式 FCF 折現 + Gordon Growth + 3x3 敏感度矩陣
 # ==============================================================================
+def _currency_gap(info: dict[str, Any]) -> str:
+    """財報幣別與股價幣別不同（如 -KY 公司、ADR）時，現金流不能直接除以股數和股價比較。"""
+    fin, px = (str(info.get(k) or "").upper() for k in ("financialCurrency", "currency"))
+    return f"★待核對（財報幣別 {fin}、股價幣別 {px}，未換算不估值）" if fin and px and fin != px else ""
+
+
 def compute_dcf_valuation(
     ticker: str,
     wacc: float = 0.09,
@@ -532,6 +474,9 @@ def compute_dcf_valuation(
     try:
         sym = resolve_quant_symbol(ticker)
         clean_code = sym.split(".")[0]
+        stop_text = _policy.no_diagnosis_text(clean_code) if sym.endswith((".TW", ".TWO")) else ""
+        if stop_text:
+            return {"has_dcf": False, "is_etf": False, "ticker": sym, "status": stop_text}
         info = shared_info if (isinstance(shared_info, dict) and shared_info) else _fetch_yf_info_cached(sym)
 
         is_etf = info.get("quoteType") == "ETF" or clean_code.startswith(("00", "01"))
@@ -562,8 +507,9 @@ def compute_dcf_valuation(
             missing.append("sharesOutstanding")
         if price is None or price <= 0:
             missing.append("currentPrice")
+        gap = _currency_gap(info)
 
-        if missing:
+        if missing or gap:
             return {
                 "has_dcf": False,
                 "is_etf": False,
@@ -573,7 +519,7 @@ def compute_dcf_valuation(
                 "forward_pe": forward_pe,
                 "pb_ratio": pb_ratio,
                 "rev_growth_pct": round(rev_growth * 100.0, 2) if rev_growth is not None else None,
-                "status": f"★待核對（DCF 條件未滿足：{', '.join(missing)}）",
+                "status": gap or f"★待核對（DCF 條件未滿足：{', '.join(missing)}）",
             }
 
         fcf_val = float(fcf)
@@ -584,9 +530,9 @@ def compute_dcf_valuation(
         base_growth = float(rev_growth) if rev_growth is not None else 0.08
         base_growth = max(0.02, min(0.15, base_growth))
 
-        def _fair_value(r_wacc: float, g_term: float) -> float:
+        def _fair_value(r_wacc: float, g_term: float) -> float | None:
             if r_wacc <= g_term + 0.005:
-                return 0.0
+                return None        # 折現率不夠高於成長率，公式沒有意義；留白而不是寫 0 元
             pv_fcf = 0.0
             proj_fcf = fcf_val
             for yr in range(1, 6):
@@ -599,13 +545,16 @@ def compute_dcf_valuation(
             return round(max(0.0, eq_val / shares_val), 2)
 
         base_fv = _fair_value(wacc, terminal_growth)
+        if base_fv is None:
+            return {"has_dcf": False, "is_etf": False, "ticker": sym, "current_price": price,
+                    "status": "★待核對（折現率需高於終端成長率 0.5 個百分點以上）"}
         upside_pct = round((base_fv - price_val) / price_val * 100.0, 2) if price_val > 0 else None
 
-        wacc_grid = [max(0.05, round(wacc - 0.01, 4)), round(wacc, 4), round(wacc + 0.01, 4)]
-        tg_grid = [max(0.01, round(terminal_growth - 0.005, 4)), round(terminal_growth, 4), round(terminal_growth + 0.005, 4)]
+        wacc_grid = [round(wacc - 0.01, 4), round(wacc, 4), round(wacc + 0.01, 4)]
+        tg_grid = [round(terminal_growth - 0.005, 4), round(terminal_growth, 4), round(terminal_growth + 0.005, 4)]
 
         sens_rows: list[dict[str, Any]] = []
-        sensitivity_3x3: dict[str, dict[str, float]] = {}
+        sensitivity_3x3: dict[str, dict[str, float | None]] = {}
         for w in wacc_grid:
             w_key = f"WACC {w*100:.1f}%"
             row_dict: dict[str, Any] = {"WACC \\ 終端成長率": w_key}
@@ -656,8 +605,15 @@ def _compute_single_watchlist_dcf_row(spec: tuple[str, str, str, str, str]) -> d
             "forward_pe": None,
             "price_to_book": None,
             "revenue_growth_pct": None,
-            "dcf_status": "⛔ 隔離/禁區攔截",
+            "dcf_status": "🚫 已下市（不估值）",
         }
+
+    kind = asset_type if asset_type in ("可轉債", "興櫃") else "個股"
+    if _policy.convertible_text(code):
+        return {"code": code, "yf_symbol": yf_sym, "name": name, "group": group_lbl, "type": kind,
+                **dict.fromkeys(("current_price", "fair_value_base", "fair_value_bull_w8_tg3", "fair_value_bear_w10_tg2",
+                                 "upside_pct", "forward_pe", "price_to_book", "revenue_growth_pct")),
+                "dcf_status": "可轉債（不適用 DCF）"}
 
     resolved_sym, info = _fetch_yf_info_raw(yf_sym)
     price = (
@@ -694,14 +650,15 @@ def _compute_single_watchlist_dcf_row(spec: tuple[str, str, str, str, str]) -> d
     total_cash = _safe_float(info.get("totalCash"), 0.0) or 0.0
     total_debt = _safe_float(info.get("totalDebt"), 0.0) or 0.0
 
-    if not price or price <= 0 or not shares or shares <= 0 or fcf is None or fcf <= 0:
-        reason_tag = "★待核對（無公開報價）" if (not price or price <= 0) else "★待核對（高CapEx/負FCF）"
+    gap = _currency_gap(info)
+    if not price or price <= 0 or not shares or shares <= 0 or fcf is None or fcf <= 0 or gap:
+        reason_tag = gap or "★待核對（無公開報價）" if gap or (not price or price <= 0) else "★待核對（高CapEx/負FCF）"
         return {
             "code": code,
             "yf_symbol": resolved_sym,
             "name": name,
             "group": group_lbl,
-            "type": "個股",
+            "type": kind,
             "current_price": round(price, 2) if price else None,
             "fair_value_base": None,
             "fair_value_bull_w8_tg3": None,
@@ -737,7 +694,7 @@ def _compute_single_watchlist_dcf_row(spec: tuple[str, str, str, str, str]) -> d
         "yf_symbol": resolved_sym,
         "name": name,
         "group": group_lbl,
-        "type": "個股",
+        "type": kind,
         "current_price": round(float(price), 2),
         "fair_value_base": fv_base,
         "fair_value_bull_w8_tg3": fv_bull,
@@ -752,7 +709,7 @@ def _compute_single_watchlist_dcf_row(spec: tuple[str, str, str, str, str]) -> d
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def compute_live_dcf_watchlist_raw() -> dict[str, Any]:
-    """免本地 JSON 檔！平行即時計算全 67 檔核心觀察清單之 DCF 估值（快取 1 小時）."""
+    """免本地 JSON 檔！平行即時計算全 101 檔核心觀察清單之 DCF 估值（快取 1 小時）."""
     with ThreadPoolExecutor(max_workers=8) as ex:
         items = list(ex.map(_compute_single_watchlist_dcf_row, FULL_WATCHLIST_67))
     return {
@@ -764,7 +721,7 @@ def compute_live_dcf_watchlist_raw() -> dict[str, Any]:
 
 
 def load_dcf_58_summary(force_live: bool = False) -> dict[str, Any]:
-    """優先載入本地快取檔，若無快取檔或要求即時刷新則自動執行全 67 檔平行 DCF 估值."""
+    """優先載入本地快取檔，若無快取檔或要求即時刷新則自動執行全 101 檔平行 DCF 估值."""
     data = {"updated_at": None, "count": 0, "items": []}
     if not force_live:
         data = load_dcf_58_raw()
@@ -875,16 +832,9 @@ def compute_macro_regime() -> dict[str, Any]:
 # 6. Drawdown Circuit Breaker: 帳戶回撤與連虧冷卻熔斷風控閘門
 # ==============================================================================
 def load_circuit_breaker_state() -> dict[str, Any]:
+    """只存在這次瀏覽的 session。網站是多人共用，寫進伺服器檔案會讓別人看到你的損益與熔斷狀態。"""
     if "circuit_breaker_state" in st.session_state and isinstance(st.session_state["circuit_breaker_state"], dict):
         return dict(st.session_state["circuit_breaker_state"])
-    p = _get_circuit_breaker_path()
-    if p.exists():
-        try:
-            data = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-        except Exception:
-            pass
     return {
         "daily_pnl_pct": 0.0,
         "weekly_pnl_pct": 0.0,
@@ -896,13 +846,6 @@ def load_circuit_breaker_state() -> dict[str, Any]:
 
 def save_circuit_breaker_state(state: dict[str, Any]) -> None:
     st.session_state["circuit_breaker_state"] = dict(state)
-    p = _get_circuit_breaker_path()
-    try:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-    except Exception:
-        # Streamlit Cloud 唯讀環境下僅保存於 Session State，不拋出錯誤
-        pass
 
 
 def evaluate_drawdown_circuit_breaker(override_state: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -915,7 +858,7 @@ def evaluate_drawdown_circuit_breaker(override_state: dict[str, Any] | None = No
 
     triggered: list[str] = []
     rec = "TRADING_ALLOWED"
-    badge = "🟢 TRADING_ALLOWED（允許正常執行交易計畫｜部位上限 100%）"
+    badge = "🟢 TRADING_ALLOWED（個人回撤未觸及熔斷｜部位上限 100%；大盤燈號另建議保留防禦現金，兩者取較保守者）"
     size_mult = 1.0
 
     if daily <= -2.0:
@@ -957,11 +900,26 @@ def evaluate_drawdown_circuit_breaker(override_state: dict[str, Any] | None = No
 # ==============================================================================
 # 7 & 8. VCP Screener + CANSLIM Screener (單股診斷與批次平行掃描)
 # ==============================================================================
+def monthly_revenue_yoy() -> dict[str, float]:
+    """上市公司最新月營收年增（證交所公開資料）；取不到回傳空字典，畫面標 ★待核對。"""
+    try:
+        from desk_ui import reader
+        out = {}
+        for code, row in reader._dataset("revenue").items():
+            y = reader.summarize(row, {}, {})["yoy"]
+            if y is not None:
+                out[code] = round(y, 2)
+        return out
+    except Exception:
+        return {}
+
+
 def analyze_single_vcp_canslim(
     ticker: str,
     label: str | None = None,
     df_override: pd.DataFrame | None = None,
     dcf_map: dict[str, dict[str, Any]] | None = None,
+    revenue_map: dict[str, float] | None = None,
 ) -> dict[str, Any] | None:
     """計算單一標的之 Minervini Stage 2 VCP 收縮指標與 CANSLIM 評分 (0~100)."""
     sym = resolve_quant_symbol(ticker)
@@ -1007,7 +965,11 @@ def analyze_single_vcp_canslim(
         raw_items = load_dcf_58_raw().get("items", [])
         dcf_map = {str(it.get("code")): it for it in raw_items if it.get("code")}
 
-    rev_g = _safe_float(dcf_map.get(code, {}).get("revenue_growth_pct"))
+    if revenue_map is None:
+        revenue_map = monthly_revenue_yoy() if sym.endswith((".TW", ".TWO")) else {}
+    rev_g = _safe_float(revenue_map.get(code))
+    if rev_g is None:
+        rev_g = _safe_float(dcf_map.get(code, {}).get("revenue_growth_pct"))
     disp_label = label or dcf_map.get(code, {}).get("name") or sym
     if code.isdigit() and code not in str(disp_label):
         disp_label = f"{code} {disp_label}"
@@ -1041,6 +1003,7 @@ def analyze_single_vcp_canslim(
         "dist_from_6m_high_pct": dist_from_high_pct,
         "is_vcp_candidate": is_vcp_pass,
         "canslim_score": score,
+        "canslim_max": 100 if rev_g is not None else 85,   # 沒有營收資料時滿分只有 85
         "ret_60d_pct": ret_60d,
         "rev_growth_pct": rev_g,
     }
@@ -1063,10 +1026,11 @@ def screen_vcp_and_canslim(extra_symbols: tuple[str, ...] = ()) -> dict[str, Any
             universe_dict[s_clean] = f"{c_code} {nm}" if (c_code.isdigit() and c_code not in nm) else nm
 
     tasks = list(universe_dict.items())
+    revenue_map = monthly_revenue_yoy()      # 先查一次，不要每檔重查
     all_rows: list[dict[str, Any]] = []
 
     def _worker(pair: tuple[str, str]) -> dict[str, Any] | None:
-        return analyze_single_vcp_canslim(pair[0], label=pair[1], dcf_map=dcf_map)
+        return analyze_single_vcp_canslim(pair[0], label=pair[1], dcf_map=dcf_map, revenue_map=revenue_map)
 
     with ThreadPoolExecutor(max_workers=6) as ex:
         for res in ex.map(_worker, tasks):
@@ -1101,7 +1065,7 @@ def render_single_stock_quant_expander(
     atr_res = compute_atr_risk_buffer(sym, df_override=df_asset)
     bt_res = compute_ma_crossover_backtest(
         sym,
-        is_etf=(mode_type == "etf"),
+        is_etf=True if mode_type == "etf" else None,      # 其他頁依代號判斷，ETF 證交稅 0.1%
         df_override=df_asset if (df_asset is not None and len(df_asset) >= 120) else None,
     )
     vcp_res = analyze_single_vcp_canslim(sym, df_override=df_asset) if mode_type != "futures" else None
@@ -1129,7 +1093,7 @@ def render_single_stock_quant_expander(
             vcp_tag = "🟢 符合 VCP 收斂" if vcp_res["is_vcp_candidate"] else (
                 f"🟡 收縮比 {vcp_res['contraction_ratio']:.2f}" if vcp_res["is_stage2"] else "⚪ 非 Stage2 多頭"
             )
-            c3.metric("CANSLIM 動能評分", f"{vcp_res['canslim_score']} / 100", vcp_tag)
+            c3.metric("CANSLIM 動能評分", f"{vcp_res['canslim_score']} / {vcp_res['canslim_max']}", vcp_tag)
             st.caption(
                 f"• Stage 2 均線排列 (`Close > MA20 > MA60`)：**{'是' if vcp_res['is_stage2'] else '否'}** ｜ "
                 f"近 10 日/前 30 日振幅收縮比：**{vcp_res['contraction_ratio']:.2f}**（`<=0.85` 為收斂達標） ｜ "
@@ -1196,9 +1160,9 @@ def render_single_stock_quant_expander(
 # ==============================================================================
 def render_quant_enhancer_hub_mode() -> None:
     """渲染整合八大核心 SKILL 的獨立戰情與選股風控中心."""
-    st.subheader("⚡ 八大核心量化選股、67 檔 DCF 估值與熔斷風控中心 (V11.1)")
+    st.subheader("⚡ 八大核心量化選股、101 檔 DCF 估值與熔斷風控中心 (R10)")
     st.caption(
-        "完整整合 8 大核心量化模組：全 67 檔即時平行 DCF 估值總表（免外掛 JSON 檔）、VCP 波動收縮選股、CANSLIM 動能排行、"
+        "完整整合 8 大核心量化模組：全 101 檔即時平行 DCF 估值總表（免外掛 JSON 檔）、VCP 波動收縮選股、CANSLIM 動能排行、"
         "跨資產宏觀體制、FinRL 亂流指數、回撤熔斷閘門、14 日 ATR 防插針緩衝與 IS/OOS 樣本外壓測回測。"
     )
 
@@ -1212,7 +1176,7 @@ def render_quant_enhancer_hub_mode() -> None:
         st.success(f"{cb_now['badge']}（可於第 4 頁籤設定個人帳戶回撤紀錄即時測試熔斷保護）")
 
     q_tabs = st.tabs([
-        "💰 DCF 估值 & 67檔總表",
+        "💰 DCF 估值 & 101檔總表",
         "🎯 VCP & CANSLIM 選股",
         "🌍 宏觀體制 & 亂流指數",
         "🛡️ 熔斷閘門 & ATR 部位",
@@ -1220,7 +1184,7 @@ def render_quant_enhancer_hub_mode() -> None:
     ])
 
     # --------------------------------------------------------------------------
-    # Tab 1: DCF 估值計算機 + 58/59 檔觀察清單總表
+    # Tab 1: DCF 估值計算機 + 101 檔觀察清單總表
     # --------------------------------------------------------------------------
     with q_tabs[0]:
         st.markdown("#### 💰 1. 單一公司 5 年 FCF 折現估值 ＆ 3×3 敏感度矩陣")
@@ -1248,15 +1212,16 @@ def render_quant_enhancer_hub_mode() -> None:
         st.write("---")
         hdr_dcf1, hdr_dcf2 = st.columns([2.2, 1.0])
         with hdr_dcf1:
-            st.markdown("#### 📋 2. 核心觀察清單（67 檔自選股）DCF 財務估值模型全表")
+            st.markdown("#### 📋 2. 核心觀察清單（101 檔自選股）DCF 財務估值模型全表")
         with hdr_dcf2:
             if st.button("🔄 重算全表 DCF", use_container_width=True, key="hub_dcf67_refresh"):
                 load_dcf_58_raw.clear()
                 compute_live_dcf_watchlist_raw.clear()
+                st.session_state["hub_dcf_live"] = True      # 之後都用即時計算，不再讀舊快取檔
                 st.rerun()
 
-        with st.spinner("正在平行同步全 67 檔核心觀察清單之即時報價與 DCF 估值（快取 1 小時，首次載入約需數秒）..."):
-            dcf_58 = load_dcf_58_summary()
+        with st.spinner("正在平行同步全 101 檔核心觀察清單之即時報價與 DCF 估值（快取 1 小時，首次載入約需數秒）..."):
+            dcf_58 = load_dcf_58_summary(force_live=bool(st.session_state.get("hub_dcf_live")))
 
         if dcf_58.get("has_data"):
             tot_n = dcf_58["total_screened"]
@@ -1330,7 +1295,7 @@ def render_quant_enhancer_hub_mode() -> None:
     with q_tabs[1]:
         st.markdown("#### 🎯 Minervini Stage 2 VCP 波動收縮 ＆ CANSLIM 動能領頭羊掃描")
         st.caption(
-            "自動排除禁區股（`3443, 3037, 3374, 5274, 2314`），平行檢測 Stage 2 多頭排列（`Close > MA20 > MA60`）、"
+            "自動排除已下市股（`2314` 台揚），平行檢測 Stage 2 多頭排列（`Close > MA20 > MA60`）、"
             "近 10 日 vs 前 30 日振幅收縮比（`<= 0.85`）與距半年高點強弱度。"
         )
         extra_in = st.text_input(

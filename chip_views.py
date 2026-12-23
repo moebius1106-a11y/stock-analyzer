@@ -11,6 +11,7 @@ from plotly.subplots import make_subplots
 import chip_research as cr
 from stock_analysis_v117 import is_date_stale
 
+REFRESH_REVISION = "11120-r136"
 PAGES = ("法人日報", "資券變化", "股權分散", "分點與分價量", "均線扣抵")
 LINKS = {
     "T86": "https://www.twse.com.tw/zh/trading/foreign/t86.html",
@@ -43,10 +44,15 @@ def get_day(day, kind):
 
 @st.cache_data(ttl=300, max_entries=4, show_spinner=False)
 def latest(today, kind):
-    for i in range(7):
+    from stock_analysis_v117 import _is_tw_trading_day
+    tried = 0
+    for i in range(20):   # 春節可連休 9～11 天，以交易日計最多往回 5 天
         d = today - timedelta(days=i)
-        if d.weekday() >= 5:
+        if not _is_tw_trading_day(d):
             continue
+        tried += 1
+        if tried > 5:
+            break
         result = get_day(d, kind)
         if result:
             return d, result
@@ -54,8 +60,9 @@ def latest(today, kind):
 
 
 def mark_date(day, weekly=False, source=None, unit=None):
-    age = (cr.taipei_today() - day).days
-    if age < 0 or (age > 10 if weekly else is_date_stale(day.isoformat())[0]):
+    today = cr.taipei_today()
+    age = (today - day).days
+    if age < 0 or (age > 10 if weekly else is_date_stale(day.isoformat(), today=today)[0]):
         st.warning("這是歷史資料，時效待核對。")
     parts = [f"資料日期　{day.isoformat()}", f"距今 {age} 天"]
     if source:
@@ -95,7 +102,7 @@ def public_panel(code, watch, kind, blocked):
         else "報表交易單位（餘額與增減沿用證交所資券報表）"
     )
     st.caption(
-        f"[證交所 {source}]({LINKS[kind]})　·　僅涵蓋該報表收錄的上市證券，排除站內隔離標的。"
+        f"[證交所 {source}]({LINKS[kind]})　·　僅涵蓋該報表收錄的上市證券，排除已下市標的。"
     )
     today = cr.taipei_today()
     custom = st.checkbox("指定交易日", key="c45_custom_" + kind)
@@ -178,7 +185,7 @@ def public_panel(code, watch, kind, blocked):
     if subset is not None:
         missing = [s for s in watch if s not in records]
         if missing:
-            st.caption("未收錄或待核對　" + "、".join(missing))
+            st.caption("未收錄或待核對　" + "、".join(missing) + "（上櫃股不在證交所報表內，請到櫃買中心查詢）")
     fields = (
         cr.SIDES[::-1]
         if inst
@@ -413,7 +420,7 @@ def chart_panel(code, hp):
 
 def render(code, watch, history_provider, blocked):
     if not cr.SYMBOL.fullmatch(code) or code in blocked:
-        st.warning("代號無效或屬隔離標的，停止研究。")
+        st.warning("代號無效或已下市，停止研究。")
         return
     st.subheader(f"籌碼研究　{code}")
     st.caption("模組 45　·　唯讀研究　·　資料日期依各來源分開顯示")

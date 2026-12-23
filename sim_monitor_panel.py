@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 from html import escape
 import math
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ except ImportError:  # pragma: no cover
     st = None  # type: ignore[assignment]
 
 BASE_DIR = Path(__file__).resolve().parent
+REFRESH_REVISION = "11120-r136"
 TAIPEI_TZ = timezone(timedelta(hours=8))
 HEARTBEAT_STALE_SECONDS = 60
 
@@ -98,6 +100,10 @@ def format_signed_ntd(val: Any) -> tuple[str, str]:
 def classify_heartbeat(ts_str: str | None, now_dt: datetime | None = None) -> dict[str, Any]:
     """Classify heartbeat freshness without ever claiming normal trading when stale."""
     ref = now_dt or datetime.now(TAIPEI_TZ)
+    if ref.tzinfo is None:
+        ref = ref.replace(tzinfo=TAIPEI_TZ)       # 沒有時區的時間一律視為台灣時間
+    if ts_str and not re.search(r"\d[T ]\d{2}:\d{2}", str(ts_str)):
+        return {"status": "INVALID", "badge": "🔴 心跳只有日期、沒有時間", "stale": True, "age_s": None}
     if not ts_str:
         return {"status": "MISSING", "badge": "🔴 缺心跳時間", "stale": True, "age_s": None}
     try:
@@ -220,7 +226,7 @@ def round_stats(df: Any, pnl_col: str) -> dict[str, Any]:
     """
     if pd is None or df is None or pnl_col not in getattr(df, "columns", []):
         return {"total": 0, "wins": 0, "losses": 0, "ties": 0, "net": None, "skipped": 0}
-    rows = df
+    rows = df.loc[:, ~df.columns.duplicated()]      # 重複欄名只取第一欄
     if "closed" in rows.columns:
         closed = rows["closed"].astype(str).str.strip()
         rows = rows[rows["closed"].notna() & (closed != "") & (closed.str.lower() != "nan")]
@@ -286,34 +292,34 @@ def _inject_sim_monitor_css() -> None:
     dark = _is_dark_mode()
     if dark:
         c = {
-            "bg": "rgba(15, 23, 42, 0.86)", "sub": "#111C33", "bdr": "rgba(56, 189, 248, 0.26)",
-            "sbdr": "#1E293B", "tp": "#F8FAFC", "ts": "#CBD5E1", "tm": "#94A3B8",
-            # V11.7：深色多空色改為 #F87171／#34D399（dataviz 驗證：紅綠色盲 ΔE 3.5→6.5，對比 ≥5.3:1，並以盈／虧文字輔助）
-            "acc": "#38BDF8", "up": "#F87171", "dn": "#34D399", "sh": "0 4px 16px rgba(0,0,0,0.28)",
+            "bg": "#151B23", "sub": "#151B23", "bdr": "#252F3D",
+            "sbdr": "#252F3D", "tp": "#F0F3F6", "ts": "#CBD5E1", "tm": "#9AA5B4",
+            # V11.7：深色多空色保留 #F87171／#34D399（dataviz 驗證：紅綠色盲 ΔE 3.5→6.5，對比 ≥5.3:1，並以盈／虧文字輔助）
+            "acc": "#56B4C6", "up": "#F87171", "dn": "#34D399", "sh": "0 1px 2px rgba(0,0,0,0.28)",
         }
     else:
         c = {
-            "bg": "linear-gradient(135deg, #FFFFFF 0%, #F0F7FF 100%)", "sub": "#FFFFFF",
-            "bdr": "rgba(2, 132, 199, 0.26)", "sbdr": "#E2E8F0", "tp": "#0F172A", "ts": "#334155",
-            "tm": "#64748B", "acc": "#0284C7", "up": "#DC2626", "dn": "#059669", "sh": "0 4px 14px rgba(15,23,42,0.05)",
+            "bg": "#FFFFFF", "sub": "#FFFFFF",
+            "bdr": "#E2E5E9", "sbdr": "#E2E5E9", "tp": "#14171A", "ts": "#525A65",
+            "tm": "#57606A", "acc": "#0F5C6E", "up": "#C8233F", "dn": "#037D58", "sh": "0 1px 2px rgba(20,23,26,0.04)",
         }
     st.markdown(
         f"""
         <style>
         .sm-hero {{
-            background: {c['bg']}; border: 1px solid {c['bdr']}; border-radius: 14px;
-            padding: 12px 14px; margin-bottom: 10px; box-shadow: {c['sh']};
+            background: {c['bg']}; border: 1px solid {c['bdr']}; border-radius: 12px;
+            padding: 14px 16px; margin-bottom: 10px; box-shadow: {c['sh']};
         }}
-        .sm-title {{ font-size: 0.98rem; font-weight: 800; color: {c['tp']}; }}
-        .sm-sub {{ font-size: 0.75rem; color: {c['ts']}; margin-top: 3px; line-height: 1.48; }}
-        .sm-grid {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }}
+        .sm-title {{ font-size: 0.98rem; font-weight: 700; letter-spacing: -0.015em; color: {c['tp']}; }}
+        .sm-sub {{ font-size: 0.78rem; color: {c['ts']}; margin-top: 3px; line-height: 1.5; }}
+        .sm-grid {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }}
         .sm-box {{
-            background: {c['sub']}; border: 1px solid {c['sbdr']}; border-radius: 12px;
-            padding: 9px 11px; box-shadow: {c['sh']};
+            background: {c['sub']}; border: 1px solid {c['sbdr']}; border-radius: 10px;
+            padding: 10px 12px; box-shadow: {c['sh']};
         }}
-        .sm-lbl {{ font-size: 0.72rem; color: {c['tm']}; font-weight: 600; }}
-        .sm-val {{ font-size: 1.02rem; font-weight: 800; color: {c['tp']}; margin-top: 2px; font-variant-numeric: tabular-nums; }}
-        .sm-meta {{ font-size: 0.72rem; color: {c['ts']}; margin-top: 2px; font-variant-numeric: tabular-nums; }}
+        .sm-lbl {{ font-size: 0.74rem; color: {c['tm']}; font-weight: 600; }}
+        .sm-val {{ font-size: 1.05rem; font-weight: 700; color: {c['tp']}; margin-top: 2px; font-family: "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }}
+        .sm-meta {{ font-size: 0.74rem; color: {c['ts']}; margin-top: 2px; font-family: "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }}
         .sm-up {{ color: {c['up']}; }}
         .sm-dn {{ color: {c['dn']}; }}
         @media (max-width: 400px) {{ .sm-grid {{ grid-template-columns: 1fr; }} }}
@@ -347,6 +353,24 @@ def _auto_find_v22_data_dir() -> Path | None:
     return None
 
 
+def _render_account_csv(plan: str, cp: Path) -> None:
+    if cp.exists() and pd is not None:
+        try:
+            df_c = pd.read_csv(cp)
+            if not df_c.empty:
+                st.dataframe(df_c.tail(20), use_container_width=True, hide_index=True)
+                st.download_button(
+                    f"💾 下載 {plan} 帳戶對帳 CSV",
+                    data=csv_download(df_c),
+                    file_name=f"{plan}.csv",
+                    mime="text/csv",
+                    use_container_width=True,
+                    key=f"v116_v22_dl_{plan}",
+                )
+        except Exception as exc:
+            st.warning(f"⚠️ `{cp.name}` 讀取失敗：{exc}")
+
+
 def _render_v22_accounts(data_dir: Path) -> bool:
     """唯讀渲染 TWQuant v2.2 原生 A/B 雙帳戶狀態（data/A.json, B.json, A.csv, B.csv, *.audit.json）."""
     found_any = False
@@ -368,6 +392,7 @@ def _render_v22_accounts(data_dir: Path) -> bool:
         st.markdown(f"#### 🤖 {title}")
         if view["unavailable"]:
             st.error(f"⚠️ 無法讀取 `{plan}.json`（{view['reason']}），請勿誤判為零獲利或空帳。")
+            _render_account_csv(plan, cp)     # 狀態檔壞了，對帳檔仍可看
             continue
 
         hb = view["heartbeat"]
@@ -399,22 +424,90 @@ def _render_v22_accounts(data_dir: Path) -> bool:
             unsafe_allow_html=True,
         )
 
-        if cp.exists() and pd is not None:
-            try:
-                df_c = pd.read_csv(cp)
-                if not df_c.empty:
-                    st.dataframe(df_c.tail(20), use_container_width=True, hide_index=True)
-                    st.download_button(
-                        f"💾 下載 {plan} 帳戶對帳 CSV",
-                        data=csv_download(df_c),
-                        file_name=f"{plan}.csv",
-                        mime="text/csv",
-                        use_container_width=True,
-                        key=f"v116_v22_dl_{plan}",
-                    )
-            except Exception as exc:
-                st.warning(f"⚠️ `{cp.name}` 讀取失敗：{exc}")
+        _render_account_csv(plan, cp)
     return found_any
+
+
+def _cents(raw: Any) -> float | None:
+    """帳本以「分」儲存；缺欄位回傳 None，不以 0 代替。"""
+    v = normalize_number(raw)
+    return None if v is None else v / 100
+
+
+def parse_auto_status_v28(data: Any) -> dict[str, Any] | None:
+    """R11.4：TWQuant v2.8 本機自動模擬 data/paper_auto/auto_status.json（唯讀）。
+
+    帳本金額以「分」儲存（×100），這裡換回元；欄位缺漏或型別不符時回傳 None，不顯示誤導性的零。"""
+    if not isinstance(data, dict) or not isinstance(data.get("books"), dict) or data.get("simulation") is not True:
+        return None
+    rows = []
+    for key, b in data["books"].items():
+        if not isinstance(b, dict):
+            return None
+        vals = [normalize_number(b.get(k)) for k in ("cash", "net_realized", "unrealized")]
+        if any(v is None for v in vals):
+            return None
+        rows.append({"帳本": str(b.get("label") or key), "軌道": {"dt": "當沖", "ms": "融券"}.get(b.get("track"), str(b.get("track"))),
+                     "現金（元）": vals[0] / 100, "已實現淨損益（元）": vals[1] / 100, "未實現（元）": vals[2] / 100,
+                     "持倉檔數": int(normalize_number(b.get("positions")) or 0),
+                     "成交筆數": int(normalize_number(b.get("fills")) or 0),
+                     "拒單筆數": int(normalize_number(b.get("rejects")) or 0)})
+    fut = data.get("futures") if isinstance(data.get("futures"), dict) else {}
+    recent = [e for e in data.get("recent") or [] if isinstance(e, dict)]
+    kinds: dict[str, int] = {}
+    for e in recent:
+        kinds[str(e.get("kind"))] = kinds.get(str(e.get("kind")), 0) + 1
+    return {"time": str(data.get("time") or ""), "rows": rows,
+            "fut_equity": _cents(fut.get("equity")),
+            "fut_net": _cents(fut.get("net_realized")),
+            "fut_halt": fut.get("halt_new") if isinstance(fut.get("halt_new"), bool) else None, "kinds": kinds, "recent": recent[-10:]}
+
+
+def _render_auto_status_v28(view: dict[str, Any]) -> None:
+    hb = classify_heartbeat(view["time"] or None)
+    st.markdown("#### 🤖 TWQuant v2.8 自動模擬（101 檔＋台指期）")
+    st.caption(f"狀態檔時間：{view['time'] or '★待核對'}　{hb.get('badge', '')}　·　只讀檔案，不連券商、不下實單")
+    if hb.get("stale"):
+        st.warning("狀態檔不是最新的：模擬程式可能已停止或電腦休眠，下方數字是最後一次的快照。")
+    if pd is not None:
+        st.dataframe(pd.DataFrame(view["rows"]), hide_index=True, use_container_width=True)
+    c1, c2, c3 = st.columns(3)
+    c1.metric("期貨帳權益（元）", "★待核對" if view["fut_equity"] is None else f"{view['fut_equity']:,.0f}")
+    c2.metric("期貨已實現淨損益（元）", format_signed_ntd(None if view["fut_net"] is None else round(view["fut_net"]))[0])
+    c3.metric("期貨新倉", "★待核對" if view["fut_halt"] is None else "暫停" if view["fut_halt"] else "允許")
+    if view["kinds"]:
+        st.caption("最近 30 筆事件：" + "、".join(f"{k} {v}" for k, v in sorted(view["kinds"].items())))
+    if view["kinds"].get("FETCH_ERROR", 0) >= 10:
+        st.warning("最近事件多數是行情取得失敗（FETCH_ERROR），開盤區間可能無法成形，當天不會進場。")
+
+
+def _render_v22_upload(view: dict[str, Any]) -> None:
+    hb = view["heartbeat"]
+    if hb["stale"]:
+        st.warning(f"{hb['badge']} — 過期快照不可視為正常交易。")
+    if view["pending"]:
+        st.warning(f"🔒 跨日待平倉（PENDING_EXIT）：原時段 {', '.join(view['pending'])}")
+    if view["issue"] or view["errors"]:
+        st.warning(f"模擬程式告警：{view['issue'] or '未註明'}（錯誤 {view['errors']} 次）")
+    d_txt, d_cls = format_signed_ntd(view["day_net"])
+    w_txt, w_cls = format_signed_ntd(view["week_net"])
+    st.markdown(
+        f"""
+        <div class="sm-grid">
+            <div class="sm-box">
+                <div class="sm-lbl">帳戶 {escape(view['plan'])} 當日 / 當週已實現</div>
+                <div class="sm-val {d_cls}">{d_txt}</div>
+                <div class="sm-meta">單週：<span class="{w_cls}">{w_txt}</span> ｜ 浮動：{format_signed_ntd(view["mark"])[0]}</div>
+            </div>
+            <div class="sm-box">
+                <div class="sm-lbl">風控 / 心跳狀態</div>
+                <div class="sm-val">{escape(view['gate_label'])}</div>
+                <div class="sm-meta">事件：{escape(view['event'])} ｜ {hb['badge']}</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def render_sim_monitor_panel_mode() -> None:
@@ -444,8 +537,10 @@ def render_sim_monitor_panel_mode() -> None:
 
     # 2. 相容 LocalSim live_status.json / daily_rounds_reconcile.csv 與雲端手機上傳
     local_status = _auto_find_local_file([
+        "data/paper_auto/auto_status.json",
         "state/live_status.json",
         "../TWQuantAutoTrader/state/live_status.json",
+        "../TWQuant/data/paper_auto/auto_status.json",
     ])
     local_csv = _auto_find_local_file([
         "logs/daily_rounds_reconcile.csv",
@@ -454,7 +549,7 @@ def render_sim_monitor_panel_mode() -> None:
 
     c_up1, c_up2 = st.columns(2)
     with c_up1:
-        up_json = st.file_uploader("📂 上傳 A.json / B.json / live_status.json（選填）", type=["json"], key="v116_sm_up_json")
+        up_json = st.file_uploader("📂 上傳 auto_status.json / A.json / B.json / live_status.json（選填）", type=["json"], key="v116_sm_up_json")
     with c_up2:
         up_csv = st.file_uploader("📂 上傳 A.csv / B.csv / daily_rounds_reconcile.csv（選填）", type=["csv"], key="v116_sm_up_csv")
 
@@ -491,44 +586,35 @@ def render_sim_monitor_panel_mode() -> None:
 
     if status_data is None and df_rounds is None and not rendered_v22:
         st.info(
-            "💡 尚未偵測到本機 `data/A.json`、`data/B.json` 或 `state/live_status.json`。\n\n"
+            "💡 尚未偵測到本機 `data/paper_auto/auto_status.json`、`data/A.json`、`data/B.json` 或 `state/live_status.json`。\n\n"
             "• **本機檢視**：將本專案與 `TWQuant` 置於同層目錄，即可唯讀自動顯示 A/B 雙帳戶狀態。\n"
             "• **雲端手機檢視**：點擊上方按鈕上傳 `A.json`、`B.json`、`live_status.json` 或對帳 CSV 即可即時呈現。"
         )
         return
 
+    # R11.4：TWQuant v2.8 自動模擬 auto_status.json
+    v28 = parse_auto_status_v28(status_data) if status_data is not None else None
+    if v28 is not None:
+        _render_auto_status_v28(v28)
+        status_data = None              # 已顯示；繼續往下畫同時上傳的對帳 CSV
+    if status_data is not None and "books" in status_data:
+        st.error("auto_status.json 欄位不完整或型別不符，暫不顯示（不以零代替）。")
+        status_data = None
+
     # 若上傳的是 TWQuant v2.2 格式（含 plan + gate + time）
     if status_data is not None and ("plan" in status_data or "gate" in status_data):
-        view = parse_v22_account_status(str(status_data.get("plan", "?")), json.dumps(status_data))
+        plan = str(status_data.get("plan") or "").strip().upper()
+        if not plan:                    # 舊檔沒有帳戶欄位時，用檔名 A.json／B.json 判斷
+            m = re.match(r"([AB])(?=[^A-Za-z]|$)", str(getattr(up_json, "name", "")).upper())
+            plan = m.group(1) if m else "?"
+        view = parse_v22_account_status(plan, json.dumps(status_data))
         if view["unavailable"]:
-            st.error("狀態格式異常，請核對帳戶與欄位。")
-            return
-        hb = view["heartbeat"]
-        if hb["stale"]:
-            st.warning(f"{hb['badge']} — 過期快照不可視為正常交易。")
-        d_txt, d_cls = format_signed_ntd(view["day_net"])
-        w_txt, w_cls = format_signed_ntd(view["week_net"])
-        st.markdown(
-            f"""
-            <div class="sm-grid">
-                <div class="sm-box">
-                    <div class="sm-lbl">帳戶 {escape(view['plan'])} 當日 / 當週已實現</div>
-                    <div class="sm-val {d_cls}">{d_txt}</div>
-                    <div class="sm-meta">單週：<span class="{w_cls}">{w_txt}</span></div>
-                </div>
-                <div class="sm-box">
-                    <div class="sm-lbl">風控 / 心跳狀態</div>
-                    <div class="sm-val">{escape(view['gate_label'])}</div>
-                    <div class="sm-meta">事件：{escape(view['event'])} ｜ {hb['badge']}</div>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+            st.error("狀態格式異常，請核對帳戶與欄位。" + ("（檔案沒有帳戶欄位，檔名請用 A.json 或 B.json）" if plan == "?" else ""))
+        else:
+            _render_v22_upload(view)
+    elif status_data is not None and not valid_legacy(status_data):
+        st.error("無法辨識模擬狀態或欄位異常，請確認來源。")
     elif status_data is not None:
-        if not valid_legacy(status_data):
-            st.error("無法辨識模擬狀態或欄位異常，請確認來源。")
-            return
         act_cnt = int(normalize_number(status_data.get("active_rounds_count")) or 0)
         cls_cnt = int(normalize_number(status_data.get("closed_rounds_count")) or 0)
         tot_txt, pnl_cls = format_signed_ntd(status_data.get("total_net_pnl_ntd"))

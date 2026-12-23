@@ -26,13 +26,13 @@ from datetime import datetime, timezone, timedelta
 
 import numpy as np
 import pandas as pd
-import requests
 import streamlit as st
+
+import gemini_client
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
 
-GEMINI_PRIMARY_MODEL = "gemini-2.5-flash"
-GEMINI_SECONDARY_MODEL = "gemini-2.0-flash"
+REFRESH_REVISION = "11120-r136"
 
 
 def _safe_float(val, default=0.0):
@@ -71,7 +71,7 @@ AI_RESEARCH_AGENT_SPECS = {
         "subtitle": "先列出研究情境，不急著下單",
         "system_role": (
             "你是一位嚴謹的機構級買方（Buy-Side）交易策略師。"
-            "請根據提供的【標的、日期與客觀行情數據】，提出 5 個值得進一步研究的交易情境（多空與區間皆可涵蓋）。\n"
+            "請根據提供的【標的、日期與客觀行情數據】，提出 5 個值得進一步研究的研究情境（僅限現股波段的偏多與防守觀察，不得提出做空、放空、當沖或槓桿情境）。\n"
             "【嚴格紀律】：\n"
             "1. 每個情境必須明確列出：觸發條件、參考進場區間、目標區間、失效條件（停損界線）與風險報酬比計算，並解釋技術面與基本面支持理由。\n"
             "2. 資料不足時必須在開頭先列出『資料缺口清單』，嚴禁捏造價格、即時行情或真實勝率。\n"
@@ -287,6 +287,7 @@ def compute_enhanced_backtest_metrics(df_stock: pd.DataFrame, market_type: str =
     n_bars = len(df)
     trade_returns = []
     i = 0
+    hold_days = max(1, int(hold_days))   # 0 或負數會讓迴圈不前進
     step_span = hold_days + 1
 
     while i < n_bars - step_span:
@@ -514,29 +515,15 @@ def analyze_trading_journal_stats(journal_df: pd.DataFrame) -> dict:
 # ==============================================================================
 @st.cache_data(ttl=86400, show_spinner=False)
 def _discover_modern_gemini_models(api_key: str) -> list:
-    if not api_key:
-        return []
-    url = "https://generativelanguage.googleapis.com/v1beta/models"
-    headers = {"x-goog-api-key": api_key}
-    try:
-        resp = requests.get(url, headers=headers, timeout=(2.5, 4.0))
-        if resp.status_code == 200:
-            models = resp.json().get("models", [])
-            valid = []
-            for m in models:
-                if "generateContent" in m.get("supportedGenerationMethods", []):
-                    name = m.get("name", "").replace("models/", "").strip()
-                    if name and not any(old in name.lower() for old in ["1.5", "1.0", "gemini-pro"]):
-                        valid.append(name)
-            flashes = [x for x in valid if "flash" in x.lower()]
-            pros = [x for x in valid if "pro" in x.lower() and x not in flashes]
-            return flashes + pros
-    except Exception as e:
-        logging.warning(f"ai_research_agents ListModels 異常: {e}")
-    return []
+    """查詢失敗會丟例外，不會被快取成空清單。"""
+    return gemini_client.list_models(api_key)
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
+def _research_cached(api_key: str, model_name: str, system_role: str, prompt: str, discovered: tuple) -> tuple:
+    return gemini_client.generate(prompt, api_key, requested=model_name, discovered=discovered, system=system_role)
+
+
 def run_gemini_research_agent(
     api_key: str,
     model_name: str,
@@ -544,83 +531,27 @@ def run_gemini_research_agent(
     context_json_str: str,
     user_extra_input: str = "",
 ):
-    """
-    統一 AI 研究員執行路由器：
-    - 使用 x-goog-api-key 安全 HTTP Header 傳輸金鑰
-    - 主模型 gemini-2.5-flash，備援降級 gemini-2.0-flash
-    - 嚴格隔離確定性數據，禁止 AI 篡改 Python 算出的客觀指標
-    """
+    """AI 研究員執行路由器。成功結果快取 30 分鐘；失敗不快取，可立即重試。"""
     if not api_key:
-        return False, "⚠️ 尚未設定 Gemini API Key。請於頁面頂部「⚙️ 個人風控本金與偏好設定」填入金鑰，或於 Streamlit Secrets 配置 `GEMINI_API_KEY`。"
-
+        return False, "⚠️ 尚未設定 Gemini API Key。請於「系統設定」填入金鑰，或於 Streamlit Secrets 配置 `GEMINI_API_KEY`。"
     spec = AI_RESEARCH_AGENT_SPECS.get(agent_key)
     if not spec:
         return False, f"⚠️ 未知的研究員類型：{agent_key}"
-
-    target_model = (
-        str(model_name).replace("models/", "").strip()
-        if model_name and "自動" not in str(model_name)
-        else GEMINI_PRIMARY_MODEL
-    )
-    if any(old in target_model.lower() for old in ["1.5", "1.0", "gemini-pro"]):
-        target_model = GEMINI_PRIMARY_MODEL
-
-    full_prompt = (
-        f"【系統角色與任務規範】\n{spec['system_role']}\n\n"
-        f"【系統已計算之客觀結構化事實數據 (JSON)】\n{context_json_str}\n\n"
-    )
+    prompt = f"【系統已計算之客觀結構化事實數據 (JSON)】\n{context_json_str}\n\n"
     if user_extra_input and user_extra_input.strip():
-        full_prompt += f"【使用者補充輸入與研究問題】\n{user_extra_input.strip()}\n\n"
-
-    full_prompt += "請使用繁體中文（台灣金融慣用語），以條列清晰的 Markdown 格式輸出完整研究分析報告。"
-
-    discovered = _discover_modern_gemini_models(api_key) if (not model_name or "自動" in str(model_name)) else []
-    candidate_models = list(dict.fromkeys([target_model] + discovered + [GEMINI_PRIMARY_MODEL, GEMINI_SECONDARY_MODEL]))
-    headers = {
-        "x-goog-api-key": api_key,
-        "Content-Type": "application/json",
-    }
-    payload = {
-        "contents": [{"parts": [{"text": full_prompt}]}],
-        "generationConfig": {
-            "temperature": 0.25,
-            "maxOutputTokens": 1200,
-        },
-    }
-
-    last_err = ""
-    for m_id in candidate_models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_id}:generateContent"
+        prompt += f"【使用者補充輸入與研究問題】\n{user_extra_input.strip()}\n\n"
+    prompt += "請使用繁體中文（台灣金融慣用語），以條列清晰的 Markdown 格式輸出完整研究分析報告。"
+    discovered = ()
+    if not model_name or "自動" in str(model_name):
         try:
-            resp = requests.post(url, headers=headers, json=payload, timeout=(4.0, 18.0))
-            if resp.status_code == 200:
-                data = resp.json()
-                candidates = data.get("candidates", [])
-                if candidates:
-                    parts = candidates[0].get("content", {}).get("parts", [])
-                    if parts and "text" in parts[0]:
-                        header_tag = f"*(由 `{m_id}` 研究員引擎產出・30分鐘快取保護・研究輔助用途，不保證獲利)*\n\n"
-                        return True, header_tag + parts[0]["text"].strip()
-                last_err = f"模型 `{m_id}` 回傳內容為空。"
-            elif resp.status_code in (401, 403):
-                return False, "⚠️ Gemini API Key 無效或未開通權限 (HTTP 401/403)，請檢查金鑰設定。"
-            elif resp.status_code == 429:
-                return False, "⚠️ Gemini API 呼叫頻率已達上限 (HTTP 429 Quota Exceeded)，請稍候 1 分鐘再試。"
-            elif resp.status_code == 404:
-                last_err = f"模型 `{m_id}` 不存在 (HTTP 404)"
-                continue
-            elif resp.status_code >= 500:
-                last_err = f"Google 雲端伺服器暫時異常 (HTTP {resp.status_code})"
-                continue
-            else:
-                last_err = f"HTTP {resp.status_code}: {resp.text[:140]}"
-        except requests.Timeout:
-            last_err = f"連線 `{m_id}` 逾時 (Timeout)"
-        except Exception as e:
-            logging.warning(f"Gemini Research Agent ({m_id}) 異常: {e}")
-            last_err = f"連線異常: {str(e)}"
-
-    return False, f"⚠️ AI 研究員暫時無法完成推演（{last_err}）。所有 Python 確定性量化數據仍可正常檢視。"
+            discovered = tuple(_discover_modern_gemini_models(api_key))
+        except gemini_client.GeminiError:
+            pass   # 查不到清單就用預設模型
+    try:
+        used, text = _research_cached(api_key, str(model_name or ""), spec["system_role"], prompt, discovered)
+    except gemini_client.GeminiError as exc:
+        return False, f"⚠️ AI 研究員暫時無法完成（{exc}）。所有 Python 確定性量化數據仍可正常檢視。"
+    return True, f"*(由 `{used}` 產出・30 分鐘內重複使用同一結果・研究輔助用途，不保證獲利)*\n\n{text}"
 
 
 # ==============================================================================
@@ -692,12 +623,12 @@ def render_stock_ai_agents_expander(
                 "ma5": round(_safe_float(ma_stat.get("ma5_val")), 2) if ma_stat.get("has_ma5") else "N/A",
                 "ma20": round(_safe_float(ma_stat.get("ma20_val")), 2) if ma_stat.get("has_ma20") else "N/A (暖機未滿20日)",
                 "ma60": round(_safe_float(ma_stat.get("ma60_val")), 2) if ma_stat.get("has_ma60") else "N/A (暖機未滿60日)",
-                "system_stop_loss": round(_safe_float(res.get("stop_loss")), 2),
+                "system_stop_loss": round(_safe_float(res["stop_loss"]), 2) if res.get("stop_loss") else "★待核對",
                 "system_target_60d": round(_safe_float(res.get("target_60d")), 2),
-                "rel_alpha_20d_pct": round(_safe_float(res.get("rel_alpha_20d")), 2),
+                "rel_alpha_20d_pct": round(_safe_float(res["rel_alpha_20d"]), 2) if res.get("rel_alpha_20d") is not None else "★待核對",
             },
             "weekly_structure": weekly_tech,
-            "vix_environment": vix_info if vix_info else {"status": "未載入"},
+            "vix_environment": vix_info if vix_info and vix_info.get("has_data", True) else {"status": "★待核對：沒有 VIX 資料，不得填入或推測數值"},
         }
         if res.get("quant_enhancer_suite"):
             context_payload["quant_enhancer_v1025"] = res.get("quant_enhancer_suite")
@@ -733,7 +664,7 @@ def render_stock_ai_agents_expander(
             key=f"btn_run_stk_agent_{mode_type}_{ticker_raw}_{sel_agent}",
         ):
             with st.spinner(f"正在呼叫 {AI_RESEARCH_AGENT_SPECS[sel_agent]['title']} 進行結構化推理..."):
-                ctx_str = json.dumps(context_payload, ensure_ascii=False, indent=2)
+                ctx_str = json.dumps(context_payload, ensure_ascii=False, indent=2, default=str)
                 ok, report_md = run_gemini_research_agent(
                     api_key=api_key,
                     model_name=model_name,
@@ -796,6 +727,7 @@ def render_ai_research_hub_mode(
                 {"代碼": "NVDA", "名稱": "輝達", "市場(TW/US)": "US", "產業": "AI晶片", "市值(原幣)": 6000, "Beta": 1.65},
             ])
 
+        st.caption("下表預設是範例持股（不是您的帳戶），請直接改成自己的持股與市值；資料只留在這次瀏覽。")
         edited_port = st.data_editor(
             st.session_state.hub_portfolio_df,
             num_rows="dynamic",
@@ -833,7 +765,7 @@ def render_ai_research_hub_mode(
                         api_key=api_key,
                         model_name=model_name,
                         agent_key="portfolio_risk",
-                        context_json_str=json.dumps(ctx, ensure_ascii=False, indent=2),
+                        context_json_str=json.dumps(ctx, ensure_ascii=False, indent=2, default=str),
                     )
                     st.session_state["hub_port_ai_out"] = (ok, md_out)
 
@@ -852,12 +784,13 @@ def render_ai_research_hub_mode(
 
         if "hub_journal_df" not in st.session_state:
             st.session_state.hub_journal_df = pd.DataFrame([
-                {"交易日期": "2026-11-05", "標的代碼": "2330.TW", "方向": "做多", "淨損益(元)": 12500, "是否遵守紀律": "是", "進出場理由": "ORB 15分K突破且站穩VWAP，達1.5R分批停利"},
+                {"交易日期": "2026-11-05", "標的代碼": "2330.TW", "方向": "做多", "淨損益(元)": 12500, "是否遵守紀律": "是", "進出場理由": "站回月線且量增，達1.5R分批停利"},
                 {"交易日期": "2026-11-07", "標的代碼": "2454.TW", "方向": "做多", "淨損益(元)": -18000, "是否遵守紀律": "否", "進出場理由": "開高追價，跌破月線未停損反而向下攤平"},
-                {"交易日期": "2026-11-10", "標的代碼": "WTX", "方向": "做空", "淨損益(元)": 8400, "是否遵守紀律": "是", "進出場理由": "跌破ORB低點順勢空單，13:15前平倉"},
+                {"交易日期": "2026-11-10", "標的代碼": "2881.TW", "方向": "做多", "淨損益(元)": 8400, "是否遵守紀律": "是", "進出場理由": "回測月線不破後持有，跌破防守價前分批停利"},
                 {"交易日期": "2026-11-12", "標的代碼": "2317.TW", "方向": "做多", "淨損益(元)": -9500, "是否遵守紀律": "否", "進出場理由": "看外電利多盤中追高，未等回測均線"},
             ])
 
+        st.caption("下表預設是範例交易紀錄（不是您的交易），請改成自己的進出場與損益；統計只就表內資料計算，資料只留在這次瀏覽。")
         edited_journal = st.data_editor(
             st.session_state.hub_journal_df,
             num_rows="dynamic",
@@ -881,7 +814,7 @@ def render_ai_research_hub_mode(
                         api_key=api_key,
                         model_name=model_name,
                         agent_key="trading_journal",
-                        context_json_str=json.dumps(j_stats, ensure_ascii=False, indent=2),
+                        context_json_str=json.dumps(j_stats, ensure_ascii=False, indent=2, default=str),
                     )
                     st.session_state["hub_journal_ai_out"] = (ok, md_out)
 
@@ -924,7 +857,7 @@ def render_ai_research_hub_mode(
                         api_key=api_key,
                         model_name=model_name,
                         agent_key="news_researcher",
-                        context_json_str=json.dumps(ctx, ensure_ascii=False, indent=2),
+                        context_json_str=json.dumps(ctx, ensure_ascii=False, indent=2, default=str),
                     )
                     st.session_state["hub_news_ai_out"] = (ok, md_out)
 
@@ -959,7 +892,7 @@ def render_ai_research_hub_mode(
                         api_key=api_key,
                         model_name=model_name,
                         agent_key="contrarian_review",
-                        context_json_str=json.dumps(ctx, ensure_ascii=False, indent=2),
+                        context_json_str=json.dumps(ctx, ensure_ascii=False, indent=2, default=str),
                     )
                     st.session_state["hub_contra_ai_out"] = (ok, md_out)
 

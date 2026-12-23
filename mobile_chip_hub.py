@@ -47,8 +47,12 @@ COLOR_FLAT = "#94A3B8"     # 平盤中性
 COLOR_DEFENSE = "#F59E0B"  # 防守線／費波警示琥珀色
 COLOR_ACCENT = "#38BDF8"   # 科技藍高亮
 
-RESTRICTED_CODES = {"3443", "3037", "3374", "5274"}
-ISOLATED_CODES = {"2314", "76101"}
+from desk_ui import policy as _policy
+
+# R10：解禁 3443／3037／3374／5274／76101／00631L；只剩已下市代號不給買賣點
+# 行動籌碼室：已下市代號不切換、不查即時行情（原禁區檢查沿用於已下市）
+RESTRICTED_CODES = set(_policy.BLOCKED_CODES)
+ISOLATED_CODES = set(_policy.BLOCKED_CODES)
 
 DEFAULT_MOBILE_UNIVERSE: list[tuple[str, str]] = [
     ("2330.TW", "台積電"),
@@ -95,90 +99,90 @@ def inject_mobile_v11_css() -> None:
 
     if is_dark:
         t = {
-            "hero_top_bg": "linear-gradient(135deg, rgba(15, 23, 42, 0.94) 0%, rgba(17, 28, 51, 0.88) 100%)",
-            "hero_body_bg": "rgba(11, 17, 32, 0.86)",
-            "hero_border": "rgba(56, 189, 248, 0.24)",
-            "hero_sep": "rgba(148, 163, 184, 0.14)",
-            "card_bg": "rgba(15, 23, 42, 0.82)",
-            "card_border": "rgba(148, 163, 184, 0.18)",
-            "card_shadow": "0 4px 16px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.05)",
-            "sub_bg": "#111C33",
-            "sub_border": "#1E293B",
-            "txt_pri": "#F8FAFC",
+            "hero_top_bg": "#151B23",
+            "hero_body_bg": "#151B23",
+            "hero_border": "#252F3D",
+            "hero_sep": "#252F3D",
+            "card_bg": "#151B23",
+            "card_border": "#252F3D",
+            "card_shadow": "0 1px 2px rgba(0, 0, 0, 0.25)",
+            "sub_bg": "#1B232E",
+            "sub_border": "#252F3D",
+            "txt_pri": "#F0F3F6",
             "txt_sec": "#CBD5E1",
-            "txt_mut": "#94A3B8",
-            "track_bg": "rgba(30, 41, 59, 0.95)",
-            "accent": "#38BDF8",
-            "accent_soft": "rgba(56, 189, 248, 0.14)",
-            "accent_border": "rgba(56, 189, 248, 0.36)",
-            "accent_txt": "#7DD3FC",
-            "bull_bg": "rgba(239, 68, 68, 0.18)",
-            "bull_border": "rgba(239, 68, 68, 0.42)",
+            "txt_mut": "#6C7888",
+            "track_bg": "#252F3D",
+            "accent": "#56B4C6",
+            "accent_soft": "rgba(86, 180, 198, 0.14)",
+            "accent_border": "rgba(86, 180, 198, 0.34)",
+            "accent_txt": "#8CD6E4",
+            "bull_bg": "rgba(242, 107, 126, 0.14)",
+            "bull_border": "rgba(242, 107, 126, 0.32)",
             "bull_txt": "#F87171",  # V11.7：紅綠色盲 ΔE 3.5→6.5（多／空文字輔助辨識）
-            "bear_bg": "rgba(16, 185, 129, 0.18)",
-            "bear_border": "rgba(16, 185, 129, 0.42)",
+            "bear_bg": "rgba(54, 201, 153, 0.13)",
+            "bear_border": "rgba(54, 201, 153, 0.30)",
             "bear_txt": "#34D399",
-            "warn_bg": "rgba(245, 158, 11, 0.18)",
-            "warn_border": "rgba(245, 158, 11, 0.42)",
-            "warn_txt": "#FCD34D",
-            "banner_bg": "rgba(56, 189, 248, 0.12)",
-            "banner_border": "rgba(56, 189, 248, 0.32)",
-            "banner_txt": "#FDE68A",
-            "note_bg": "rgba(245, 158, 11, 0.10)",
-            "note_txt": "#E2E8F0",
-            "ext_bg": "rgba(239, 68, 68, 0.16)",
-            "ext_txt": "#FCA5A5",
-            "row_sep": "rgba(30, 41, 59, 0.8)",
-            "bar_bg": "#1E293B",
-            "wl_bg": "#0F172A",
-            "wl_border": "#1E293B",
-            "dot_bg": "#FFFFFF",
-            "disc_bg": "rgba(245, 158, 11, 0.12)",
-            "ban_txt": "#FCA5A5",
+            "warn_bg": "rgba(232, 168, 73, 0.14)",
+            "warn_border": "rgba(232, 168, 73, 0.32)",
+            "warn_txt": "#E8A849",
+            "banner_bg": "rgba(86, 180, 198, 0.10)",
+            "banner_border": "rgba(86, 180, 198, 0.28)",
+            "banner_txt": "#E8A849",
+            "note_bg": "rgba(232, 168, 73, 0.10)",
+            "note_txt": "#CBD5E1",
+            "ext_bg": "rgba(242, 107, 126, 0.14)",
+            "ext_txt": "#F87171",
+            "row_sep": "#252F3D",
+            "bar_bg": "#1B232E",
+            "wl_bg": "#151B23",
+            "wl_border": "#252F3D",
+            "dot_bg": "#F0F3F6",
+            "disc_bg": "rgba(232, 168, 73, 0.10)",
+            "ban_txt": "#F87171",
         }
     else:
-        # 極淨白高質感科技主題（Frost Titanium White × Ice Cobalt Tech）
+        # Quiet Precision Terminal — Daylight Porcelain（暖瓷白 × 深海青灰）
         t = {
-            "hero_top_bg": "linear-gradient(135deg, #FFFFFF 0%, #F0F7FF 100%)",
-            "hero_body_bg": "rgba(255, 255, 255, 0.96)",
-            "hero_border": "rgba(2, 132, 199, 0.24)",
-            "hero_sep": "rgba(148, 163, 184, 0.22)",
-            "card_bg": "rgba(255, 255, 255, 0.94)",
-            "card_border": "rgba(148, 163, 184, 0.28)",
-            "card_shadow": "0 4px 18px rgba(15, 23, 42, 0.055), inset 0 1px 0 rgba(255, 255, 255, 0.95)",
-            "sub_bg": "#F8FAFC",
-            "sub_border": "#E2E8F0",
-            "txt_pri": "#0F172A",
+            "hero_top_bg": "#FFFFFF",
+            "hero_body_bg": "#FFFFFF",
+            "hero_border": "#E2E5E9",
+            "hero_sep": "#E2E5E9",
+            "card_bg": "#FFFFFF",
+            "card_border": "#E2E5E9",
+            "card_shadow": "0 1px 2px rgba(20, 23, 26, 0.04)",
+            "sub_bg": "#F7F7F5",
+            "sub_border": "#E2E5E9",
+            "txt_pri": "#14171A",
             "txt_sec": "#334155",
-            "txt_mut": "#64748B",
-            "track_bg": "#E2E8F0",
-            "accent": "#0284C7",
-            "accent_soft": "rgba(2, 132, 199, 0.10)",
-            "accent_border": "rgba(2, 132, 199, 0.30)",
-            "accent_txt": "#0369A1",
-            "bull_bg": "rgba(220, 38, 38, 0.10)",
-            "bull_border": "rgba(220, 38, 38, 0.30)",
-            "bull_txt": "#B91C1C",
-            "bear_bg": "rgba(5, 150, 105, 0.10)",
-            "bear_border": "rgba(5, 150, 105, 0.30)",
-            "bear_txt": "#047857",
-            "warn_bg": "rgba(217, 119, 6, 0.11)",
-            "warn_border": "rgba(217, 119, 6, 0.34)",
-            "warn_txt": "#B45309",
-            "banner_bg": "linear-gradient(135deg, rgba(2, 132, 199, 0.08), rgba(14, 165, 233, 0.05))",
-            "banner_border": "rgba(2, 132, 199, 0.26)",
-            "banner_txt": "#0369A1",
-            "note_bg": "rgba(245, 158, 11, 0.08)",
-            "note_txt": "#334155",
-            "ext_bg": "rgba(220, 38, 38, 0.08)",
-            "ext_txt": "#B91C1C",
-            "row_sep": "rgba(226, 232, 240, 0.9)",
-            "bar_bg": "#E2E8F0",
+            "txt_mut": "#57606A",
+            "track_bg": "#E2E5E9",
+            "accent": "#0F5C6E",
+            "accent_soft": "#E5F1F4",
+            "accent_border": "rgba(15, 92, 110, 0.30)",
+            "accent_txt": "#0B4350",
+            "bull_bg": "#FDF0F2",
+            "bull_border": "rgba(196, 36, 61, 0.28)",
+            "bull_txt": "#C4243D",
+            "bear_bg": "#EAF7F2",
+            "bear_border": "rgba(12, 122, 89, 0.28)",
+            "bear_txt": "#0C7A59",
+            "warn_bg": "#FEF8EC",
+            "warn_border": "rgba(161, 92, 7, 0.30)",
+            "warn_txt": "#A15C07",
+            "banner_bg": "#E5F1F4",
+            "banner_border": "rgba(15, 92, 110, 0.24)",
+            "banner_txt": "#0B4350",
+            "note_bg": "#FEF8EC",
+            "note_txt": "#525A65",
+            "ext_bg": "#FDF0F2",
+            "ext_txt": "#C4243D",
+            "row_sep": "#E2E5E9",
+            "bar_bg": "#F1F2EE",
             "wl_bg": "#FFFFFF",
-            "wl_border": "#E2E8F0",
+            "wl_border": "#E2E5E9",
             "dot_bg": "#FFFFFF",
-            "disc_bg": "rgba(245, 158, 11, 0.09)",
-            "ban_txt": "#B91C1C",
+            "disc_bg": "#FEF8EC",
+            "ban_txt": "#C4243D",
         }
 
     st.markdown(
@@ -230,8 +234,7 @@ def inject_mobile_v11_css() -> None:
         /* === 潔淨高質感科技金融卡片系統 === */
         .v11-disclaimer {{
             background: {t['disc_bg']};
-            border: 1px solid rgba(217, 119, 6, 0.32);
-            border-left: 4px solid #F59E0B;
+            border: 1px solid rgba(217, 119, 6, 0.42);
             border-radius: 11px;
             padding: 8px 11px;
             font-size: 0.78rem;
@@ -241,8 +244,7 @@ def inject_mobile_v11_css() -> None:
         }}
         .v11-ban-alert {{
             background: {t['bull_bg']};
-            border: 1px solid {t['bull_border']};
-            border-left: 5px solid #DC2626;
+            border: 1px solid rgba(220, 38, 38, 0.48);
             border-radius: 11px;
             padding: 9px 12px;
             margin-bottom: 10px;
@@ -435,21 +437,20 @@ def inject_mobile_v11_css() -> None:
             border-radius: 9px;
             padding: 7px 9px;
             margin-bottom: 6px;
-            font-size: 0.77rem;
+            font-size: 0.8rem;
             line-height: 1.45;
             color: {t['txt_pri']};
         }}
         .v11-rule-item:last-child {{ margin-bottom: 0; }}
-        .v11-rule-ok {{ border-left: 3px solid #DC2626; }}
-        .v11-rule-warn {{ border-left: 3px solid #D97706; }}
+        .v11-rule-ok {{ border-color: rgba(220, 38, 38, 0.42); }}
+        .v11-rule-warn {{ border-color: rgba(217, 119, 6, 0.48); }}
         .v11-ext-alert {{
             background: {t['ext_bg']};
-            border: 1px solid {t['bull_border']};
-            border-left: 3px solid #DC2626;
+            border: 1px solid rgba(220, 38, 38, 0.48);
             border-radius: 9px;
             padding: 7px 10px;
             margin-top: 7px;
-            font-size: 0.75rem;
+            font-size: 0.8rem;
             font-weight: 700;
             color: {t['ext_txt']};
             line-height: 1.45;
@@ -500,16 +501,15 @@ def inject_mobile_v11_css() -> None:
             margin-bottom: 4px;
         }}
         .v11-3d-name {{ font-size: 0.76rem; font-weight: 700; color: {t['txt_pri']}; }}
-        .v11-3d-desc {{ font-size: 0.74rem; color: {t['txt_sec']}; line-height: 1.45; }}
+        .v11-3d-desc {{ font-size: 0.8rem; color: {t['txt_sec']}; line-height: 1.45; }}
 
         .v11-ew-note {{
             background: {t['note_bg']};
-            border: 1px solid {t['warn_border']};
-            border-left: 3px solid #D97706;
+            border: 1px solid rgba(217, 119, 6, 0.48);
             border-radius: 9px;
             padding: 8px 10px;
             margin-top: 8px;
-            font-size: 0.73rem;
+            font-size: 0.8rem;
             color: {t['note_txt']};
             line-height: 1.5;
         }}
@@ -545,7 +545,7 @@ def inject_mobile_v11_css() -> None:
         .v11-tick-row:last-child {{ border-bottom: none; }}
         .v11-tick-big {{
             background: {t['warn_bg']};
-            border-left: 3px solid #D97706;
+            border: 1px solid rgba(217, 119, 6, 0.42);
             padding-left: 7px;
             border-radius: 5px;
         }}
@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r4"
+REFRESH_REVISION = "11120-r136"
 
 
 def _refresh_ticks_if_due(
@@ -931,6 +931,9 @@ def analyze_elliott_wave_v11(
     def _mk_fib(label: str, price: float, role: str) -> dict[str, Any]:
         px = round(max(0.01, float(price)), 2)
         gap_pct = round(((px - last_close) / max(last_close, 0.01)) * 100.0, 2)
+        # R11.3：波浪算出的「防守／防線」只是結構參考，不是停損；停損以主結論卡的主防守價為準
+        role = "參考線（非停損）" if role == "防守" else role
+        label = label.replace("防線", "參考線")
         return {"label": label, "price": px, "gap_pct": gap_pct, "role": role}
 
     matched_6 = False
@@ -1215,13 +1218,13 @@ def analyze_elliott_wave_v11(
         resonance_text = "⚠️ 波浪高檔且 MACD 出現頂背離警訊：嚴禁追高，優先執行移動防守保護。"
     elif wave_tone == "bull" and bull_votes >= 2:
         resonance_score = f"{bull_votes}/3 偏多共振"
-        resonance_text = f"✅ 三維度確認（{bull_votes}/3 偏多）：波浪推動與均線／量能／MACD 同向共振，嚴守防守線操作。"
+        resonance_text = f"✅ 三維度確認（{bull_votes}/3 偏多）：波浪推動與均線／量能／MACD 同向共振（結構描述，不是進場訊號；能否新增部位以主結論為準）。"
     elif wave_tone == "bear" and bear_votes >= 2:
         resonance_score = f"{bear_votes}/3 偏空共振"
         resonance_text = f"🔻 三維度警示（{bear_votes}/3 偏空）：修正／空頭浪與均線 MACD 同步偏弱，保留防禦現金、嚴禁接刀。"
     else:
         resonance_score = f"多 {bull_votes} / 空 {bear_votes} 分歧"
-        resonance_text = "⚖️ 波浪型態與客觀三指標出現分歧或整理：以月線位階與 2.0×ATR 防守線為最高依據。"
+        resonance_text = "⚖️ 波浪型態與客觀三指標出現分歧或整理：以主結論卡（月線規則與主防守價）為準。"
 
     return {
         "has_data": True,
@@ -1395,7 +1398,7 @@ def _render_elliott_wave_cards(ew_res: dict[str, Any]) -> None:
     for f_it in ew_res["fib_targets"]:
         gp = float(f_it["gap_pct"])
         _dk = _is_dark_theme()
-        g_color = ("#FCA5A5" if _dk else "#DC2626") if gp > 0 else (("#6EE7B7" if _dk else "#059669") if gp < 0 else "#64748B")
+        g_color = ("#FCA5A5" if _dk else "#B91C1C") if gp > 0 else (("#6EE7B7" if _dk else "#047857") if gp < 0 else "#475569")
         g_sign = "+" if gp > 0 else ""
         fib_cells.append(
             f'<div class="v11-fib-cell">'
@@ -1503,6 +1506,7 @@ def _render_hero_radar_card(
     updated_at: str,
     status_label: str = "",
     is_live_auto: bool = False,
+    main_verdict: dict | None = None,
 ) -> None:
     code = str(symbol_info.get("code", "")).removesuffix(".TWO").removesuffix(".TW").strip()
     name = escape(str(symbol_info.get("name", code)))
@@ -1510,18 +1514,18 @@ def _render_hero_radar_card(
     pct = symbol_info.get("pct_change")
     tags = list(symbol_info.get("tags", []))
 
-    if code in RESTRICTED_CODES:
+    if code in ISOLATED_CODES:
         st.markdown(
-            f'<div class="v11-ban-alert">⛔ 永久禁區攔截：{code} {name}（3443 / 3037 / 3374 / 5274），僅供數據觀察，嚴禁任何進場操作。</div>',
+            f'<div class="v11-ban-alert">🚫 {escape(_policy.blocked_text(code))}</div>',
             unsafe_allow_html=True,
         )
-    elif code in ISOLATED_CODES:
+    elif code in _policy.CONVERTIBLE:
         st.markdown(
-            f'<div class="v11-ban-alert">⚠️ 風險隔離警示：{code} {name}（2314 / 76101），請嚴格隔離風險、切勿追價接刀。</div>',
+            f'<div class="v11-ban-alert">★待核對：{escape(_policy.convertible_text(code))}</div>',
             unsafe_allow_html=True,
         )
     elif code == "00631L":
-        tags = ["💎★禁加碼攤平"] + [t for t in tags if "00631L" not in t]
+        tags = ["💎槓桿 ETF"] + [t for t in tags if "00631L" not in t]
 
     if live_price is None or float(live_price) <= 0:
         px_str, pct_cls, pct_str = "★待核對", "v11-fl", "★待核對"
@@ -1550,9 +1554,15 @@ def _render_hero_radar_card(
         elif dist_pct <= 1.8:
             bias_txt, bias_cls, bar_col = "貼近防線·觀察守穩", "v11-pill-warn", COLOR_DEFENSE
             dist_txt, lead_tag = f"距防線 +{dist_pct:.2f}%", ("逼近防守支撐", "warn")
+        elif main_verdict and main_verdict.get("tone") != "ok":
+            # R11.3：主結論不是「符合」時，不再寫「偏多結構」，避免與「不新增部位」打架
+            bias_txt, bias_cls, bar_col = "防線之上·" + str(main_verdict.get("title", "先觀望")).split("：")[0], "v11-pill-warn", COLOR_DEFENSE
+            dist_txt, lead_tag = f"距防線 +{dist_pct:.2f}%", ("仍以主結論為準", "warn")
         else:
             bias_txt, bias_cls, bar_col = "防線之上·偏多結構", "v11-pill-bull", COLOR_UP
             dist_txt, lead_tag = f"距防線 +{dist_pct:.2f}%", ("站穩防線上方", "bull")
+        if main_verdict is not None:   # 自選卡的防線標籤是用舊算法算的，主結論在時不重複顯示
+            tags = [t for t in tags if "防線" not in t and "防守" not in t]
         pos_txt = f"區間位階 {prog:.0f}%"
     else:
         bias_txt, bias_cls, bar_col = "防線待核對", "v11-pill-warn", COLOR_DEFENSE
@@ -1796,10 +1806,20 @@ def _render_orderbook_depth(bids: list[tuple[float, int]], asks: list[tuple[floa
     clean_b = [(float(px), int(v)) for px, v in (bids or []) if px and float(px) > 0]
     clean_a = [(float(px), int(v)) for px, v in (asks or []) if px and float(px) > 0]
     if not clean_b and not clean_a:
+        # R11.4：盤中拿不到五檔多半是證交所限流或連線失敗，不能寫成「非盤中時段」
+        why = "目前非盤中撮合時段或交易所尚未揭露五檔掛單"
+        try:
+            from market_live import MIS_GATE, clock, is_open
+            if is_open(clock()):
+                g = MIS_GATE.state()
+                why = (f"證交所限流冷卻中（約 {g['cool_left']} 秒後重試），暫時拿不到五檔" if g.get("cooling")
+                       else "盤中，但這一輪沒有從證交所取得五檔（連線失敗或限流），下一輪自動重試")
+        except Exception:
+            pass
         st.markdown(
             '<div class="v11-card">'
             '  <div class="v11-card-hdr"><span>📊 盤口五檔量能與委買賣比</span><span class="v11-sub-badge">★待核對</span></div>'
-            '  <div class="v11-stage-desc" style="margin-bottom:0;">目前非盤中撮合時段或交易所尚未揭露五檔掛單（不捏造虛擬盤口）。</div>'
+            f'  <div class="v11-stage-desc" style="margin-bottom:0;">{why}（不捏造虛擬盤口）。</div>'
             '</div>',
             unsafe_allow_html=True,
         )
@@ -1903,7 +1923,7 @@ def _build_sparkline_svg(prices: list[float], pct_change: float | None) -> str:
     ]
     return (
         f'<svg class="v11-wl-spark" viewBox="0 0 {w} {h}" fill="none" xmlns="http://www.w3.org/2000/svg">'
-        f'<polyline points="{" ".join(pts)}" stroke="{stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />'
+        f'<polyline class="lm-draw" pathLength="1" points="{" ".join(pts)}" stroke="{stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />'
         f"</svg>"
     )
 
@@ -1946,6 +1966,9 @@ def _render_watchlist_cards(watchlist: list[dict], selected_code: str, key_prefi
             tcls = "warn" if any(k in tg for k in ("防守", "警戒", "禁加碼", "跌破季線")) else ("bull" if any(k in tg for k in ("站穩", "多頭", "站上季線", "+")) else "")
             tags_html += f'<span class="v11-tag {tcls}">{escape(str(tg))}</span>'
 
+        if px_s != "★待核對":
+            from desk_ui import motion as live_motion
+            px_s = live_motion.live_value(st.session_state, f"wl_{key_prefix}_{c}", px_s)
         st.markdown(
             f'<div class="v11-wl-card {"active" if c == selected_code else ""}">'
             f'  <div class="v11-wl-left">'
@@ -2040,7 +2063,7 @@ def _validate_switch_code(raw_input: str, current_code: str) -> tuple[str | None
         )
     if cleaned in RESTRICTED_CODES:
         return None, (
-            f"代號「{cleaned}」屬站內隔離標的，禁止切換與查詢；目前仍檢視 {current_code}。"
+            f"代號「{cleaned}」已下市，無法查詢即時行情；目前仍檢視 {current_code}。"
         )
     return cleaned, None
 
@@ -2451,12 +2474,12 @@ def parse_portfolio_rows(frame: pd.DataFrame | None) -> tuple[list[dict[str, Any
     problems: list[str] = []
     for i, row in enumerate(frame.head(PF_MAX_ROWS).itertuples(index=False), start=1):
         raw_code, raw_shares, raw_cost = (list(row) + [None, None, None])[:3]
-        if (raw_code is None or str(raw_code).strip() in ("", "nan", "None")) and (
+        if (raw_code is None or raw_code is pd.NA or str(raw_code).strip() in ("", "nan", "None", "<NA>")) and (
                 raw_shares is None or pd.isna(raw_shares)):
             continue
         code, err = _validate_switch_code(str(raw_code or ""), "")
         if err:
-            problems.append(f"第 {i} 列代號「{str(raw_code)[:12]}」無效或屬隔離標的")
+            problems.append(f"第 {i} 列代號「{str(raw_code)[:12]}」無效或已下市")
             continue
         try:
             if isinstance(raw_shares, bool):
@@ -2469,7 +2492,7 @@ def parse_portfolio_rows(frame: pd.DataFrame | None) -> tuple[list[dict[str, Any
             problems.append(f"第 {i} 列 {code} 股數需為正整數（1 張 = 1000 股）")
             continue
         cost: float | None = None
-        if raw_cost is not None and not (isinstance(raw_cost, float) and np.isnan(raw_cost)) and str(raw_cost).strip():
+        if raw_cost is not None and not pd.isna(raw_cost) and str(raw_cost).strip():
             try:
                 if isinstance(raw_cost, bool):
                     raise ValueError
@@ -2687,7 +2710,7 @@ def _render_portfolio_pulse(pulse: dict[str, Any], bench: dict[str, Any], focus:
         f'<div style="font-size:0.7rem;color:{c["sub"]};white-space:nowrap;">漲 {pulse["up"]}・平 {pulse["flat"]}・跌 {pulse["down"]}</div>'
         f'</div></div>'
         f'<div class="rd-mini" style="{mini}margin-top:8px;">'
-        f'{cell("持股市值", f"{pulse["value"]:,.0f}", c["txt"])}'
+        f'{cell("持股市值", format(pulse["value"], ",.0f"), c["txt"])}'
         f'{cell("未實現損益", unreal_s, unreal_col)}'
         f'{cell("比大盤", bench_big, bench_col)}'
         f'</div>'
@@ -2807,9 +2830,11 @@ def render_portfolio_page(fetch_fn: Callable[[str], dict | None], stock_names: d
                     loaded = pd.read_csv(up, dtype={"代號": str}, encoding="utf-8-sig", nrows=PF_MAX_ROWS + 1)
                     loaded.columns = [str(col).strip() for col in loaded.columns]
                     if list(loaded.columns[:3]) == PF_COLUMNS:
-                        base = loaded[PF_COLUMNS]
-                        if st.session_state.get("pf_csv_sig") != (up.name, getattr(up, "size", 0)):
-                            st.session_state["pf_csv_sig"] = (up.name, getattr(up, "size", 0))
+                        # 同一次上傳只匯入一次；之後的編輯、清空、載入示範都不會再被檔案蓋掉
+                        sig = getattr(up, "file_id", None) or (up.name, getattr(up, "size", 0))
+                        if st.session_state.get("pf_csv_sig") != sig:
+                            st.session_state["pf_csv_sig"] = sig
+                            st.session_state["pf_table"] = base = loaded[PF_COLUMNS]
                             st.session_state.pop("pf_editor", None)
                     else:
                         st.warning("CSV 欄位需依序為：代號、股數、成本均價")
@@ -2842,6 +2867,11 @@ def render_portfolio_page(fetch_fn: Callable[[str], dict | None], stock_names: d
         def _pulse():
             _refresh_holdings(fetch_fn, stock_names, market_fn, batch_fn, holdings, focus)
         _pulse()
+
+
+def _is_open_day(day) -> bool:
+    from stock_analysis_v117 import _is_tw_trading_day
+    return _is_tw_trading_day(day)
 
 
 def _align_portfolio_dates(rows, days, today):
@@ -2882,7 +2912,7 @@ def _refresh_holdings(fetch_fn, stock_names, market_fn, batch_fn, holdings, focu
     pulse = compute_portfolio_pulse(rows, matched)
     pulse["historical"] = bool(days and now.date().isoformat() not in days)
     if pulse["historical"]:
-        session_day = max(r["day"] for r in pulse["rows"] if r.get("day"))
+        session_day = max((r["day"] for r in pulse["rows"] if r.get("day")), default="★待核對")
         st.caption(f"資料日 {session_day} · 以下為該日收盤變化，暫停與今日加權比較。")
     if pulse["pending"]:
         st.caption(f"尚有 {len(pulse['pending'])} 檔無同日價格，市值與損益僅包含可估值持股。")
@@ -2983,6 +3013,10 @@ def render_mobile_chip_hub_mode(
                     current.pop("twse_live", None)
                     _clear_tape(new_c)
                 if current is None:
+                    # 自訂檢視最多留 30 檔，避免越查越多、每輪報價越來越慢
+                    custom = [r for r in st.session_state["mc_watchlist"] if r.get("tags") == ["自訂檢視"]]
+                    for old in custom[29:]:
+                        st.session_state["mc_watchlist"].remove(old)
                     st.session_state["mc_watchlist"].insert(
                         0,
                         {
@@ -3033,7 +3067,7 @@ def render_mobile_chip_hub_mode(
         entry = next((r for r in st.session_state["mc_watchlist"] if r["code"] == selected), {})
         symbol = entry.get("yf_ticker") or _to_yf_ticker(selected, stock_names)
         if selected in RESTRICTED_CODES or selected in ISOLATED_CODES:
-            st.warning("此標的已隔離，暫停查詢。")
+            st.warning("此標的已下市，暫停查詢（僅保留歷史紀錄）。")
         elif section == "財務":
             reader.financial(selected, symbol)
         else:
@@ -3059,7 +3093,7 @@ def render_mobile_chip_hub_mode(
         return
 
     now_tw = datetime.now(TAIPEI_TZ)
-    in_market_hours = (now_tw.weekday() < 5) and ("08:55" <= now_tw.strftime("%H:%M") <= "13:40")
+    in_market_hours = _is_open_day(now_tw.date()) and ("08:55" <= now_tw.strftime("%H:%M") <= "13:40")
 
     with r_c1:
         live_auto = st.toggle("自動 10 秒", value=in_market_hours, key="v11_live_auto")
@@ -3160,17 +3194,17 @@ def render_mobile_chip_hub_mode(
             dp = hp.get("defense_price")
             if row.get("price") and dp:
                 dist = ((float(row["price"]) - float(dp)) / float(dp)) * 100.0
-                tags.append("破防守警戒" if dist < 0 else ("近防守線" if dist <= 1.8 else "站穩防線"))
+                tags.append("破波動參考線" if dist < 0 else ("近波動參考線" if dist <= 1.8 else "站穩波動參考線"))
             from market_screener_v1110 import compute_ma60_badge, quarter_average, quarter_basis
 
             daily = hp.get("df")
             ma60_val = None
             local_now = datetime.now(TAIPEI_TZ)
             if isinstance(daily, pd.DataFrame) and {"date", "close"} <= set(daily):
-                confirmed = twse_live and regular_trade(twse_live, local_now)
-                if not twse_live or confirmed:
-                    ma60_val = quarter_average(quarter_basis(daily["date"], daily["close"]),
-                                               local_now.date(), row.get("price") if confirmed else None)
+                confirmed = twse_live and (regular_trade(twse_live, local_now) or feeds.delayed_close(twse_live, local_now))
+                # 盤前盤後的參考價不是成交，不併入均線；季線照日線收盤計算，不能整欄空白
+                ma60_val = quarter_average(quarter_basis(daily["date"], daily["close"]),
+                                           local_now.date(), row.get("price") if confirmed else None)
             ma60_badge = compute_ma60_badge(row.get("price"), ma60_val)
             row["ma60"] = ma60_val
             row["ma60_badge"] = ma60_badge
@@ -3178,7 +3212,7 @@ def render_mobile_chip_hub_mode(
                 tags.append(ma60_badge["label"])
             inst_rec = t86_map.get(c) if row["yf_ticker"].endswith(".TW") else None
             if inst_rec and inst_rec["total_lots"] != 0:
-                tags.append(f"法人{inst_rec['total_lots']:+,.3f}張")
+                tags.append(f"法人{inst_rec['total_lots']:+,.0f}張")   # R11.4：卡片顯示整數張
             elif hp.get("ma5") and hp.get("ma20"):
                 tags.append("多頭排列" if hp["ma5"] >= hp["ma20"] else "整理偏弱")
 
@@ -3208,18 +3242,36 @@ def render_mobile_chip_hub_mode(
         sel_code = st.session_state["mc_selected_code"]
         changed = st.session_state.get("mc_scope", scope) != scope
         first_load = changed or not st.session_state.get("mc_last_tick_pull_ts")
-        skeleton = None
-        if first_load and st.session_state.get("reader_view", "個股") == "個股":
-            # 只在第一次讀取（或切換範圍）時顯示骨架；10 秒自動刷新不顯示，避免閃爍
+        # R11.3：換股時整塊內容先換成骨架，避免下半部還留著上一檔的法人、防守價與目標價。
+        # 所有內容畫在同一個 slot 裡，Streamlit 會立刻以骨架取代上一輪的整塊畫面。
+        code_changed = st.session_state.get("mc_rendered_code") not in (None, sel_code)
+        # 兩個固定位置輪流使用：同一檔的 10 秒刷新在原地更新（不閃白）；
+        # 換股時改用另一個位置，舊位置立刻換成空白元件，上一檔的法人／防守價不會殘留。
+        parity = int(st.session_state.get("mc_slot", 0))
+        if code_changed or changed:
+            parity = 1 - parity
+            st.session_state["mc_slot"] = parity
+        box = None
+        for i in (0, 1):
+            if i == parity:
+                box = st.container(key=f"mc_cockpit_slot{i}")
+            else:
+                st.empty()
+        with box:
+            skel = st.empty()
+        if (first_load or code_changed) and st.session_state.get("reader_view", "個股") == "個股":
             row = next((r for r in st.session_state.get("mc_watchlist") or [] if r.get("code") == sel_code), {})
-            skeleton = st.empty()
-            skeleton.markdown(chart_skeleton_html(row.get("name") or "", sel_code, _is_dark_theme()),
-                              unsafe_allow_html=True)
+            skel.markdown(chart_skeleton_html(row.get("name") or "", sel_code, _is_dark_theme()),
+                          unsafe_allow_html=True)
         _refresh_ticks_if_due(_pull_live_watchlist, min_interval_sec=8.0, force=first_load)
-        if skeleton is not None:
-            skeleton.empty()
         st.session_state["mc_scope"] = scope
+        st.session_state["mc_rendered_code"] = sel_code
         t86_map, t86_date = feeds._ready(job, (t86_map, t86_date))
+        skel.empty()
+        with box:
+            _cockpit_body(sel_code)
+
+    def _cockpit_body(sel_code: str) -> None:
 
         wl = st.session_state["mc_watchlist"]
         cur = next((x for x in wl if x["code"] == sel_code), None)
@@ -3264,14 +3316,15 @@ def render_mobile_chip_hub_mode(
         twse_live = cur.get("twse_live")
         badge = (quote_status_fn(twse_live) if twse_live and quote_status_fn
                  else cur.get("status_label", ""))
-        if twse_live and not regular_trade(twse_live, datetime.now(TAIPEI_TZ)):
+        if twse_live and not (regular_trade(twse_live, datetime.now(TAIPEI_TZ))
+                              or feeds.delayed_close(twse_live, datetime.now(TAIPEI_TZ))):
             _clear_tape(sel_code)
             twse_live = None
 
         if section == "分時五檔":
             st.subheader(f"{cur.get('name') or sel_code}　{sel_code} · 分時五檔")
             if sel_code in RESTRICTED_CODES or sel_code in ISOLATED_CODES:
-                st.warning("此標的已隔離，暫停盤口顯示。")
+                st.warning("此標的已下市，暫停盤口顯示。")
                 return
             st.caption(badge or "行情待核對")
             from desk_ui import minutes
@@ -3309,12 +3362,39 @@ def render_mobile_chip_hub_mode(
             note += " · 末筆取自證交所日報"
         ew_res = analyze_elliott_wave_v11(frame, reversal_pct=rev_pct)
         restricted = sel_code in RESTRICTED_CODES or sel_code in ISOLATED_CODES
-        if restricted or sel_code == "00631L":
-            st.warning("隔離或風險限制標的，僅供觀察，禁止進場或加碼。")
+        if restricted:
+            st.warning("已下市標的，僅保留歷史紀錄，不給買賣點。")
+        elif _policy.leverage_text(sel_code):
+            st.info(_policy.leverage_text(sel_code))
+        # R11.3：主結論與主防守價（單一來源）。圖上防守線、價格位置卡、進階圖層都用同一個數字。
+        from desk_ui import entry as _entry, verdict as _verdict
+        entry_res = _entry.analyze(frame) if frame is not None and not frame.empty else None
+        main_v = _verdict.unify(entry_res, cur.get("price"))
+        # 有主結論但沒有主防守價時顯示 ★待核對，不用 ATR 試算值頂替；日線不足、沒有主結論時才沿用舊參考線
+        main_stop = main_v.get("stop") if main_v else hp.get("defense_price")
+        if not restricted:
+            st.markdown(_verdict.banner_html(main_v, cur.get("name") or sel_code, sel_code,
+                                             dark=_is_dark_theme(), stamp=badge), unsafe_allow_html=True)
+        # R11.7：當日目標價與回檔放在主結論下方，不用往下捲或展開
+        from desk_ui import daily_levels as _dl
+        try:
+            _dl_res = _dl.compute(frame, now=datetime.now(TAIPEI_TZ), live_price=cur.get("price"),
+                                  is_etf=str(sel_code).startswith("00"), limit=_policy.price_limit(sel_code),
+                                  prev_ref=_dl.reference_price(twse_live, datetime.now(TAIPEI_TZ)))
+        except Exception:
+            _dl_res = None
+        if not restricted:
+            st.markdown(_dl.strip_html(_dl_res, dark=_is_dark_theme()), unsafe_allow_html=True)
+            # R12.6：28 種選股法命中；背景載入，還沒好就先不顯示
+            from desk_ui import screens28 as _s28
+            _s28_pack, _ = _s28.ready(timeout=0.05)
+            if _s28_pack:
+                st.markdown(_s28.stock_html(_s28_pack, yf_tk, datetime.now(TAIPEI_TZ), dark=_is_dark_theme()),
+                            unsafe_allow_html=True)
         shown = not restricted and render_desk(
             frame, ew_res, note, "daily_desk_"+yf_tk, name=cur.get("name") or sel_code,
             symbol=yf_tk, status=badge, price=cur.get("price"), pct=cur.get("pct_change"),
-            defense=hp.get("defense_price"), upper=hp.get("target_price"), tags=cur.get("tags",[]),
+            defense=main_stop, upper=hp.get("target_price"), tags=cur.get("tags",[]),
             institutions=t86_map.get(sel_code) if yf_tk.endswith(".TW") else None, inst_day=t86_date,
             dark="深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme","")),
             feed="每 10 秒查詢" if live_auto else "手動刷新")
@@ -3324,11 +3404,12 @@ def render_mobile_chip_hub_mode(
         with st.expander("價格位置與防守區間", expanded=not shown):
             _render_hero_radar_card(
                 symbol_info=cur,
-                defense_price=hp.get("defense_price"),
+                defense_price=main_stop,
                 target_price=hp.get("target_price"),
                 updated_at=st.session_state["mc_last_tick_str"],
                 status_label=badge,
                 is_live_auto=bool(live_auto),
+                main_verdict=main_v,
             )
             if not restricted and twse_live and "盤中即時撮合" in badge:
                 _render_orderbook_depth(
@@ -3352,16 +3433,24 @@ def render_mobile_chip_hub_mode(
         # 官方三大法人簡潔列
         inst_rec = t86_map.get(sel_code) if yf_tk.endswith(".TW") else None
         if inst_rec:
-            st.caption(
-                f"🏦 證交所三大法人（{t86_date}）：外陸資 {inst_rec['foreign_lots']:+,.3f} 張 ｜ "
-                f"投信 {inst_rec['trust_lots']:+,.3f} 張 ｜ 自營商 {inst_rec['dealer_lots']:+,.3f} 張 ｜ 合計 {inst_rec['total_lots']:+,.3f} 張"
-            )
+            from desk_ui import motion as live_motion
+            st.markdown(live_motion.institutional_html(st.session_state, f"inst_{sel_code}", inst_rec,
+                                                       str(t86_date), dark=_is_dark_theme()),
+                        unsafe_allow_html=True)
         else:
             st.caption(f"🏦 證交所三大法人（{t86_date}）：★待核對（上櫃／ETF 或非營業日）")
 
+        # ★ R9 進場條件檢核：用與 K 線圖相同的日線，逐項判斷目前狀況（條件檢核，不是買賣建議）
+        if frame is not None and not frame.empty:
+            st.markdown(_entry.checklist_html(st.session_state, f"ec_{sel_code}", _entry.analyze(frame) if entry_res is None else _verdict.with_main_stop(entry_res, main_v),
+                                              dark=_is_dark_theme()), unsafe_allow_html=True)
+            # R11.5：每日目標價與回檔數據（同一份日 K；參考線，不取代主防守價）
+            with st.expander("📏 每日目標價與回檔數據（命中率與近 10 日）", expanded=False):
+                st.markdown(_dl.html(_dl_res, dark=_is_dark_theme(), main_stop=main_stop), unsafe_allow_html=True)
+
         with st.expander("進階圖層　費波測距、量價與防線", expanded=False):
             if frame is not None:
-                _render_aligned_chip_chart(history_df=frame, defense_price=hp.get("defense_price"),
+                _render_aligned_chip_chart(history_df=frame, defense_price=main_stop,
                                            live_price=None, key_prefix=f"v11_cc_{sel_code}")
             if ew_res.get("has_data"):
                 _render_elliott_wave_chart(ew_res)
@@ -3369,6 +3458,8 @@ def render_mobile_chip_hub_mode(
         tab_ew, tab_sec = st.tabs(["波浪結構", "族群熱力"], key="mc_chart_sections", on_change="rerun")
 
         with tab_ew:
+            st.caption("波浪與費波是結構參考，裡面的「防守／支撐」價位都是參考線，不是停損；"
+                       "進出場以上方主結論與主防守價為準。")
             chosen_sens = _safe_segmented_control(
                 "波浪轉折靈敏度",
                 options=["短波 3.5%", "標準 5.0%", "大波 7.5%"],

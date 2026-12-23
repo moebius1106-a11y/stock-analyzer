@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 import math
 import re
+import time
 from typing import Any, Callable
 
 import pandas as pd
@@ -22,8 +23,9 @@ from stock_analysis_v117 import TAIPEI_TZ, _is_tw_trading_day, missed_trading_da
 try:
     from quant_enhancer import RESTRICTED_CODES as _BASE_RESTRICTED
 except Exception:
-    _BASE_RESTRICTED = frozenset({"3443", "3037", "3374", "5274", "2314", "76101"})
+    from desk_ui.policy import BLOCKED_CODES as _BASE_RESTRICTED
 
+REFRESH_REVISION = "11120-r136"
 RESTRICTED_CODES: frozenset[str] = frozenset(str(c).strip().upper() for c in _BASE_RESTRICTED)
 
 TWSE_ETF_DIV_URL = "https://www.twse.com.tw/rwd/zh/ETF/etfDiv?response=json"
@@ -84,12 +86,16 @@ def parse_roc_date(raw: Any) -> str | None:
         return None
     m = re.search(r"(\d{2,4})\s*[年/\-.]\s*(\d{1,2})\s*[月/\-.]\s*(\d{1,2})", text)
     if not m:
-        m8 = re.fullmatch(r"(\d{4})(\d{2})(\d{2})", text)
+        m8 = re.fullmatch(r"(\d{3,4})(\d{2})(\d{2})", text)      # 7 碼是民國（1151220），8 碼是西元
         if not m8:
             return None
         y, mo, d = int(m8.group(1)), int(m8.group(2)), int(m8.group(3))
+        if len(text) == 7:
+            y += 1911
     else:
         y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if y < 100:
+            return None          # 兩碼年份分不清民國或西元，不猜
         if y < 1911:
             y += 1911
     try:
@@ -106,14 +112,24 @@ def quarter_basis(dates, closes):
     try:
         bars = {}
         for d, c in zip(dates, closes):
-            day = (datetime.strptime(d, "%y/%m/%d").date() if isinstance(d, str)
-                   and re.fullmatch(r"\d{2}/\d{2}/\d{2}", d) else pd.Timestamp(d).date())
+            if type(d) is date:
+                day = d
+            elif isinstance(d, str) and re.fullmatch(r"\d{2}/\d{2}/\d{2}", d):
+                day = datetime.strptime(d, "%y/%m/%d").date()
+            else:
+                day = pd.Timestamp(d).date()
             if not _is_tw_trading_day(day):
                 continue
             bars[day] = _safe_float(c)
         return tuple(sorted(bars.items())[-60:])
     except (ValueError, TypeError, OverflowError):
         return ()
+
+
+def _sessions_missing(earlier: date, later: date) -> int:
+    """兩日之間缺幾個交易日；日曆未收錄的年份改用日曆天粗估（5 天內視為連續）。"""
+    missed = missed_trading_days(earlier.isoformat(), later)
+    return missed if missed is not None else int((later - earlier).days > 5)
 
 
 def quarter_average(basis, today, current=None):
@@ -126,9 +142,9 @@ def quarter_average(basis, today, current=None):
     bars = bars[-60:]
     if len(bars) < 60 or any(p is None or p <= 0 for _, p in bars):
         return None
-    if missed_trading_days(bars[-1][0].isoformat(), today) != 0:
+    if _sessions_missing(bars[-1][0], today) != 0:
         return None
-    if any(missed_trading_days(a[0].isoformat(), b[0]) != 0 for a, b in zip(bars, bars[1:])):
+    if any(_sessions_missing(a[0], b[0]) != 0 for a, b in zip(bars, bars[1:])):
         return None
     return math.fsum(p for _, p in bars) / 60
 
@@ -517,6 +533,11 @@ def render_etf_dividend_calendar_section(
 # ==============================================================================
 # 3. 模組 47：全市場上市條件選股器（TWSE BWIBBU_d ＋ T86 外資連買）
 # ==============================================================================
+def _positive(raw: Any) -> float | None:
+    value = _safe_float(raw)
+    return value if value is not None and value > 0 else None
+
+
 def parse_twse_bwibbu_payload(payload: Any) -> tuple[str, dict[str, dict[str, Any]]]:
     """Parse TWSE BWIBBU_d (PE, Dividend Yield %, PBR) daily market table."""
     fields, data, data_date = _extract_table_fields_data(payload)
@@ -527,6 +548,7 @@ def parse_twse_bwibbu_payload(payload: Any) -> tuple[str, dict[str, dict[str, An
     i_yield = _find_col(fields, ("殖利率",))
     i_pe = _find_col(fields, ("本益比",))
     i_pbr = _find_col(fields, ("股價淨值比",))
+    i_div = _find_col(fields, ("股利年度",))
     if i_code is None:
         return data_date, {}
 
@@ -542,8 +564,10 @@ def parse_twse_bwibbu_payload(payload: Any) -> tuple[str, dict[str, dict[str, An
             "code": code,
             "name": name,
             "yield_pct": _safe_float(row[i_yield]) if (i_yield is not None and i_yield < len(row)) else None,
-            "pe": _safe_float(row[i_pe]) if (i_pe is not None and i_pe < len(row)) else None,
-            "pbr": _safe_float(row[i_pbr]) if (i_pbr is not None and i_pbr < len(row)) else None,
+            # 虧損公司的本益比公告為「-」或 0，都不是真的 0 倍
+            "pe": _positive(row[i_pe]) if (i_pe is not None and i_pe < len(row)) else None,
+            "pbr": _positive(row[i_pbr]) if (i_pbr is not None and i_pbr < len(row)) else None,
+            "div_year": str(row[i_div]).strip() if (i_div is not None and i_div < len(row)) else "",
         }
     return data_date, out
 
@@ -596,7 +620,7 @@ def compute_foreign_buy_streak(
             by_day.setdefault(day, entries)
     ordered = []
     for day in sorted(by_day, reverse=True)[:5]:
-        if ordered and missed_trading_days(day, date.fromisoformat(ordered[-1][0])) != 0:
+        if ordered and _sessions_missing(date.fromisoformat(day), date.fromisoformat(ordered[-1][0])) != 0:
             break
         ordered.append((day, by_day[day]))
     all_codes: set[str] = set()
@@ -712,8 +736,26 @@ def _recent_tw_trading_dates(max_days: int = 5, today: date | None = None) -> li
     return out
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+REQUEST_GAP_SEC = 0.6     # 連續查詢證交所日報的間隔，避免被限流
+
+
+class _NoReport(RuntimeError):
+    """沒有估值表；帶著連線紀錄往外丟，不寫進快取。"""
+
+    def __init__(self, pack):
+        super().__init__("BWIBBU_d unavailable")
+        self.pack = pack
+
+
 def fetch_twse_screener_data(lookback_days: int = 5) -> dict[str, Any]:
+    try:
+        return _screener_cached(lookback_days)
+    except _NoReport as exc:
+        return exc.pack
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def _screener_cached(lookback_days: int = 5) -> dict[str, Any]:
     """Fetch TWSE BWIBBU_d (latest available trading day) and recent T86 tables."""
     now_str = datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M:%S")
     cand_dates = _recent_tw_trading_dates(max_days=max(lookback_days + 2, 7))
@@ -726,7 +768,7 @@ def fetch_twse_screener_data(lookback_days: int = 5) -> dict[str, Any]:
         sess.headers.update(_HTTP_HEADERS)
         for d_str in cand_dates[:4]:
             try:
-                r = sess.get(f"{TWSE_BWIBBU_URL}&date={d_str}", timeout=6)
+                r = sess.get(f"{TWSE_BWIBBU_URL}&selectType=ALL&date={d_str}", timeout=6)
                 r.raise_for_status()
                 dd, parsed = parse_twse_bwibbu_payload(r.json())
                 if parsed:
@@ -742,6 +784,7 @@ def fetch_twse_screener_data(lookback_days: int = 5) -> dict[str, Any]:
         for d_str in cand_dates:
             if len(t86_days) >= lookback_days:
                 break
+            time.sleep(REQUEST_GAP_SEC)
             try:
                 r = sess.get(f"{TWSE_T86_URL}&date={d_str}", timeout=6)
                 r.raise_for_status()
@@ -750,7 +793,7 @@ def fetch_twse_screener_data(lookback_days: int = 5) -> dict[str, Any]:
                     if dd != date.fromisoformat(d_str).isoformat():
                         errors.append(f"T86({d_str}) 日期不符")
                         continue
-                    if t86_days and missed_trading_days(dd, date.fromisoformat(t86_days[-1][0])) != 0:
+                    if t86_days and _sessions_missing(date.fromisoformat(dd), date.fromisoformat(t86_days[-1][0])) != 0:
                         errors.append("T86 交易日不連續")
                         break
                     t86_days.append((dd, parsed))
@@ -758,7 +801,7 @@ def fetch_twse_screener_data(lookback_days: int = 5) -> dict[str, Any]:
                 errors.append(f"T86({d_str}): {type(exc).__name__}")
 
     foreign_stats = compute_foreign_buy_streak(t86_days)
-    return {
+    pack = {
         "bwibbu_date": bwibbu_date,
         "bwibbu_map": bwibbu_map,
         "t86_dates": [d for d, _ in t86_days],
@@ -766,6 +809,9 @@ def fetch_twse_screener_data(lookback_days: int = 5) -> dict[str, Any]:
         "fetched_at": now_str,
         "errors": errors,
     }
+    if not bwibbu_map:
+        raise _NoReport(pack)      # 失敗不快取，下次可立即重試
+    return pack
 
 
 def render_twse_market_screener_mode(
@@ -784,7 +830,7 @@ def render_twse_market_screener_mode(
     if p3.button("💎 低估低PBR (PBR≤1.5)", use_container_width=True, key="scr_preset_pbr"):
         st.session_state.update(scr_min_yield=4.0, scr_max_pe=15.0, scr_use_pbr=True, scr_max_pbr=1.5, scr_min_streak=0)
     if p4.button("🔄 重新抓取證交所日報", use_container_width=True, key="scr_refresh_btn"):
-        fetch_twse_screener_data.clear()
+        _screener_cached.clear()
         st.rerun()
 
     c1, c2, c3, c4 = st.columns(4)
@@ -824,7 +870,7 @@ def render_twse_market_screener_mode(
 
     warn_cnt = sum(1 for r in matched if r["yield_alert"] != "正常")
     st.markdown(
-        f'<div role="region" aria-label="選股篩選統計" style="padding:8px 12px;border-radius:10px;border:1px solid #839AB34D;margin-bottom:10px;">'
+        f'<div role="region" aria-label="選股篩選統計" style="padding:10px 14px;border-radius:12px;border:1px solid rgba(131,154,179,.32);margin-bottom:10px;font-variant-numeric:tabular-nums;box-shadow:0 1px 2px rgba(20,23,26,.04);">'
         f'符合條件：<b>{len(matched)}</b> 檔上市股（全市場掃描 {len(pack["bwibbu_map"])} 檔）'
         f'　｜　高殖利率提醒（≥10%）：<b>{warn_cnt}</b> 檔</div>',
         unsafe_allow_html=True,

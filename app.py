@@ -1,5 +1,4 @@
 import streamlit as st
-from taiex_19modules import determine_market_light, calc_available_fund, generate_line_memo
 def next_day_forecast_fragment(*args, **kwargs):
     """R4：延後載入次日預測（scipy／scikit-learn 約 1.3 秒，雲端更久），只在第一次開啟預測時載入，首頁不用等。"""
     from next_day_forecast import next_day_forecast_fragment as _impl
@@ -19,16 +18,6 @@ import os
 import re
 import time
 import uuid
-from ai_research_agents import (
-    compute_enhanced_backtest_metrics,
-    render_stock_ai_agents_expander,
-    render_ai_research_hub_mode,
-)
-from quant_enhancer import (
-    render_single_stock_quant_expander,
-    render_quant_enhancer_hub_mode,
-)
-from research_desk import render_research_desk_hub_mode
 import sys
 from pathlib import Path
 
@@ -46,15 +35,32 @@ def _align_release():
     """A running Cloud process can retain imports across a source update."""
     import importlib
     with _release_lock():
-        for name in ("market_live", "mobile_chip_hub", "daily_warroom_report"):
+        for name in ("desk_ui.external_score", "desk_ui.daily_levels", "desk_ui.verdict", "desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report",
+                     "gemini_client", "taiex_19modules", "ai_research_agents", "tradermonty_suite",
+                     "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
+                     "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r4":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r136":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
 
 _align_release()
 
+# 本地模組要在 _align_release() 之後匯入，否則會綁到舊版函式
+import gemini_client
+from taiex_19modules import determine_market_light, calc_available_fund, generate_line_memo
+from ai_research_agents import (
+    compute_enhanced_backtest_metrics,
+    render_stock_ai_agents_expander,
+    render_ai_research_hub_mode,
+)
+from quant_enhancer import (
+    render_single_stock_quant_expander,
+    render_quant_enhancer_hub_mode,
+)
+from research_desk import render_research_desk_hub_mode
+from desk_ui.daily_levels import excess_text as _excess_text
 from tradermonty_suite import render_tradermonty_suite_hub_mode
 
 _MOBILE_CHIP_IMPORT_ERR = ""
@@ -145,12 +151,12 @@ st.markdown("""
         min-height: 100dvh;
         overscroll-behavior-y: contain;
         -webkit-text-size-adjust: 100%;
-        background-color: #F4F7FB !important;
-        color: #0F172A !important;
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Noto Sans TC", "Roboto", sans-serif;
+        background-color: #F7F7F5 !important;
+        color: #14171A !important;
+        font-family: "Plus Jakarta Sans", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
     }
     [data-testid="stHeader"] {
-        background-color: rgba(244, 247, 251, 0.88) !important;
+        background-color: rgba(247, 247, 245, 0.90) !important;
         backdrop-filter: blur(10px);
         -webkit-backdrop-filter: blur(10px);
     }
@@ -164,17 +170,18 @@ st.markdown("""
     }
     h1 {
         font-size: 1.32rem !important;
-        font-weight: 800 !important;
+        font-weight: 700 !important;
         line-height: 1.25 !important;
         margin-top: 0.1rem !important;
         margin-bottom: 0.35rem !important;
         padding: 0 !important;
-        letter-spacing: -0.015em !important;
-        color: #0F172A;
+        letter-spacing: -0.02em !important;
+        color: #14171A;
     }
     h2 {
         font-size: 1.12rem !important;
         font-weight: 700 !important;
+        letter-spacing: -0.015em !important;
         margin-top: 0.3rem !important;
         margin-bottom: 0.25rem !important;
     }
@@ -183,90 +190,88 @@ st.markdown("""
         font-weight: 700 !important;
     }
 
-    /* V11.3 極淨白科技頂欄（微冰藍金屬光澤） */
+    /* Quiet Precision Terminal — 晨光瓷白極淨頂欄 */
     .v113-topbar {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        background: linear-gradient(135deg, #FFFFFF 0%, #F0F7FF 100%);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
-        border: 1px solid rgba(2, 132, 199, 0.24);
-        border-radius: 14px;
-        padding: 9px 13px;
+        background: #FFFFFF;
+        border: 1px solid #E2E5E9;
+        border-radius: 12px;
+        padding: 9px 16px;
         margin-bottom: 7px;
-        box-shadow: 0 4px 16px rgba(15, 23, 42, 0.055), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+        box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
     }
     .v113-brand {
         display: flex;
         align-items: center;
-        gap: 7px;
+        gap: 8px;
         min-width: 0;
     }
     .v113-brand-title {
         font-size: 1.04rem;
-        font-weight: 800;
-        color: #0F172A;
-        letter-spacing: -0.01em;
+        font-weight: 700;
+        color: #14171A;
+        letter-spacing: -0.02em;
         white-space: nowrap;
     }
     .v113-ver-pill {
         font-size: 0.7rem;
-        font-weight: 800;
-        color: #0284C7;
-        background: rgba(2, 132, 199, 0.11);
-        border: 1px solid rgba(2, 132, 199, 0.36);
-        border-radius: 999px;
-        padding: 1px 8px;
+        font-weight: 600;
+        font-family: "JetBrains Mono", ui-monospace, monospace;
+        color: #525A65;
+        background: #F1F2EE;
+        border: 1px solid #E2E5E9;
+        border-radius: 4px;
+        padding: 1px 6px;
         white-space: nowrap;
-        box-shadow: 0 0 8px rgba(2, 132, 199, 0.14);
     }
     .v113-live-tag {
         display: flex;
         align-items: center;
         gap: 5px;
-        font-size: 0.7rem;
-        font-weight: 700;
-        color: #475569;
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: #525A65;
         white-space: nowrap;
     }
     .v113-pulse-dot {
         width: 7px;
         height: 7px;
         border-radius: 50%;
-        background: #0284C7;
-        animation: v113Pulse 2s infinite;
+        background: #0F5C6E;
+        animation: v113Pulse 2.4s infinite;
         flex-shrink: 0;
     }
     /* V11.7：行情未連線時改為靜止灰點，不再假裝 Live */
-    .v113-pulse-dot.v113-idle { background: #94A3B8 !important; animation: none !important; }
+    .v113-pulse-dot.v113-idle { background: #7C8592 !important; animation: none !important; }
     /* V11.7：尊重系統「減少動態效果」設定；鍵盤操作時保留清楚焦點框 */
     @media (prefers-reduced-motion: reduce) {
         *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
     }
     button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible,
     [role="tab"]:focus-visible, [role="radio"]:focus-visible {
-        outline: 2px solid #0284C7 !important;
+        outline: 2px solid #0F5C6E !important;
         outline-offset: 2px !important;
     }
 
-    /* 單行戰情脈動條（零捲動首屏重點・純白高對比） */
+    /* 單行戰情脈動條（零捲動首屏重點・Quiet Precision Daylight Porcelain） */
     .v113-ticker-pill {
         display: flex;
         align-items: center;
         justify-content: space-between;
         flex-wrap: wrap;
         gap: 4px 10px;
-        background: rgba(255, 255, 255, 0.92);
-        border: 1px solid rgba(148, 163, 184, 0.28);
-        border-radius: 11px;
-        padding: 6px 11px;
+        background: #FFFFFF;
+        border: 1px solid #E2E5E9;
+        border-radius: 10px;
+        padding: 6px 12px;
         margin-bottom: 8px;
         font-size: 0.76rem;
-        color: #334155;
+        color: #525A65;
         font-variant-numeric: tabular-nums;
-        box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+        box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
     }
     .v113-topbar {flex-wrap:wrap;gap:4px;height:auto;}
     .v113-topbar .v113-live-tag {font-size:.72rem;white-space:normal;}
@@ -388,7 +393,7 @@ st.markdown("""
         height: auto !important;
         font-size: 0.9rem !important;
         font-weight: 700 !important;
-        border-radius: 11px !important;
+        border-radius: 10px !important;
         margin: 0 !important;
         margin-bottom: 0.18rem !important;
         padding: 0.42rem 0.58rem !important;
@@ -405,7 +410,7 @@ st.markdown("""
         text-decoration: none !important;
         touch-action: manipulation;
         -webkit-tap-highlight-color: transparent;
-        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+        box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
     }
     div.stButton > button p,
     div[data-testid="stFormSubmitButton"] > button p,
@@ -432,17 +437,17 @@ st.markdown("""
         border-radius: 10px !important;
     }
 
-    /* Metric 卡片零省略號截斷（純白浮雕高質感） */
+    /* Metric 卡片零省略號截斷（Quiet Precision 純白浮雕） */
     div[data-testid="stMetric"] {
         background: #FFFFFF;
-        border: 1px solid rgba(148, 163, 184, 0.28);
+        border: 1px solid #E2E5E9;
         padding: 0.55rem 0.65rem !important;
         border-radius: 12px;
         margin-bottom: 0.25rem;
         min-width: 0 !important;
         overflow: visible !important;
         box-sizing: border-box !important;
-        box-shadow: 0 3px 12px rgba(15, 23, 42, 0.045);
+        box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
     }
     div[data-testid="stMetricLabel"],
     div[data-testid="stMetricLabel"] * {
@@ -458,6 +463,7 @@ st.markdown("""
     div[data-testid="stMetricValue"] * {
         font-size: 1.15rem !important;
         font-weight: 800 !important;
+        font-family: "JetBrains Mono", ui-monospace, monospace !important;
         white-space: normal !important;
         word-break: break-word !important;
         overflow: visible !important;
@@ -477,10 +483,10 @@ st.markdown("""
     }
 
     div[data-testid="stExpander"] {
-        border: 1px solid rgba(148, 163, 184, 0.28) !important;
-        border-radius: 13px !important;
+        border: 1px solid #E2E5E9 !important;
+        border-radius: 12px !important;
         background: #FFFFFF !important;
-        box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+        box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
     }
     .streamlit-expanderHeader {
         font-size: 0.94rem !important;
@@ -503,7 +509,7 @@ st.markdown("""
         text-rendering: optimizeLegibility !important;
     }
 
-    /* 行動自適應卡片網格（純白科技浮雕，雙平台陽光下極清晰） */
+    /* 行動自適應卡片網格（Quiet Precision 純白浮雕） */
     .m-card-grid {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -514,17 +520,17 @@ st.markdown("""
     }
     .m-stat-card {
         background: #FFFFFF;
-        border: 1px solid rgba(148, 163, 184, 0.28);
-        border-radius: 13px;
+        border: 1px solid #E2E5E9;
+        border-radius: 12px;
         padding: 0.64rem 0.74rem;
         min-width: 0;
         box-sizing: border-box;
-        box-shadow: 0 3px 12px rgba(15, 23, 42, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+        box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
     }
     .m-stat-wide { grid-column: 1 / -1; }
     .m-stat-lbl {
         font-size: 0.78rem;
-        color: #475569;
+        color: #525A65;
         font-weight: 600;
         line-height: 1.3;
         word-break: break-word;
@@ -532,9 +538,10 @@ st.markdown("""
     .m-stat-val {
         font-size: 1.15rem;
         font-weight: 800;
-        color: #0F172A;
+        color: #14171A;
         line-height: 1.28;
         margin-top: 0.2rem;
+        font-family: "JetBrains Mono", ui-monospace, monospace;
         font-variant-numeric: tabular-nums;
         word-break: break-word;
     }
@@ -547,16 +554,16 @@ st.markdown("""
         word-break: break-word;
     }
 
-    /* 大盤統計表：純白科技卡片＋左右防斷詞對齊 */
+    /* 大盤統計表：Quiet Precision 卡片＋左右防斷詞對齊 */
     .yahoo-stat-box {
         background: #FFFFFF;
-        border: 1px solid rgba(148, 163, 184, 0.28);
-        border-radius: 13px;
+        border: 1px solid #E2E5E9;
+        border-radius: 12px;
         padding: 0.65rem 0.85rem;
         font-size: 0.88rem;
         line-height: 1.5;
-        color: #0F172A;
-        box-shadow: 0 3px 14px rgba(15, 23, 42, 0.045);
+        color: #14171A;
+        box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
     }
     .yahoo-stat-row {
         display: flex;
@@ -564,64 +571,60 @@ st.markdown("""
         align-items: baseline;
         flex-wrap: wrap;
         gap: 0.25rem 0.6rem;
-        border-bottom: 1px dashed rgba(148, 163, 184, 0.28);
+        border-bottom: 1px dashed #E2E5E9;
         padding: 0.36rem 0;
     }
     .yahoo-stat-row:last-child { border-bottom: none; }
     .yahoo-stat-label {
         flex-shrink: 0;
         white-space: nowrap;
-        color: #475569;
+        color: #525A65;
         font-weight: 600;
     }
     .yahoo-stat-val {
         margin-left: auto;
         text-align: right;
+        font-family: "JetBrains Mono", ui-monospace, monospace;
         font-variant-numeric: tabular-nums;
         word-break: keep-all;
     }
 
-    .tw-up { color: #DC2626; font-weight: 700; }
-    .tw-down { color: #059669; font-weight: 700; }
-    .tw-flat { color: #64748B; font-weight: 700; }
+    .tw-up { color: #C8233F; font-weight: 700; }
+    .tw-down { color: #047857; font-weight: 700; }   /* R11.4：對比 5.5:1（台股紅漲綠跌） */
+    .tw-flat { color: #525A65; font-weight: 700; }
 
     .macro-alert-card {
-        background: linear-gradient(135deg, #FFF5F5, #F0F9FF);
-        border-left: 4px solid #DC2626;
-        border-top: 1px solid rgba(220, 38, 38, 0.20);
-        border-right: 1px solid rgba(2, 132, 199, 0.20);
-        border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+        background: #FDF4F5;
+        border: 1px solid rgba(200, 35, 63, 0.28);
         border-radius: 12px;
         padding: 0.72rem 0.88rem;
         margin-bottom: 0.6rem;
         font-size: 0.88rem;
         line-height: 1.55;
-        color: #0F172A;
+        color: #14171A;
         word-break: break-word;
     }
 
     .inst-report-box {
-        background: #F0F9FF;
-        border: 1px solid rgba(2, 132, 199, 0.24);
-        border-left: 4px solid #0284C7;
-        border-radius: 11px;
+        background: #F4F9FA;
+        border: 1px solid rgba(15, 92, 110, 0.28);
+        border-radius: 12px;
         padding: 0.7rem 0.9rem;
         margin-bottom: 0.55rem;
         font-size: 0.9rem;
         line-height: 1.55;
-        color: #0F172A;
+        color: #14171A;
     }
 
     .daytrade-card {
-        background: linear-gradient(135deg, #FFFBEB, #FFF5F5);
-        border: 1px solid rgba(217, 119, 6, 0.30);
-        border-left: 4px solid #D97706;
-        border-radius: 11px;
+        background: #FDF8EF;
+        border: 1px solid rgba(184, 107, 0, 0.32);
+        border-radius: 12px;
         padding: 0.65rem 0.85rem;
         margin-bottom: 0.55rem;
         font-size: 0.9rem;
         line-height: 1.55;
-        color: #0F172A;
+        color: #14171A;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -757,7 +760,7 @@ def validate_and_sanitize_settings(data, default_s=None):
     sanitized["capital_fut"] = max(min(val_fut, 1_000_000_000.0), 10_000.0)
     
     val_risk = safe_float(data.get("risk_pct"), default=default_s["risk_pct"])
-    sanitized["risk_pct"] = max(min(val_risk, 10.0), 0.1)
+    sanitized["risk_pct"] = max(min(val_risk, 5.0), 0.5)   # 與輸入欄範圍一致
     
     val_disc = safe_float(data.get("daytrade_fee_discount"), default=default_s["daytrade_fee_discount"])
     sanitized["daytrade_fee_discount"] = max(min(val_disc, 1.0), 0.10)
@@ -768,7 +771,9 @@ def validate_and_sanitize_settings(data, default_s=None):
     sanitized["font_scale"] = raw_scale if raw_scale in valid_scales else "標準字體 (100%)"
 
     raw_theme = str(data.get("ui_theme", default_s.get("ui_theme", "極淨白・科技終端 (亮白高質感・推薦)")))
-    if "深空" in raw_theme:
+    if "Muse" in raw_theme:
+        sanitized["ui_theme"] = "深空曜石・Muse 玻璃流光"
+    elif "深空" in raw_theme:
         sanitized["ui_theme"] = "深空曜石 (機構深色)"
     else:
         sanitized["ui_theme"] = "極淨白・科技終端 (亮白高質感・推薦)"
@@ -854,7 +859,7 @@ DEFAULT_STRATEGIC_BRIEFING = {
         "台股短線正處於關鍵位階劇烈洗盤與技術面修正期，多空交戰核心在於外資籌碼流向與美股科技股財報展望。\n\n"
         "📌 **核心操作應變劇本**：\n"
         "• 指數站穩月線 (20MA) 偏多輪動操作；跌破月線則提高現金水位並嚴守停損。\n"
-        "• 當沖交易嚴格遵循開盤 15 分 K (ORB) 突破方向與分時 VWAP 均價線攻防。"
+        "• 開盤 15 分鐘區間與 VWAP 均價線只用來觀察強弱；本站不建議當沖。"
     ),
     "author": "系統策略中心",
     "updated_at": datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M"),
@@ -939,7 +944,10 @@ def fetch_categorized_news(query_str: str, max_items: int = 15):
         r = requests.get(url, headers=headers, timeout=(2.0, 3.5))
         if r.status_code == 200:
             root = ET.fromstring(r.content)
-            for item in root.findall("./channel/item")[:max_items]:
+            # R11.4：Google News 搜尋「Bloomberg」常回傳基金／ETF 報價頁（如「Corgi Bloomberg 3000 ETF 表現記錄」），
+            # 不是新聞；先過濾再取前 max_items 則，並依發布時間新到舊排序。
+            junk = re.compile(r"(ETF|基金|指數|Index|Fund)[^｜|]*\(|表現記錄|損益表|資產負債表|現金流量表|風險 - Yahoo|歷史資料|走勢圖 -|報價 -")
+            for item in [i for i in root.findall("./channel/item") if not junk.search(i.findtext("title", default=""))][:max_items]:
                 title = item.findtext("title", default="無標題")
                 link = item.findtext("link", default="#")
                 pub_date = item.findtext("pubDate", default="")
@@ -955,7 +963,19 @@ def fetch_categorized_news(query_str: str, max_items: int = 15):
                 })
     except Exception:
         pass
-    return items
+    try:
+        from email.utils import parsedate_to_datetime as _p
+        items.sort(key=lambda x: _p(x["published_rfc"]).timestamp() if x.get("published_rfc") else 0, reverse=True)
+    except Exception:
+        pass
+    # R11.4：同標題（如每日「彭博新聞午間分享」）只留最新一則
+    seen, uniq = set(), []
+    for it in items:
+        key = re.sub(r"\s+", "", str(it.get("title", "")))
+        if key not in seen:
+            seen.add(key)
+            uniq.append(it)
+    return uniq
 
 @st.cache_data(ttl=180, show_spinner=False)
 def fetch_live_macro_rss(query_str: str = "台股 OR 美股 OR CPI OR 聯準會 OR 台積電 OR 費半"):
@@ -1039,7 +1059,7 @@ def get_auto_market_briefing(df_market_obj, df_sox_obj, forex_obj, snapshot=None
     if df_market_obj is not None and not df_market_obj.empty:
         tw_p = safe_float(df_market_obj.iloc[-1]['Close'])
         if tw_p > 0:
-            tw_txt, tw_short = f"{tw_p:,.2f}", f"{tw_p:,.0f}"
+            tw_txt, tw_short = f"{tw_p:,.2f} 點", f"{tw_p:,.0f}"
         if 'MA20' in df_market_obj.columns:
             tw_ma20 = safe_float(df_market_obj['MA20'].iloc[-1])
             if tw_ma20 > 0:
@@ -1051,9 +1071,15 @@ def get_auto_market_briefing(df_market_obj, df_sox_obj, forex_obj, snapshot=None
 
     if snapshot is not None:
         index = snapshot.get("index")
-        tw_txt = tw_short = "★待核對"
         if index and index["usable"]:
-            tw_txt = tw_short = f"{index['price']:,.2f}（{index['time']}）"
+            tw_short = f"{index['price']:,.0f}"
+            tw_txt = f"{index['price']:,.2f} 點（{index['time']}）"
+        elif index and index.get("price"):
+            # R11.4：這一輪證交所沒回應時，標明是上一筆報價與時間，不整段改成 ★待核對
+            tw_short = f"{index['price']:,.0f}"
+            tw_txt = f"{index['price']:,.2f} 點（{index.get('time', '')}・{index.get('status') or '延遲參考'}）"
+        elif tw_txt != "★待核對":
+            tw_txt = f"{tw_txt}（日線收盤參考）"
     twd_r = forex_obj.get('twd_rate') if isinstance(forex_obj, dict) else None
     twd_txt = f"{twd_r:.2f}" if twd_r else "★待核對"
 
@@ -1061,14 +1087,14 @@ def get_auto_market_briefing(df_market_obj, df_sox_obj, forex_obj, snapshot=None
         auto_title = f"🔥 即時焦點外電：{top_news['title'][:32]}..."
         auto_content = (
             f"【最新外電】**{top_news['title']}**（來源：{top_news['source']} ｜ {top_news['pub_date']}）\n\n"
-            f"📊 **即時盤勢連動**：加權指數報 **{tw_txt}** 點（月線 20MA 防守點：**{ma20_txt}** 點），"
+            f"📊 **即時盤勢連動**：加權指數報 **{tw_txt}**（月線 20MA 防守點：**{ma20_txt}** 點），"
             f"費半波動 **{sox_txt}**，美元兌新台幣報 **{twd_txt}**。\n\n"
             f"📌 **操作指引**：留意開盤跳空幅度與分時 VWAP 均價線支撐，嚴守停損與部位紀律（不建議追高、放空或當沖）。"
         )
     else:
         auto_title = f"🔥 即時量化戰情：台股現報 {tw_short} 點 vs 費半連動 ({sox_txt})"
         auto_content = (
-            f"加權指數目前報 **{tw_txt}** 點，月線 20MA 生命線位於 **{ma20_txt}** 點。\n\n"
+            f"加權指數目前報 **{tw_txt}**，月線 20MA 生命線位於 **{ma20_txt}** 點。\n\n"
             f"📌 **操作指引**：若守穩月線生命線，震盪後易有反彈；若跌破則嚴格控管曝險與現金水位。"
         )
 
@@ -1118,7 +1144,9 @@ def fetch_vix_percentile():
         if df_vix is not None and not df_vix.empty:
             if isinstance(df_vix.columns, pd.MultiIndex):
                 df_vix.columns = df_vix.columns.get_level_values(0)
-            closes = df_vix['Close'].dropna()
+            from stock_analysis_v117 import completed_us_frame
+            from stock_analysis_v117 import fill_us_close, us_close_meta
+            closes = fill_us_close(completed_us_frame(df_vix), us_close_meta(obj))['Close'].dropna()   # 延長時段的未完成 K 棒不算收盤
             if len(closes) > 20:
                 curr_vix = float(closes.iloc[-1])
                 pct = (closes < curr_vix).mean() * 100.0
@@ -1126,6 +1154,7 @@ def fetch_vix_percentile():
                 return {
                     "has_data": True,
                     "vix_price": curr_vix,
+                    "date": closes.index[-1].date().isoformat(),
                     "vix_pct": pct,
                     "vix_ma20": ma20_vix,
                     "status": "🟢 市場平穩無恐慌" if curr_vix < 20 else ("🟡 波動升溫警戒" if curr_vix < 30 else "🔴 市場高度恐慌崩盤區")
@@ -1509,12 +1538,41 @@ def fetch_twse_realtime(ticker: str, payload=None):
 
 
 fetch_twse_realtime.last_status = {"ok": None, "reason": "尚未連線", "at": ""}
+LIVE_BATCH_CHUNK = 55
+
+
+@st.cache_data(ttl=20, show_spinner=False)
+def fetch_taifex_front(cid: str = "TXF"):
+    """R11.4：期交所行情網近月期貨報價（唯讀）。回傳 {name, symbol, last, ref, time} 或 None。"""
+    body = {"MarketType": "0", "SymbolType": "F", "KindID": "1", "CID": cid, "ExpireMonth": "",
+            "RowSize": "全部", "PageNo": "", "SortColumn": "", "AscDesc": "A"}
+    hdr = {"User-Agent": TWSE_MIS_HEADERS["User-Agent"], "Referer": "https://mis.taifex.com.tw/futures/",
+           "Origin": "https://mis.taifex.com.tw", "Content-Type": "application/json"}
+    try:
+        r = requests.post("https://mis.taifex.com.tw/futures/api/getQuoteList", json=body, headers=hdr, timeout=(2.0, 4.0))
+        rows = (r.json().get("RtData") or {}).get("QuoteList") or []
+    except Exception:
+        return None
+    for x in rows:
+        sym = str(x.get("SymbolID", ""))
+        if sym.endswith("-F") and sym.startswith(cid):
+            last = safe_float(x.get("CLastPrice"), 0.0)
+            if last <= 0:
+                return None
+            t = str(x.get("CTime", ""))
+            return {"name": str(x.get("DispCName") or sym), "symbol": sym, "last": last,
+                    "ref": safe_float(x.get("CRefPrice"), 0.0) or None,
+                    "time": f"{t[:2]}:{t[2:4]}:{t[4:6]}" if len(t) == 6 else t}
+    return None
 
 
 def fetch_twse_realtime_batch(tickers, chunk=30):
-    """一次查多檔（每批最多 30 檔，一個請求），回傳 {ticker: quote}；逐檔解析沿用 fetch_twse_realtime。"""
+    """一次查多檔（每批最多 chunk 檔，一個請求），回傳 {ticker: quote}；逐檔解析沿用 fetch_twse_realtime。
+
+    R11.4：讀取等待由 2.2 秒放寬到 4 秒，證交所回應慢時不再整批逾時；
+    盤中輪詢的呼叫端改用 LIVE_BATCH_CHUNK（55 檔），101 檔由 4 個請求降為 2 個（實測一個請求可取 101 檔）。"""
     from time import monotonic
-    deadline = monotonic() + 6.0
+    deadline = monotonic() + 8.0
     ordered = []
     for t in tickers or []:
         code, market = normalize_ticker(str(t))
@@ -1532,6 +1590,7 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
         ordered = [t for t in ordered if t not in out]
     requested = list(ordered)
     failed = 0
+    deferred = 0
     issue = "回應內容待核對"
     headers = dict(globals().get("TWSE_MIS_HEADERS") or {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
     headers["Cache-Control"] = "no-cache"
@@ -1548,7 +1607,7 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
                 if remaining < 0.3:
                     problem = "批次等待逾時"
                     break
-                resp = getter(url, headers=headers, timeout=(min(1.3, remaining*.4), min(2.2, remaining*.6)))
+                resp = getter(url, headers=headers, timeout=(min(1.5, remaining*.3), min(4.0, remaining*.7)))
                 if resp.status_code != 200:
                     problem = f"HTTP {int(resp.status_code)}"
                     break
@@ -1591,6 +1650,9 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
         if transport_errors == 2 or not isinstance(data, dict):
             issue = problem
             failed += 1
+            if "額度" in str(problem):
+                # R5.1：流量閘門暫緩送出（非證交所拒絕），下一輪可直接補查。
+                deferred += 1
             continue
         rows = data.get("msgArray")
         if not isinstance(rows, list) or not rows or data.get("rtcode","0000") != "0000":
@@ -1627,7 +1689,7 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
     worker = globals().setdefault("_batch_local98", local())
     fetch_twse_realtime_batch.worker = worker
     worker.status = fetch_twse_realtime_batch.last_status = {
-        "ok": bool(out), "failed_batches": failed,
+        "ok": bool(out), "failed_batches": failed, "deferred_batches": deferred,
         "reason": ((f"證交所連線逾時或失敗 · {issue}" if batches and failed == batches
                     else f"取得 {len(out)} 檔，{failed} 批異常")
                    + (f"（{stale_used} 檔沿用最近報價）" if stale_used else "")),
@@ -1637,6 +1699,16 @@ def fetch_twse_realtime_batch(tickers, chunk=30):
 
 
 fetch_twse_realtime_batch.last_status = {"ok": None, "reason": "尚未連線", "at": ""}
+
+
+def fetch_twse_realtime_batch_live(tickers):
+    """R11.4：盤中輪詢用。每批 LIVE_BATCH_CHUNK 檔，101 檔只需 2 個請求；連線狀態沿用批次函式。"""
+    try:
+        return fetch_twse_realtime_batch(tickers, chunk=LIVE_BATCH_CHUNK)
+    finally:
+        fetch_twse_realtime_batch_live.last_status = fetch_twse_realtime_batch.last_status
+        fetch_twse_realtime_batch_live.worker = getattr(fetch_twse_realtime_batch, "worker", None)
+
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def resolve_tw_ticker(ticker_input: str) -> str:
@@ -1786,6 +1858,15 @@ def fetch_twse_market_dashboard():
     except Exception:
         pass
 
+    # R8.1：指數請求被流量閘門暫緩或失敗時，沿用最近一次成功資料（盤中 90 秒內、收盤後沿用當日定格），並標示沿用時間。
+    _m98 = __import__("market_live")
+    _idx_ok = result["twii_price"] > 0 and bool(result["trade_date_ymd"])
+    _idx_kept = _m98.keep_dash("idx", result, _idx_ok)
+    if _idx_kept:
+        d_str = str(result["trade_date_ymd"])
+        t_str = str(result["data_time"])[11:19]
+        result["stale_note"] = f"沿用 {_idx_kept} 指數"
+
     # 2. 連線證交所官方大盤即時委買委賣與成交統計檔 (mis_ohlc_TSE.txt，盤中每5秒更新、收盤保留當日定格值)
     try:
         ohlc_url = "https://mis.twse.com.tw/stock/data/mis_ohlc_TSE.txt"
@@ -1838,6 +1919,13 @@ def fetch_twse_market_dashboard():
                     result["trade_date_ymd"] = d_str
     except Exception:
         pass
+
+    _ohlc_kept = _m98.keep_dash("ohlc", result, result["bid_lots"] is not None)
+    if _ohlc_kept:
+        if result["turnover_billion"] <= 0 and result["intraday_turnover_billion"]:
+            result["turnover_billion"] = result["intraday_turnover_billion"]
+        result["stale_note"] = (result.get("stale_note", "") + "、委買委賣" if result.get("stale_note")
+                                else f"沿用 {_ohlc_kept} 委買委賣")
 
     # 判斷是否處於收盤/盤後時段 (13:30 以後，或當日非開盤時間)
     now_tpe = datetime.now(TAIPEI_TZ)
@@ -2091,10 +2179,10 @@ def calc_orb_levels(df_intra):
     curr_vwap = safe_float(df_intra.iloc[-1].get('VWAP', curr_p))
 
     if curr_p > orb_high and curr_p > curr_vwap:
-        status_label = "🔥 帶量突破 ORB 高點 (多方強烈攻擊，順勢做多)"
+        status_label = "🔥 帶量突破 ORB 高點（盤中動能偏多；能否新增部位以主結論為準，不追高）"
         bias = "多"
     elif curr_p < orb_low and curr_p < curr_vwap:
-        status_label = "❄️ 跌破 ORB 低點 (空方主導摜壓，順勢偏空)"
+        status_label = "❄️ 跌破 ORB 低點（轉弱：不進場、持股守主防守價）"
         bias = "空"
     else:
         status_label = "🔄 處於開盤區間內整理 (多空拉鋸，等待表態)"
@@ -2156,6 +2244,16 @@ def render_intraday_chart_widget(ticker: str, title_name: str = ""):
         f"昨收平盤 `{y_close:,.2f}`",
         unsafe_allow_html=True
     )
+    # R11.3：分時資料（Yahoo）盤中約延遲 15–20 分鐘：寫出落後多久，避免把延遲價當現價
+    try:
+        _now = datetime.now(TAIPEI_TZ)
+        _hh, _mm = [int(x) for x in str(last_row['TimeStr'])[:5].split(":")]
+        _lag = _now.hour * 60 + _now.minute - (_hh * 60 + _mm)
+        if 9 * 60 <= _now.hour * 60 + _now.minute <= 13 * 60 + 30 and _lag >= 10:
+            st.caption(f"⚠️ 分時圖最後一筆 {last_row['TimeStr']}，比現在落後約 {_lag} 分鐘（外部報價延遲）。"
+                       "現價、五檔與防守判斷請以證交所即時報價為準。")
+    except (ValueError, TypeError, KeyError):
+        pass
 
     min_y = min(low_p, y_close)
     max_y = max(high_p, y_close)
@@ -2528,16 +2626,16 @@ def fetch_futures_analyst_consensus(code: str, df_fut: pd.DataFrame, df_mkt: pd.
 
     if last_fut > ma5 > ma20 and basis > 20:
         rec_label = "🔥 強力多頭控盤 (Strong Bull)"
-        rec_desc = "期顧與大額法人共識偏多，實質正價差領先推進，多方攻勢凌厲"
+        rec_desc = "價格站上 5 日線、5 日線在月線之上，且期貨高於現貨超過 20 點"
     elif last_fut > ma20:
         rec_label = "🟢 偏多震盪格局 (Bullish Hold)"
-        rec_desc = "守穩月線關鍵生命線，均線架構偏多，逢拉回支撐有強力承接買盤"
+        rec_desc = "價格在月線之上"
     elif last_fut < ma20 < ma60 and basis < -40:
         rec_label = "🔴 空方壓制防守 (Bearish)"
-        rec_desc = "期貨逆價差擴大，均線蓋頭下壓，大額避險空單主導盤勢"
+        rec_desc = "價格低於月線、月線低於季線，且期貨低於現貨超過 40 點"
     else:
         rec_label = "🟡 區間箱型拉鋸 (Neutral)"
-        rec_desc = "多空籌碼膠著，均線糾結，短線預期於整數關卡進行區間震盪整理"
+        rec_desc = "未符合上述任一條件，方向不明"
 
     atr = safe_float(df_fut['ATR14'].iloc[-1], default=150.0) if 'ATR14' in df_fut.columns else 150.0
     recent_high = df_fut['High'].tail(20).max()
@@ -2554,7 +2652,8 @@ def fetch_futures_analyst_consensus(code: str, df_fut: pd.DataFrame, df_mkt: pd.
         "target_mean": target_mean,
         "target_high": target_high,
         "target_low": target_low,
-        "opinions": 8
+        "rule_based": True,      # R11.7：這是均線與 ATR 規則，不是期顧或分析師意見，家數不得捏造
+        "opinions": 0
     }
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -2571,6 +2670,16 @@ def fetch_and_calc(ticker: str, period: str = "1y"):
             df.columns = df.columns.get_level_values(0)
 
         from stock_analysis_v117 import checked_daily_frame
+        if ticker.endswith("=X") or ticker.startswith("^"):
+            # R11.4：Yahoo 外匯／指數日線常有個別 K 棒開收超出高低（實測 USDTWD、JPY 整段被拒，外匯頁顯示「檢索中」）。
+            # 外匯與指數只剔除不合理的那幾根，不整段捨棄；個股維持嚴格檢查。
+            _ok = ((df["Low"] > 0) & (df["Low"] <= df[["Open", "Close"]].min(axis=1) * (1 + 1e-6))
+                   & (df[["Open", "Close"]].max(axis=1) <= df["High"] * (1 + 1e-6)))
+            df = df[_ok]
+            if "Volume" in df.columns:
+                df = df.assign(Volume=df["Volume"].fillna(0).clip(lower=0))
+            if len(df) < 15:
+                return None
         df = checked_daily_frame(df)
         if df is None:
             return None
@@ -2636,7 +2745,11 @@ def fetch_and_calc(ticker: str, period: str = "1y"):
         # 與模組 44（十大指標）相同定義，兩處停損距離才對得起來。
         df['ATR14'] = wilder_smooth(tr, 14, start=1)
 
-        return df.copy()
+        df = df.copy()
+        if ticker in ("TSM", "^SOX"):       # 日線缺最近一場時，頁首用這個正規盤收盤價補
+            from stock_analysis_v117 import us_close_meta
+            df.attrs["us_close"] = us_close_meta(obj)
+        return df
     except Exception:
         return None
 
@@ -2656,6 +2769,21 @@ def fetch_fundamentals(ticker: str):
             nav_raw = info.get('navPrice', None)
 
             yield_val = safe_float(yield_raw * 100 if yield_raw is not None else None, default=None)
+            # R11.4：Yahoo 對台股 ETF 的 yield 欄位常失真（實測 00830 顯示 13.1%、00878 11.2%）。
+            # 改以近 12 個月實際配息 ÷ 現價計算；算不出時才用 Yahoo 值，且超過 30% 視為異常、標 ★待核對（None）。
+            try:
+                _px = safe_float(info.get("regularMarketPrice") or info.get("previousClose"), None)
+                _dv = yf.Ticker(ticker).dividends
+                if _px and _dv is not None and len(_dv):
+                    _idx = pd.to_datetime(_dv.index)
+                    _idx = _idx.tz_localize(None) if getattr(_idx, "tz", None) is not None else _idx
+                    _recent = _dv[_idx >= pd.Timestamp.now() - pd.Timedelta(days=365)]
+                    if len(_recent):
+                        yield_val = float(_recent.sum()) / _px * 100.0
+            except Exception:
+                pass
+            if yield_val is not None and not (0 <= yield_val <= 30):
+                yield_val = None
             beta_val = safe_float(beta_raw, default=None)
             nav_val = safe_float(nav_raw, default=None)
 
@@ -2979,6 +3107,14 @@ def fetch_us_live_indicators():
                     })
                 else:
                     pct = (diff / (prev + 1e-9)) * 100.0
+                    if sym.endswith("=F"):
+                        try:
+                            from next_day_forecast import futures_roll_window
+                            if futures_roll_window():
+                                # R11.4：季月換月週，連續月期貨前後兩根分屬不同合約
+                                label = f"{label}（換月週，漲跌含價差★待核對）"
+                        except Exception:
+                            pass
                     data.append({
                         "label": label, "symbol": sym, "unit": unit,
                         "price": cur, "diff": diff, "pct": pct,
@@ -3122,16 +3258,10 @@ def analyze_full_stock(ticker, df_stock, df_market, df_futures, df_tsm, df_sox, 
         except Exception:
             global_score += 8
 
-    rel_alpha_20d = 0.0
-    rel_alpha_60d = 0.0
-    if df_market is not None and len(df_market) >= 21 and len(df_stock) >= 21:
-        stk_20d = (df_stock['Close'].iloc[-1] / (df_stock['Close'].iloc[-21] + 1e-9) - 1.0) * 100.0
-        mkt_20d = (df_market['Close'].iloc[-1] / (df_market['Close'].iloc[-21] + 1e-9) - 1.0) * 100.0
-        rel_alpha_20d = stk_20d - mkt_20d
-    if df_market is not None and len(df_market) >= 61 and len(df_stock) >= 61:
-        stk_60d = (df_stock['Close'].iloc[-1] / (df_stock['Close'].iloc[-61] + 1e-9) - 1.0) * 100.0
-        mkt_60d = (df_market['Close'].iloc[-1] / (df_market['Close'].iloc[-61] + 1e-9) - 1.0) * 100.0
-        rel_alpha_60d = stk_60d - mkt_60d
+    # R13.3：缺大盤資料或日期對不上時為 None（★待核對），不當成 0；美股大盤是標普，不用證交所補
+    from desk_ui.daily_levels import excess_return
+    _official = None if asset_type == "us" else market98.index_daily
+    rel_alpha_20d, rel_alpha_60d = (excess_return(df_stock, df_market, n, _official) for n in (20, 60))
 
     mkt_score = 0
     mkt_reasons = []
@@ -3252,47 +3382,30 @@ def analyze_full_stock(ticker, df_stock, df_market, df_futures, df_tsm, df_sox, 
 FUTURES_MARGIN_SOURCE = "臺灣期貨交易所 (TAIFEX) 基準參數（人工定期校驗）"
 
 # ----------------- Gemini 輕量按鈕觸發・質化操盤劇本模組 -----------------
-GEMINI_DEFAULT_MODEL = "gemini-2.5-flash"
-GEMINI_FALLBACK_MODEL = "gemini-2.0-flash"
-
 def get_gemini_api_key() -> str:
-    """安全取得 Gemini API Key（優先讀取 st.secrets 與環境變數，其次讀取當前 Session）"""
+    """使用者在本次連線填的金鑰優先，其次才是 st.secrets 與環境變數。"""
+    own = str(st.session_state.get("session_gemini_api_key", "")).strip()
+    if own:
+        return own
     try:
         if "GEMINI_API_KEY" in st.secrets and str(st.secrets["GEMINI_API_KEY"]).strip():
             return str(st.secrets["GEMINI_API_KEY"]).strip()
     except Exception:
         pass
-    env_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if env_key:
-        return env_key
-    return str(st.session_state.get("session_gemini_api_key", "")).strip()
+    return os.environ.get("GEMINI_API_KEY", "").strip()
+
 
 @st.cache_data(ttl=86400, show_spinner=False)
 def get_available_gemini_models(api_key: str):
-    """使用安全 Header 向 Google 查詢可用現代模型清單，過濾已淘汰舊版模型"""
-    if not api_key:
-        return []
-    url = "https://generativelanguage.googleapis.com/v1beta/models"
-    headers = {"x-goog-api-key": api_key}
-    try:
-        resp = requests.get(url, headers=headers, timeout=(2.5, 4.0))
-        if resp.status_code == 200:
-            data = resp.json().get("models", [])
-            valid_models = []
-            for item in data:
-                methods = item.get("supportedGenerationMethods", [])
-                if "generateContent" in methods:
-                    name = item.get("name", "").replace("models/", "").strip()
-                    if name and not any(old in name.lower() for old in ["1.5", "1.0", "gemini-pro"]):
-                        valid_models.append(name)
-            flashes = [m for m in valid_models if "flash" in m.lower()]
-            pros = [m for m in valid_models if "pro" in m.lower() and m not in flashes]
-            return flashes + pros
-    except Exception as e:
-        logging.warning(f"ListModels 連線異常: {e}")
-    return [GEMINI_DEFAULT_MODEL, GEMINI_FALLBACK_MODEL]
+    """帳號可用的文字模型；查詢失敗會丟例外，不快取失敗結果。"""
+    return gemini_client.list_models(api_key)
+
 
 @st.cache_data(ttl=1800, show_spinner=False)
+def _gemini_playbook_cached(api_key: str, model_name: str, prompt: str, discovered: tuple):
+    return gemini_client.generate(prompt, api_key, requested=model_name, discovered=discovered, max_tokens=4096, timeout=(3.5, 20.0))
+
+
 def fetch_gemini_qualitative_playbook(
     api_key: str,
     model_name: str,
@@ -3305,94 +3418,55 @@ def fetch_gemini_qualitative_playbook(
     is_breakdown: bool,
     k_type: str,
     gap_pct: float,
-    vix_price: float,
-    vix_pct: float,
-    rel_alpha_20d: float,
+    vix_line: str,
+    vix_ok: bool,
+    rel_alpha_20d: float | None,
     rec_label: str,
     news_titles_tuple: tuple
 ):
     """
-    輕量級 Gemini API 質化劇本解讀（使用 x-goog-api-key 安全 Header + 30分鐘快取隔離）
+    輕量級 Gemini API 質化劇本解讀（成功結果快取 30 分鐘，失敗不快取）
     """
     if not api_key:
         return False, "⚠️ 尚未設定 Gemini API Key。請展開頁面頂部「⚙️ 個人風控本金、當沖折讓與看盤備忘錄」填入金鑰，或於 Streamlit Secrets 設定 `GEMINI_API_KEY`。"
 
-    news_str = "；".join(news_titles_tuple[:3]) if news_titles_tuple else "目前無重大異常外電"
+    from desk_ui.daily_levels import excess_text
+    news_str = "；".join(news_titles_tuple[:3]) if news_titles_tuple else "★待核對（沒有取得外電標題，不代表沒有消息）"
     trend_state = "跌破月線(20MA)空方防守格局" if is_breakdown else "站穩月線(20MA)之上多方控盤格局"
 
     prompt_text = (
         f"你是一位資深機構級量化操盤手與風險控管專家。請針對標的【{ticker_label}】（資產類別：{asset_type}）"
         f"進行「純質化（Qualitative）盤勢氛圍與次日應變劇本解讀」。\n\n"
         f"【嚴格紀律限制】：\n"
-        f"1. 系統的停損價、目標價、當沖保本檔位與可買張數/口數皆已由 Python 確定性演算法精確算出，請勿在文字中自行捏造、重算或篡改任何具體進出場價位與下單張數/口數。\n"
+        f"1. 系統的停損價、目標價與可買張數/口數皆已由 Python 確定性演算法精確算出，請勿在文字中自行捏造、重算或篡改任何具體進出場價位與下單張數/口數。\n"
         f"2. 請專注於「多空發球權定調、指標共振或背離解讀、總經 VIX 避險情緒連動、盤中應變劇本」。\n"
         f"3. 總字數控制在 320 字以內，條列分明、直指要害。\n\n"
         f"【系統已算出之客觀量化狀態】：\n"
         f"- 最新報價：{close_p:,.2f} ｜ 綜合量化總分：{total_score} / 100\n"
         f"- 均線結構：{ma_alignment}（月線 20MA 乖離率：{ma20_diff:+.2f}% ｜ 位階：{trend_state}）\n"
         f"- 開盤型態：{k_type}（跳空幅度：{gap_pct:+.2f}%）\n"
-        f"- 近 20 日相對大盤超額報酬 (Alpha)：{rel_alpha_20d:+.2f}%\n"
-        f"- 法人/期顧共識評等：{rec_label}\n"
-        f"- 全市場 VIX 恐慌指數：{vix_price:.2f}（位於過去 252 日之 {vix_pct:.1f}% 歷史百分位）\n"
+        f"- 近 20 日相對大盤超額報酬 (Alpha)：{excess_text(rel_alpha_20d)}\n"
+        f"- 評等（個股為 Yahoo 共識；期貨為本站均線規則）：{rec_label}\n"
+        f"- 全市場 VIX 恐慌指數：{vix_line}\n"
+        f"{'' if vix_ok else '  （VIX 沒有資料：不得填入、推測或引用任何 VIX 數值與高低判斷；第 3 點請寫明「VIX ★待核對」。）' + chr(10)}"
         f"- 近期焦點外電標題：{news_str}\n\n"
         f"請嚴格依以下三個小標題輸出 Markdown：\n"
         f"1. 🎯 **多空結構與籌碼定調**（判讀技術位階與相對大盤強弱）\n"
-        f"2. ⚡ **盤中實戰應變劇本**（結合開盤型態、均線乖離與 VWAP/ORB 順逆勢應對原則）\n"
-        f"3. 🚨 **VIX 宏觀波動與極限風控提醒**（點出當前最需提防的誘多/誘空或系統性風險）"
+        f"2. ⚡ **盤中實戰應變劇本**（結合開盤型態、均線乖離與防守價紀律；不得建議當沖、放空）\n"
+        f"3. 🚨 **VIX 宏觀波動與極限風控提醒**（點出當前最需提防的系統性風險）"
     )
 
-    discovered = get_available_gemini_models(api_key) if (not model_name or "自動" in str(model_name)) else []
-    clean_req_model = str(model_name).replace("models/", "").strip()
-    if not clean_req_model or "自動" in clean_req_model or any(old in clean_req_model.lower() for old in ["1.5", "1.0", "gemini-pro"]):
-        clean_req_model = discovered[0] if discovered else GEMINI_DEFAULT_MODEL
-
-    candidate_models = list(dict.fromkeys([clean_req_model] + discovered + [GEMINI_DEFAULT_MODEL, GEMINI_FALLBACK_MODEL]))
-
-    headers = {
-        "x-goog-api-key": api_key,
-        "Content-Type": "application/json"
-    }
-    payload = {
-        "contents": [{"parts": [{"text": prompt_text}]}],
-        "generationConfig": {
-            "temperature": 0.25,
-            "maxOutputTokens": 650
-        }
-    }
-
-    last_err = ""
-    for clean_model in candidate_models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
+    discovered = ()
+    if not model_name or "自動" in str(model_name):
         try:
-            resp = requests.post(url, headers=headers, json=payload, timeout=(3.5, 12.0))
-            if resp.status_code == 200:
-                r_json = resp.json()
-                candidates = r_json.get("candidates", [])
-                if candidates:
-                    parts = candidates[0].get("content", {}).get("parts", [])
-                    if parts and "text" in parts[0]:
-                        model_badge = f"*(由 `{clean_model}` 模型即時推演・30分鐘快取保護中)*\n\n"
-                        return True, model_badge + parts[0]["text"].strip()
-                last_err = f"模型 `{clean_model}` 回傳內容為空。"
-            elif resp.status_code in (401, 403):
-                return False, "⚠️ Gemini API Key 無效或未開通權限 (HTTP 401/403)。"
-            elif resp.status_code == 429:
-                return False, "⚠️ Gemini API 呼叫頻率達上限 (HTTP 429 Quota Exceeded)，請稍候幾分鐘再試。"
-            elif resp.status_code == 404:
-                last_err = f"模型 `{clean_model}` 不存在 (HTTP 404)"
-                continue
-            elif resp.status_code >= 500:
-                last_err = f"Google 雲端服務暫時異常 (HTTP {resp.status_code})"
-                continue
-            else:
-                last_err = f"HTTP {resp.status_code}: {resp.text[:140]}"
-        except requests.Timeout:
-            last_err = f"連線 `{clean_model}` 逾時 (Timeout)"
-        except Exception as e:
-            logging.warning(f"Gemini Playbook 連線異常 ({clean_model}): {e}")
-            last_err = f"連線逾時或網路異常 ({str(e)})"
-
-    return False, f"⚠️ Gemini AI 暫時無法回應（{last_err}）。系統量化指標與下單風控計算機均維持正常運作。"
+            discovered = tuple(get_available_gemini_models(api_key))
+        except gemini_client.GeminiError:
+            pass   # 查不到清單就用預設模型
+    try:
+        used, text = _gemini_playbook_cached(api_key, str(model_name or ""), prompt_text, discovered)
+    except gemini_client.GeminiError as exc:
+        return False, f"⚠️ Gemini AI 暫時無法回應（{exc}）。系統量化指標與風控計算均維持正常運作。"
+    return True, f"*(由 `{used}` 產出・30 分鐘內重複使用同一結果)*\n\n{text}"
 
 FUTURES_MARGIN_UPDATED_AT = "2026-11-01"  # 基準日：請以期交所最新公告為準
 
@@ -3651,10 +3725,11 @@ def render_institutional_research_panel(res, ticker_raw, mode_type="tw"):
             mr_c3.metric("Beta 波動風險", f"{mkt['beta']:.2f}" if mkt['beta'] is not None else "未揭露")
 
             mr_c4, mr_c5 = st.columns(2)
-            mr_c4.metric("近 20 日相對大盤超額報酬 (Alpha)", f"{res.get('rel_alpha_20d', 0.0):+.2f}%",
-                         "強於大盤" if res.get('rel_alpha_20d', 0.0) > 0 else "弱於大盤")
-            mr_c5.metric("近 60 日相對大盤超額報酬 (Alpha)", f"{res.get('rel_alpha_60d', 0.0):+.2f}%",
-                         "波段領頭羊" if res.get('rel_alpha_60d', 0.0) > 0 else "波段落後大盤")
+            _a20, _a60 = res.get('rel_alpha_20d'), res.get('rel_alpha_60d')
+            mr_c4.metric("近 20 日相對大盤超額報酬 (Alpha)", _excess_text(_a20),
+                         None if _a20 is None else "強於大盤" if _a20 > 0 else "弱於大盤")
+            mr_c5.metric("近 60 日相對大盤超額報酬 (Alpha)", _excess_text(_a60),
+                         None if _a60 is None else "波段領頭羊" if _a60 > 0 else "波段落後大盤")
 
             pos_52w_str = "未揭露"
             if mkt['high_52w'] and mkt['low_52w'] and (mkt['high_52w'] - mkt['low_52w']) > 0:
@@ -3679,7 +3754,7 @@ def render_institutional_research_panel(res, ticker_raw, mode_type="tw"):
             report_md = f"""# 🏛️ 【{disp_name}】機構級四維度深度研究報告
 - **報告生成時間**：{datetime.now(TAIPEI_TZ).strftime('%Y-%m-%d %H:%M')}
 - **當前最新報價**：{res['close']:.2f} {curr_sym} ｜ **量化綜合總分**：{res['total_score']} / 100
-- **建議波段停損價**：{res['stop_loss']:.2f} {curr_sym} ｜ **波段目標價**：{res['target_60d']:.2f} {curr_sym}
+- **建議波段停損價**：{f"{res['stop_loss']:.2f} {curr_sym}" if res.get('stop_loss') else '★待核對'} ｜ **波段目標價**：{res['target_60d']:.2f} {curr_sym}
 
 ---
 ## 1. 📊 Financial Analysis（財務分析）
@@ -3697,7 +3772,7 @@ def render_institutional_research_panel(res, ticker_raw, mode_type="tw"):
 
 ## 4. 🌐 Market Researcher（市場與籌碼研究）
 - **產業板塊**：{mkt['sector']} / {mkt['industry']} ｜ **總市值**：{format_large_money(mkt['mkt_cap'], curr_code)}
-- **機構籌碼與相對強度**：外資/機構持股 `{f"{mkt['inst_held']:.1f}%" if mkt['inst_held'] is not None else "N/A"}` ｜ 近20日相對大盤 Alpha `{res.get('rel_alpha_20d', 0.0):+.2f}%` ｜ 近60日相對大盤 Alpha `{res.get('rel_alpha_60d', 0.0):+.2f}%`
+- **機構籌碼與相對強度**：外資/機構持股 `{f"{mkt['inst_held']:.1f}%" if mkt['inst_held'] is not None else "N/A"}` ｜ 近20日相對大盤 Alpha `{_excess_text(res.get('rel_alpha_20d'))}` ｜ 近60日相對大盤 Alpha `{_excess_text(res.get('rel_alpha_60d'))}`
 - **技術均線結構**：{res['ma_alignment']}
 """
             st.code(report_md, language="markdown")
@@ -3711,7 +3786,95 @@ def render_institutional_research_panel(res, ticker_raw, mode_type="tw"):
             )
 
 # ================= 模組共用渲染器 =================
+def sanitize_analyst_targets(an_data, close):
+    """R11.3：分析師目標價合理性檢查。Yahoo 共識不提供券商與報告日期；
+    若目標均價與現價差距過大（> +80% 或 < -45%），或上緣超過現價 2.5 倍，
+    多半是未調整除權、減資或過時資料：不顯示數字，改標 ★待核對。"""
+    an = dict(an_data or {})
+    c = safe_float(close)
+    tm, th = safe_float(an.get("target_mean")), safe_float(an.get("target_high"))
+    if c > 0 and tm > 0 and (tm / c > 1.8 or tm / c < 0.55 or (th > 0 and th / c > 2.5)):
+        an["target_flag"] = (f"★待核對：分析師目標價 {tm:,.1f}（上緣 {th:,.1f}）與現價 {c:,.2f} 差距過大，"
+                             "來源未揭露券商與報告日期，疑似未調整除權／減資或過時資料，本站不採用。")
+        an["target_mean"] = an["target_high"] = an["target_low"] = 0.0
+    return an
+
+
+def _main_verdict(res, df_asset, mode_type):
+    """R11.3：診斷頁與個股頁共用主結論與主防守價（desk_ui.verdict）。期貨不適用。"""
+    if mode_type == "futures":
+        return res, None
+    res = dict(res, analyst_data=sanitize_analyst_targets(res.get("analyst_data") or {}, res.get("close")))
+    try:
+        from desk_ui import entry as _entry, verdict as _verdict
+        v = _verdict.unify(_entry.analyze(_verdict.frame_from_ohlc(df_asset)), res.get("close"))
+    except Exception:
+        v = None
+    # 沒有主防守價時 stop_loss 為 None（畫面標 ★待核對），不用 2×ATR 試算值頂替
+    return dict(res, model_stop=res.get("stop_loss"), stop_loss=(v or {}).get("stop"), stop_capped=False), v
+
+
+def scan_badge(tone, score, labels):
+    """掃描頁燈號：主結論不是「符合」時最多給黃燈；不新增或待核對給紅燈。"""
+    good, mid, low = labels
+    if tone in ("bad", "na") or score < 60:
+        return low
+    return good if tone == "ok" and score >= 75 else mid
+
+
+def tw_diagnosis_gate(ticker, df_asset=None, today=None):
+    """台股診斷前的標的檢查，回傳要顯示的原因；可以診斷時回傳空字串。
+
+    已下市與可轉債不診斷；日線缺漏太多交易日（停牌或來源中斷）時也不拿舊 K 線給買賣點。"""
+    from desk_ui import policy as _policy
+    text = _policy.no_diagnosis_text(ticker)
+    if text or df_asset is None or df_asset.empty:
+        return text
+    from stock_analysis_v117 import is_date_stale
+    last = df_asset.index[-1]
+    last = (last.tz_convert(TAIPEI_TZ) if getattr(last, "tzinfo", None) is not None else last).strftime("%Y-%m-%d")
+    stale, _ = is_date_stale(last, today=today)
+    if stale:
+        return (f"★待核對：{_policy.bare(ticker)} 的日線停在 {last}，可能停牌或行情來源中斷。"
+                "資料恢復前暫停判讀，不顯示買賣點、防守價與部位試算。")
+    return ""
+
+
 def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallback_warning=None, ticker_raw=None, is_spot_fallback=False):
+    res, main_v = _main_verdict(res, df_asset, mode_type)
+    if mode_type != "futures":
+        from desk_ui import verdict as _verdict
+        _code = str(ticker_raw or "").split(".")[0]
+        _dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+        _name = re.sub(r"\s*[（(]\s*" + re.escape(_code) + r"\s*[)）]\s*", "", get_stock_display_label(ticker_raw, is_fav=False)) if ticker_raw else _code
+        st.markdown(_verdict.banner_html(main_v, _name or _code, _code, dark=_dark), unsafe_allow_html=True)
+        if (res.get("analyst_data") or {}).get("target_flag"):
+            st.warning(res["analyst_data"]["target_flag"])
+        if res.get("model_stop"):
+            st.caption(f"本頁的 2×ATR 模型停損 {safe_float(res['model_stop']):.2f} 只用來對照波動，不是停損；"
+                       + (f"停損、風險與可買張數一律以主防守價 {res['stop_loss']:.2f} 計算（與個股頁相同）。" if res.get("stop_loss")
+                          else "目前沒有低於現價的主防守價（★待核對），停損、風險與可買張數暫停計算。"))
+        # R11.5／R11.7：當日目標價與回檔（台股與 ETF；美股無漲跌停與台股升降單位，不套用）
+        if mode_type in ("tw", "etf") and df_asset is not None:
+            try:
+                from desk_ui import daily_levels as _dl, policy as _policy
+                _now = datetime.now(TAIPEI_TZ)
+                _dl_res = _dl.compute(df_asset, now=_now, live_price=res.get("close"),
+                                      is_etf=(mode_type == "etf" or _code.startswith("00")),
+                                      limit=_policy.price_limit(_code),
+                                      prev_ref=_dl.reference_price(fetch_twse_realtime(ticker_raw), _now))
+                st.markdown(_dl.strip_html(_dl_res, dark=_dark), unsafe_allow_html=True)
+                with st.expander("📏 每日目標價與回檔數據（命中率與近 10 日）", expanded=False):
+                    st.markdown(_dl.html(_dl_res, dark=_dark, main_stop=(main_v or {}).get("stop")),
+                                unsafe_allow_html=True)
+            except Exception:
+                st.caption("當日目標價與回檔：★待核對（日線格式無法解析）")
+        # R12.6：28 種選股法命中（收盤資料，不影響主結論與主防守價）
+        if mode_type == "tw":
+            from desk_ui import screens28 as _s28
+            _s28_pack, _ = _s28.ready(timeout=6)
+            if _s28_pack:
+                st.markdown(_s28.stock_html(_s28_pack, ticker_raw, datetime.now(TAIPEI_TZ), dark=_dark), unsafe_allow_html=True)
     has_ma20_flag = res.get('ma_status', {}).get('has_ma20', True)
     is_downtrend = bool(has_ma20_flag and (res.get('is_breakdown', False) or (res['close'] < res['ma_status']['ma20_val'])))
     close = safe_float(res.get('close', 0.0))
@@ -3724,6 +3887,9 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
     else:
         risk_unit = max(close * 0.015, 1.0)
     target_1 = (close + (1.5 * risk_unit)) if (not is_downtrend and not is_spot_fallback) else None
+    no_stop = mode_type != "futures" and not (0 < raw_stop < close)   # 沒有主防守價就不試算風險與張數
+    if no_stop:
+        target_1 = None
     an_data = res['analyst_data']
     stable_key_suffix = f"{mode_type}_{ticker_raw or 'default'}"
 
@@ -3737,6 +3903,8 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
     else:
         currency_sym = "元"
         unit_name = "張 (Lots)"
+
+    stop_txt = "★待核對" if no_stop else f"{raw_stop:.2f} {currency_sym}"
 
     if fallback_warning:
         st.info(fallback_warning)
@@ -3767,9 +3935,14 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
     c2.metric("最新點位/現價", f"{close:.2f} {currency_sym}")
 
     c3, c4 = st.columns(2)
-    c3.metric("建議防守價 (停損)", f"{res['stop_loss']:.2f} {currency_sym}")
     risk_pct = (risk_unit / close * 100.0) if close > 0 else 0.0
-    c4.metric("最大預期風險", f"{risk_pct:.2f}%")
+    if is_spot_fallback:
+        # R11.4：現貨參考模式已停用停損試算，這裡不再顯示由現貨算出的期貨停損數字
+        c3.metric("建議防守價 (停損)", "停用")
+        c4.metric("最大預期風險", "停用")
+    else:
+        c3.metric("建議防守價 (停損)", f"{stop_txt}")
+        c4.metric("最大預期風險", "★待核對" if no_stop else f"{risk_pct:.2f}%")
     if res.get("stop_capped"):
         atr_gap = (close - safe_float(res.get("atr_stop"))) / close * 100.0 if close > 0 else 0.0
         st.caption(
@@ -3846,27 +4019,22 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             )
             st.markdown(depth_board_html, unsafe_allow_html=True)
 
-    # ★★★ 當沖實戰決策室 (台股專屬) ★★★
+    # R11.7：分時結構參考（本站不建議當沖，已移除平倉指令與相關話術）
     if mode_type == "tw":
-        with st.expander("⚡ 【當沖實戰決策室 (VWAP生命線・ORB突破・CDP五關卡・保本跳動計算)】", expanded=True):
+        with st.expander("📐 分時結構參考（VWAP・開盤 15 分區間・CDP）", expanded=False):
             df_intra, _ = fetch_intraday_series(ticker_raw or "2330.TW")
             cdp_info = calc_cdp_levels(df_asset)
             orb_info = calc_orb_levels(df_intra)
 
-            now_t = datetime.now(TAIPEI_TZ)
-            now_time_str = now_t.strftime("%H:%M:%S")
-
-            if "13:20:00" <= now_time_str <= "13:35:00":
-                st.error("🚨 **【當沖強制平倉警報】目前已過 13:20！請立即市價清倉出清，嚴防盤後無法成交被迫留倉借券！**")
-            elif "13:00:00" <= now_time_str < "13:20:00":
-                st.warning("⚠️ **【尾盤平倉提醒】目前時間已過 13:00，請著手分批獲利了結或停損，準備結束當沖部位。**")
+            st.caption("只用來看當天價格在均價線與區間的哪個位置。本站不建議當沖；"
+                       "CDP 與上方的當日目標價是兩種不同算法，數字會略有差異，進出場以主結論與主防守價為準。")
 
             if orb_info:
                 vwap_val = orb_info["curr_vwap"]
                 vwap_diff = ((close - vwap_val) / (vwap_val + 1e-9)) * 100.0
                 st.markdown(f"""
                 <div class="daytrade-card">
-                    <b>🎯 當沖主力攻防信號：</b><br>
+                    <b>🎯 分時結構：</b><br>
                     • <b>型態診斷</b>：{orb_info['status_label']}<br>
                     • <b>開盤 15 分 K 區間</b>：高點 <b class="tw-up">{orb_info['orb_high']:.2f}</b> ｜ 低點 <b class="tw-down">{orb_info['orb_low']:.2f}</b><br>
                     • <b>VWAP 均價線</b>：<b>{vwap_val:.2f}</b>（現價乖離：<span class="{('tw-up' if vwap_diff > 0 else 'tw-down')}">{vwap_diff:+.2f}%</span>）
@@ -3874,7 +4042,7 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
                 """, unsafe_allow_html=True)
 
             if cdp_info:
-                st.markdown("##### 📏 今日 CDP 逆勢五大關鍵價（Price Ladder 階梯看板）")
+                st.markdown("##### 📏 今日 CDP 五個參考價")
                 st.markdown(f"""
                 <div style="background: rgba(128, 128, 128, 0.05); border: 1px solid rgba(128, 128, 128, 0.2); border-radius: 10px; padding: 0.6rem 0.8rem; margin-bottom: 0.6rem; font-size: 0.92rem;">
                     <div style="display:flex; justify-content:space-between; align-items:center; padding: 0.25rem 0; border-bottom: 1px dashed rgba(128,128,128,0.2);">
@@ -3900,10 +4068,10 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
                 </div>
                 """, unsafe_allow_html=True)
 
-            st.markdown("##### 🧮 現股當沖損益與保本跳動檔位計算機")
+            st.markdown("##### 🧮 買賣成本試算（同日買賣稅率；本站不建議當沖）")
             calc_c1, calc_c2 = st.columns(2)
             with calc_c1:
-                dt_shares_lot = st.number_input("當沖張數 (Lots)", min_value=1, max_value=500, value=1, step=1, key=f"dt_lots_{stable_key_suffix}")
+                dt_shares_lot = st.number_input("試算張數", min_value=1, max_value=500, value=1, step=1, key=f"dt_lots_{stable_key_suffix}")
             with calc_c2:
                 saved_disc = float(user_memory.get("daytrade_fee_discount", 0.28))
                 dt_discount = st.number_input("手續費折讓係數", min_value=0.10, max_value=1.00, value=saved_disc, step=0.01, key=f"dt_disc_{stable_key_suffix}")
@@ -3922,14 +4090,20 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             net_sign = "+" if net_profit_1tick > 0 else ""
             grid_r2_c2.metric("跳 1 檔淨盈虧", f"{net_sign}{int(net_profit_1tick):,} 元", "實質獲利" if net_profit_1tick > 0 else "未打平稅費")
 
-            st.caption(f"📌 **實戰提醒**：目前股價為 `{close:.2f}` 元，跳動單位為 `{tick_sz:.2f}` 元。當沖進場後只要朝方向跳動 **{needed_ticks} 檔** 即保本，後續每多跳動 1 檔可實收 **{int(total_1tick_profit):,} 元**。")
+            st.caption(f"📌 **成本說明**：目前股價為 `{close:.2f}` 元，跳動單位為 `{tick_sz:.2f}` 元。股價要上漲 **{needed_ticks} 檔** 才夠付買賣稅費。這是成本試算，不是進場建議。")
 
     if mode_type in ("tw", "us"):
         render_institutional_research_panel(res, ticker_raw, mode_type=mode_type)
 
-    guide_title = "🎯 【權威期顧分析師共識 ＆ 精確期貨下單卡】" if mode_type == "futures" else "🎯 【權威分析師共識 ＆ 精確下單指引】"
+    guide_title = "🎯 【均線規則判讀 ＆ 期貨下單卡】" if mode_type == "futures" else "🎯 【權威分析師共識 ＆ 精確下單指引】"
     with st.expander(guide_title, expanded=True):
-        if an_data.get("has_data"):
+        if an_data.get("rule_based"):
+            st.markdown(f"**均線規則判讀：** `{an_data['rec_label']}`")
+            st.caption(f"📌 {an_data['rec_desc']}")
+            st.caption(f"📊 波動參考區間：**{an_data['target_low']:.1f}** ～ **{an_data['target_high']:.1f} {currency_sym}**"
+                       "（近 20 日高低點與 2×ATR 取較寬者）")
+            st.caption("📎 以上由本站均線、價差與 ATR 規則推算，不是期顧、法人或分析師意見；目前沒有接入期貨分析師報告來源。")
+        elif an_data.get("has_data"):
             st.markdown(f"**機構綜合多空評等：** `{an_data['rec_label']}`")
             st.caption(f"📌 {an_data['rec_desc']}（共計 **{an_data['opinions']} 家** 機構追蹤）")
 
@@ -3955,13 +4129,20 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             st.warning("⏳ **【MA20 指標暖機中・阻斷買進建議】**：歷史樣本未滿 20 個交易日，月線生命線尚未建立。系統已自動阻斷進場點位與買進建議，請維持空手觀察（建議部位：0）。")
         elif is_spot_fallback:
             st.error("🚨 **【現貨參考模式・停用期貨下單建議】**：外部行情庫暫無此期貨即時撮合數據，目前點位走勢引自加權指數現貨。為防範實盤風控風險，**已停用本卡片之期貨下單點位、停損停利試算與建議口數**！請俟取得真實期貨撮合後再行下單。")
+        elif main_v is not None and main_v.get("tone") in ("bad", "warn") and not is_downtrend:
+            # R11.4：主結論不是「符合」時不給進場區間，避免同頁一邊「不新增」一邊「分批布局」
+            st.warning(f"⏸️ **主結論：{main_v['title']}**　{main_v['reason']}"
+                       f"　本卡暫不提供進場區間；持有者依主防守價 `{stop_txt}` 控管。")
         elif is_downtrend:
-            st.error(f"🚫 **當前禁止做多**：現價（{close:.2f} {currency_sym}）已跌破月線生命線（{res['ma_status']['ma20_val']:.2f} {currency_sym}），空方控盤，順勢交易者嚴禁逆勢摸底！若持有部位，建議退場防守價設為 `{res['stop_loss']:.2f} {currency_sym}`。")
+            _ma20v = safe_float(res['ma_status']['ma20_val'])
+            st.error(f"🚫 **月線之下不新增部位**：現價 {close:.2f} {currency_sym} 低於月線 {_ma20v:.2f} {currency_sym}（差 {_ma20v - close:.2f} {currency_sym}，{(close / _ma20v - 1) * 100 if _ma20v else 0:+.2f}%）。差距再小也依同一規則，站回月線後再評估。持有者依主防守價 `{stop_txt}` 控管。")
+        elif no_stop:
+            st.warning("⏸️ **沒有主防守價（★待核對）**：日線不足，或現價已在近 20 日低點之下。沒有防守價就不給進場區間與目標價。")
         else:
             t1_str = f"{target_1:.2f}" if target_1 is not None else "--"
             st.markdown(f"""
             1. **建議進場區間**：**`{close:.2f} {currency_sym}`**（回測 5MA 不破分批布局）。
-            2. **波段防守點位**：**`{res['stop_loss']:.2f} {currency_sym}`**（跌破點位立即退場，絕不凹單）。
+            2. **波段防守點位**：**`{stop_txt}`**（跌破點位立即退場，絕不凹單）。
             3. **第一獲利目標**：**`{t1_str} {currency_sym}`**（達成 1.5R 盈虧比，平倉 1/2 入袋並上移防守至成本）。
             4. **波段獲利目標**：**`{res['target_60d']:.2f} {currency_sym}`**（近 60 日高點；已在高點之上時以 2.5×ATR 推算，不採用分析師目標價）。
             """)
@@ -3970,11 +4151,19 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         if not has_ma20_flag:
             st.warning("### ⏳ 觀察（MA20 暖機未滿 20 筆）：均線資料累積中，阻斷買進建議，部位維持 0")
             st.write("- 由於歷史 K 線樣本尚未達 20 筆，月線（20MA）生命線無法精確計算，為避免訊號失真，請先觀望待資料充足。")
+        elif is_spot_fallback:
+            st.info("### ⚪ 現貨參考模式：不提供期貨結論\n目前點位取自加權指數現貨，沒有真實期貨報價，暫停多空結論與防守價。")
         elif is_downtrend:
             st.error(f"### 🔴 空方架構：現價（{close:.2f} {currency_sym}）跌破月線生命線（{res['ma_status']['ma20_val']:.2f} {currency_sym}），嚴禁追價摸底！")
-            st.write(f"- 當前價位位於月線（20MA）之下，短中期均線蓋頭下壓，等待止跌築底翻揚再行介入。建議防守價位：**{res['stop_loss']:.2f} {currency_sym}**。")
+            st.write(f"- 當前價位位於月線（20MA）之下，短中期均線蓋頭下壓，等待止跌築底翻揚再行介入。建議防守價位：**{stop_txt}**。")
+        elif main_v is not None and main_v.get("tone") in ("bad", "warn"):
+            st.warning(f"### 🟡 以主結論為準：{main_v['title']}")
+            st.write(f"- {main_v['reason']}")
+            st.write(f"- 綜合決策總分 {res['total_score']} 分只描述指標強弱；能否新增部位以主結論為準，持有者依主防守價 **{stop_txt}** 控管。")
+        elif no_stop:
+            st.warning("### ⏸️ 沒有主防守價（★待核對）：不新增部位")
         elif res['total_score'] >= 75:
-            st.success(f"### 🟢 積極偏多：技術量價動能同步翻多，適合進場 (防守: {res['stop_loss']:.2f} {currency_sym})")
+            st.success(f"### 🟢 積極偏多：技術量價動能同步翻多，適合進場 (防守: {stop_txt})")
         elif 60 <= res['total_score'] < 75:
             st.warning("### 🟡 穩健觀察：指標整理或分歧，僅限輕倉試單")
         else:
@@ -3986,13 +4175,13 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         st.caption("⚡ **零記憶體負擔・不干預確定性算術**：點擊下方按鈕後才呼叫雲端模型，針對當前技術位階、VIX 恐慌分位與外電進行質化劇本推演（內建 30 分鐘快取保護，不重複消耗 API 額度）。")
         ai_cache_key = f"ai_playbook_res_{stable_key_suffix}"
         if st.button("🚀 呼叫 Gemini 生成即時多空應變劇本", type="primary", use_container_width=True, key=f"btn_gemini_{stable_key_suffix}"):
-            with st.spinner("連線 Gemini AI 進行跨維度質化劇本推演中..."):
+            with st.spinner("連線 Gemini AI 進行跨維度質化劇本推演中…"):
                 vix_d = fetch_vix_percentile()
-                vix_p_val = safe_float(vix_d.get("vix_price"), 18.0) if vix_d.get("has_data") else 18.0
-                vix_pct_val = safe_float(vix_d.get("vix_pct"), 50.0) if vix_d.get("has_data") else 50.0
+                from desk_ui.us_market import vix_text as _vix_text
+                vix_line, vix_ok = _vix_text(vix_d, datetime.now(timezone.utc))
                 n_items = fetch_stock_news(ticker_raw) if (ticker_raw and mode_type != "futures") else []
                 n_titles = tuple( item["title"] for item in n_items[:3] ) if n_items else ()
-                sel_model = str(st.session_state.get("gemini_model_choice", GEMINI_DEFAULT_MODEL))
+                sel_model = str(st.session_state.get("gemini_model_choice", ""))
                 ok_flag, ai_text = fetch_gemini_qualitative_playbook(
                     api_key=get_gemini_api_key(),
                     model_name=sel_model,
@@ -4005,12 +4194,14 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
                     is_breakdown=bool(is_downtrend),
                     k_type=str(res.get("k_type", "")),
                     gap_pct=safe_float(res.get("gap_pct", 0.0)),
-                    vix_price=vix_p_val,
-                    vix_pct=vix_pct_val,
-                    rel_alpha_20d=safe_float(res.get("rel_alpha_20d", 0.0)),
+                    vix_line=vix_line,
+                    vix_ok=vix_ok,
+                    rel_alpha_20d=res.get("rel_alpha_20d"),
                     rec_label=str(an_data.get("rec_label", "中立")),
                     news_titles_tuple=n_titles
                 )
+                if ok_flag:
+                    ai_text += f"\n\n本次採用的 VIX：{vix_line}"
                 st.session_state[ai_cache_key] = (ok_flag, ai_text)
 
         if ai_cache_key in st.session_state:
@@ -4040,7 +4231,7 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         ticker_raw=str(ticker_raw or "MARKET"),
         mode_type=mode_type,
         api_key=get_gemini_api_key(),
-        model_name=str(st.session_state.get("gemini_model_choice", GEMINI_DEFAULT_MODEL)),
+        model_name=str(st.session_state.get("gemini_model_choice", "")),
         vix_info=_vix_snap,
         news_items=_news_snap,
     )
@@ -4097,7 +4288,8 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         # 9. 綜合評分門檻
         chk_score = bool(res.get('total_score', 0) >= 70)
         # 10. 相對大盤強度
-        chk_alpha = bool(res.get('rel_alpha_20d', 0.0) >= 0.0)
+        alpha_v = res.get('rel_alpha_20d')
+        chk_alpha = alpha_v is not None and alpha_v >= 0.0
         
         rsi_disp_note = f"{rsi_v:.1f}" if rsi_v is not None else "N/A 暖機不足"
         atr_disp_note = f"{(atr_v / c_val * 100):.2f}%" if (atr_v is not None and c_val > 0) else "N/A 暖機不足"
@@ -4112,14 +4304,16 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             ("7. 實體 K 棒開低走高或收紅 (Close >= Open)", chk_k, True, "+5分"),
             (f"8. 波動率 ATR14 風控適度 <4% (當前: {atr_disp_note})", chk_atr, has_atr, "+5分"),
             ("9. 總合量化決策評分達標 (Score >= 70分)", chk_score, True, "+15分"),
-            ("10. 近 20 日相對大盤超額報酬 (Alpha >= 0%)", chk_alpha, len(df_asset) >= 21, "+10分"),
+            (f"10. 近 20 日相對大盤超額報酬 (Alpha >= 0%，當前: {_excess_text(alpha_v)})", chk_alpha, alpha_v is not None, "+10分"),
         ]
         
-        passed_count = sum(1 for _, passed, _, _ in check_items if passed)
-        st.markdown(f"**💡 檢核通過項目：`{passed_count} / 10 項`**（綜合評分：`{res.get('total_score', 0)} 分`）")
+        ready_items = [x for x in check_items if x[2]]          # 缺資料的項目不算通過，也不算未通過
+        passed_count = sum(1 for x in ready_items if x[1])
+        pending_note = f"，另有 {len(check_items) - len(ready_items)} 項缺資料不計" if len(ready_items) < len(check_items) else ""
+        st.markdown(f"**💡 檢核通過項目：`{passed_count} / {len(ready_items)} 項`**{pending_note}（綜合評分：`{res.get('total_score', 0)} 分`）")
         
         for desc, passed, is_ready, score_val in check_items:
-            icon = "🟢 符合" if passed else ("⏳ 資料暖機中(N/A)" if not is_ready else "⚪ 未符")
+            icon = "★待核對（缺資料，不計）" if not is_ready else "🟢 符合" if passed else "⚪ 未符"
             st.markdown(f"- `{icon}` **{desc}**（權重：{score_val}）")
 
     with st.expander("⚡ 【開盤即時撮合動態】", expanded=False):
@@ -4180,11 +4374,13 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         elif is_spot_fallback:
             st.info("⚪ 目前處於現貨參考模式，請俟取得真實期貨合約撮合點位後再行規劃進出場目標。")
         elif is_downtrend:
-            st.warning(f"🚫 空方弱勢架構：現價已跌破月線（20MA），系統暫停提供多單目標，嚴禁逆勢摸底做多！持有部位請嚴格以防守點位 **`{res['stop_loss']:.2f}` {currency_sym}** 退場止血。")
+            st.warning(f"🚫 空方弱勢架構：現價已跌破月線（20MA），系統暫停提供多單目標，嚴禁逆勢摸底做多！持有部位請嚴格以防守點位 **`{stop_txt}`** 退場止血。")
+        elif no_stop:
+            st.info("★待核對：目前沒有主防守價，暫不提供分階出場價位。")
         else:
             t1_val_str = f"{target_1:.2f}" if target_1 is not None else "--"
             st.markdown(f"""
-            - **初始防守停損**：跌破 **`{res['stop_loss']:.2f}` {currency_sym}** 嚴格離場，絕不凹單。
+            - **初始防守停損**：跌破 **`{stop_txt}`** 嚴格離場，絕不凹單。
             - **第一階段目標（減碼 1/2）**：達 **`{t1_val_str}` {currency_sym}**（1.5R 盈虧比），平倉半數部位入袋並上移防守至成本價（鎖定保本）。
             - **第二階段目標（波段收割）**：達 **`{res['target_60d']:.2f}` {currency_sym}** 分批落袋。
             - **移動停利（Trailing Stop）**：其餘部位收盤跌破 5 日線全數獲利了結。
@@ -4205,7 +4401,7 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
                 default_cap = int(user_memory.get("capital_tw", 1000000))
                 cap_step = 100000
                 cap_label = "總操作資金 (NTD)"
-            total_capital = st.number_input(cap_label, value=default_cap, step=cap_step, key=f"calc_cap_{stable_key_suffix}")
+            total_capital = st.number_input(cap_label, value=default_cap, step=cap_step, min_value=0, key=f"calc_cap_{stable_key_suffix}")
         with col_risk:
             default_r = float(user_memory.get("risk_pct", 1.0))
             risk_tolerance = st.slider("單筆最大承受損失比率 (%)", min_value=0.5, max_value=5.0, value=min(max(default_r, 0.5), 5.0), step=0.1, key=f"calc_risk_{stable_key_suffix}")
@@ -4243,6 +4439,8 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             b4.metric("預期盈虧比 (R/R)", "--")
         elif is_spot_fallback:
             st.warning("⚪ **現貨參考模式**：由於未能取得真實期貨合約撮合報價，已停用自動可下口數試算與保證金槓桿建議。")
+        elif no_stop:
+            st.warning(f"⏸️ **沒有主防守價（★待核對）**：無法計算每{unit_name}的停損金額，建議進場數量為 **0 {unit_name}**。")
         elif is_downtrend:
             st.warning(f"⚠️ **空方弱勢警示**：目前處於跌破月線格局，系統建議進場數量為 **0 {unit_name}**（觀望為宜）。若依個人風控上限計算，最多承受規模為 **{suggested_pos} {unit_name}**。")
             b1, b2 = st.columns(2)
@@ -4252,9 +4450,16 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             b3.metric("多方目標獲利區", "--")
             b4.metric("多方預期風報比", "--")
         else:
+            if main_v is not None and main_v.get("tone") in ("bad", "warn"):
+                st.caption(f"主結論為「{main_v['title']}」：以下只是部位大小的風控試算，不代表現在可以進場。")
             b1, b2 = st.columns(2)
             b1.metric("單筆最大容許虧損", f"{int(max_risk_dollar):,} 元" if mode_type != "us" else f"{int(max_risk_dollar):,} USD")
             b2.metric("建議最大進場數量", f"{suggested_pos} {unit_name}", help="同時受限於風險停損額與保證金/現金購買力")
+            if mode_type == "tw" and suggested_pos == 0 and risk_unit > 0 and close > 0:
+                # R11.4：一張的停損金額超過單筆可承受虧損時，改算零股股數（本站限現股零股 ROD 限價）
+                odd = int(min(max_risk_dollar // risk_unit, total_capital // close))
+                st.caption(f"一張的停損金額 {risk_unit * 1000:,.0f} 元超過單筆可承受虧損 {max_risk_dollar:,.0f} 元，"
+                           f"改用零股：最多約 {odd:,} 股（停損 {risk_unit:,.2f} 元／股）。")
             b3, b4 = st.columns(2)
             b3.metric("目標獲利區", f"{res['target_60d']:.1f} {currency_sym}")
             b4.metric("預期盈虧比 (R/R)", f"{rr_ratio:.2f} : 1")
@@ -4352,9 +4557,11 @@ else:
     _first_market = market98.snapshot(st.session_state)
 df_market = bench_dict.get("^TWII")
 df_futures_bench = bench_dict.get("WTX=F")
-df_tsm = bench_dict.get("TSM")
-df_sox = bench_dict.get("^SOX")
-df_spx = bench_dict.get("^GSPC")
+# 標示為「日線」的美股資料只用已收盤的交易日；美股盤中的未完成 K 棒不算
+from stock_analysis_v117 import completed_us_frame, fill_us_close
+df_tsm, df_sox, df_spx = (completed_us_frame(bench_dict.get(s)) for s in ("TSM", "^SOX", "^GSPC"))
+# R12.7：Yahoo 當天日線是空值時，補同一來源的正規盤收盤價（只補收盤）
+df_tsm, df_sox = (fill_us_close(d, getattr(bench_dict.get(s), "attrs", {}).get("us_close")) for d, s in ((df_tsm, "TSM"), (df_sox, "^SOX")))
 if _first_market["fx"]:
     _f = _first_market["fx"]
     global_forex.update(twd_rate=_f["price"], source=market98.view_meta(_f),
@@ -4523,35 +4730,35 @@ if "深空曜石" in curr_ui_theme:
     st.markdown("""
     <style>
         html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
-            background-color: #060913 !important;
-            color: #F1F5F9 !important;
+            background-color: #0E1217 !important;
+            color: #F0F3F6 !important;
         }
         [data-testid="stHeader"] {
-            background-color: rgba(6, 9, 19, 0.88) !important;
+            background-color: rgba(14, 18, 23, 0.90) !important;
         }
-        h1, h2, h3, p, li, label, .stCaption { color: #F1F5F9; }
+        h1, h2, h3, p, li, label, .stCaption { color: #F0F3F6; }
         .v113-topbar {
-            background: linear-gradient(135deg, rgba(15, 23, 42, 0.94), rgba(11, 17, 32, 0.9)) !important;
-            border-color: rgba(56, 189, 248, 0.28) !important;
+            background: #151B23 !important;
+            border-color: #252F3D !important;
         }
-        .v113-brand-title { color: #F8FAFC !important; }
-        .v113-ver-pill { color: #38BDF8 !important; background: rgba(56, 189, 248, 0.16) !important; border-color: rgba(56, 189, 248, 0.42) !important; }
-        .v113-live-tag { color: #94A3B8 !important; }
-        .v113-pulse-dot { background: #38BDF8 !important; }
-        .v113-ticker-pill { background: rgba(15, 23, 42, 0.82) !important; border-color: rgba(148, 163, 184, 0.2) !important; color: #CBD5E1 !important; }
-        div[data-testid="stExpander"] { background: rgba(15, 23, 42, 0.72) !important; border-color: rgba(148, 163, 184, 0.2) !important; }
+        .v113-brand-title { color: #F0F3F6 !important; }
+        .v113-ver-pill { color: #8CD6E4 !important; background: rgba(86, 180, 198, 0.14) !important; border-color: #252F3D !important; }
+        .v113-live-tag { color: #9AA5B4 !important; }
+        .v113-pulse-dot { background: #56B4C6 !important; }
+        .v113-ticker-pill { background: #151B23 !important; border-color: #252F3D !important; color: #9AA5B4 !important; }
+        div[data-testid="stExpander"] { background: #151B23 !important; border-color: #252F3D !important; }
         div[data-testid="stMetric"], .m-stat-card, .yahoo-stat-box {
-            background: rgba(15, 23, 42, 0.84) !important;
-            border-color: rgba(148, 163, 184, 0.2) !important;
-            color: #F1F5F9 !important;
+            background: #151B23 !important;
+            border-color: #252F3D !important;
+            color: #F0F3F6 !important;
         }
-        .m-stat-val { color: #F8FAFC !important; }
-        .m-stat-lbl, .yahoo-stat-label { color: #94A3B8 !important; }
-        .macro-alert-card { background: linear-gradient(135deg, rgba(255, 77, 79, 0.14), rgba(56, 189, 248, 0.08)) !important; color: #F1F5F9 !important; }
-        .inst-report-box { background: rgba(56, 189, 248, 0.10) !important; color: #F1F5F9 !important; }
-        .daytrade-card { background: linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(255, 77, 79, 0.08)) !important; color: #F1F5F9 !important; }
-        .tw-up { color: #FF4D4F !important; }
-        .tw-down { color: #00C087 !important; }
+        .m-stat-val { color: #F0F3F6 !important; }
+        .m-stat-lbl, .yahoo-stat-label { color: #9AA5B4 !important; }
+        .macro-alert-card { background: rgba(242, 107, 126, 0.12) !important; color: #F0F3F6 !important; }
+        .inst-report-box { background: rgba(86, 180, 198, 0.10) !important; color: #F0F3F6 !important; }
+        .daytrade-card { background: rgba(232, 168, 73, 0.12) !important; color: #F0F3F6 !important; }
+        .tw-up { color: #F26B7E !important; }
+        .tw-down { color: #36C999 !important; }
     </style>
     """, unsafe_allow_html=True)
 
@@ -4568,7 +4775,7 @@ if df_sox is not None and len(df_sox) >= 2:
     _s0 = safe_float(df_sox["Close"].iloc[-2])
     _sp = ((_s1 - _s0) / (_s0 + 1e-9)) * 100.0
     _sc = "tw-up" if _sp > 0 else ("tw-down" if _sp < 0 else "tw-flat")
-    _us_pill = f"費半日線 <span class='{_sc}'>{_sp:+.2f}%</span>"
+    _us_pill = f"費半日線 {df_sox.index[-1]:%m/%d} <span class='{_sc}'>{_sp:+.2f}%</span>"
 
 _tsm_pill = ""
 if df_tsm is not None and len(df_tsm) >= 2:
@@ -4576,17 +4783,42 @@ if df_tsm is not None and len(df_tsm) >= 2:
     _t0 = safe_float(df_tsm["Close"].iloc[-2])
     _tp = ((_t1 - _t0) / (_t0 + 1e-9)) * 100.0
     _tc = "tw-up" if _tp > 0 else ("tw-down" if _tp < 0 else "tw-flat")
-    _tsm_pill = f"<span class='v113-ticker-item'>TSM 日線 <span class='{_tc}'>{_tp:+.2f}%</span></span>"
+    _tsm_pill = f"<span class='v113-ticker-item'>TSM 日線 {df_tsm.index[-1]:%m/%d} <span class='{_tc}'>{_tp:+.2f}%</span></span>"
 
 from desk_ui import install as _install_desk
 _install_desk()
+from desk_ui import motion as _motion
+st.markdown(_motion.motion_css("深空曜石" in curr_ui_theme) + _motion.surface_css("深空曜石" in curr_ui_theme),
+            unsafe_allow_html=True)
+# ★ R10 Muse 視覺：主題選 Muse 時疊加玻璃流光；提示列與導覽卡樣式各主題共用
+from desk_ui import muse as _muse, mylist as _mylist, news as _news
+_is_muse = _muse.is_muse(curr_ui_theme)
+st.markdown((_muse.muse_css() if _is_muse else "") + _muse.common_css("深空曜石" in curr_ui_theme),
+            unsafe_allow_html=True)
+_store_cmd = st.session_state.pop("mqd_store_cmd", None) or {}
+if st.session_state.get("mqd_guide_done") and not st.session_state.get("_mqd_guide_saved"):
+    st.session_state["_mqd_guide_saved"] = True
+    _store_cmd["guide_done"] = True          # 完成或跳過後的下一次重繪就存，不必再多點一次
+if st.session_state.pop("_mqd_news_save", False):
+    _store_cmd["seen_news"] = _news.NEWS_ID
+_mqd_stored = _muse.store(**_store_cmd)
+_mylist.restore_from_browser(_mqd_stored)
+# R12.5：最上層的美股即時時段（23 小時交易），全站每頁都有；純時間推算，不連網
+@st.fragment(run_every=20)
+def _us_session_bar():
+    from desk_ui import us_market as _usm
+    st.markdown(_usm.bar_html(datetime.now(TAIPEI_TZ), dark="深空曜石" in str(user_memory.get("ui_theme", ""))),
+                unsafe_allow_html=True)
+
+
+_us_session_bar()
 _market_top = st.empty()
 _market_strip = st.empty()
 
 
 def _refresh_market(force=False, initial=None):
     data = initial or market98.snapshot(st.session_state, refresh=force)
-    head, strip = market98.header_html(data, _tsm_pill, _us_pill)
+    head, strip = market98.header_html(data, _tsm_pill, _us_pill, state=st.session_state)
     _market_top.markdown(head, unsafe_allow_html=True)
     _market_strip.markdown(strip, unsafe_allow_html=True)
     return data
@@ -4606,6 +4838,39 @@ else:
         _refresh_market()
     _header_quote()
 
+# R11.8：進站第一眼——大盤目標價與回檔機率（只放首頁；詳細數據在「大盤分時」）
+def _index_levels():
+    """加權指數的當日目標價與回檔（首頁大卡與各頁精簡列共用）。"""
+    from desk_ui import daily_levels as _dl
+    _job = market98.background_jobs().submit(("bench", "^TWII"), fetch_and_calc, "^TWII")
+    _off = market98.background_jobs().submit("index_daily", market98.index_daily)
+    _wait_daily([_job, _off], timeout=0.8)
+    _df = market98._ready(_job)
+    _df = df_market if _df is None else _df
+    _idx = st.session_state.get("market98_index")
+    _idx = market98.classify(_idx, datetime.now(TAIPEI_TZ)) if _idx else None
+    try:
+        _res = _dl.index_result(_df, _idx, datetime.now(TAIPEI_TZ), market98._ready(_off)) if _df is not None else None
+    except Exception:
+        _res = None
+    return _dl, _res, _idx, _res is None and not (_job.done() and _off.done())
+
+
+if st.session_state.main_mode == "mobile_chip_live":
+    @st.fragment(run_every=15)
+    def _home_index_hero():
+        _dl, _res, _idx, _loading = _index_levels()
+        st.markdown(_dl.hero_html(_res, _idx, dark="深空曜石" in str(user_memory.get("ui_theme", "")),
+                                  loading=_loading), unsafe_allow_html=True)
+    _home_index_hero()
+else:
+    @st.fragment(run_every=30)
+    def _index_level_line():
+        _dl, _res, _idx, _ = _index_levels()
+        st.markdown(_dl.mini_html(_res, _idx, dark="深空曜石" in str(user_memory.get("ui_theme", ""))),
+                    unsafe_allow_html=True)
+    _index_level_line()
+
 
 # === V11.5 置頂單手直達導航列（『⚡ 一鍵戰報』緊鄰『📡 即時』置頂，按下去立即產出全 67 檔戰報） ===
 _NAV_GROUPS = {
@@ -4615,7 +4880,8 @@ _NAV_GROUPS = {
         ("📢 外電法說", "events"),
     ],
     "⚡ 一鍵戰報": [
-        ("📋 全67檔LINE戰報", "daily_warroom_report"),
+        ("📋 全101檔LINE戰報", "daily_warroom_report"),
+        ("⭐ 我的清單", "my_list"),
     ],
     "🔍 診斷": [
         ("🇹🇼 台股診斷", "tw_stock"),
@@ -4626,7 +4892,7 @@ _NAV_GROUPS = {
         ("📈 美股期貨", "us_futures"),
     ],
     "🧠 量化": [
-        ("⚡ 67檔DCF", "quant_suite"),
+        ("⚡ 101檔DCF", "quant_suite"),
         ("🔎 全市場選股", "twse_screener"),
         ("🏛️ 跨市研究台", "research_desk"),
         ("🧠 AI研究總部", "ai_agents"),
@@ -4672,12 +4938,11 @@ else:
         label_visibility="collapsed",
     )
 
-# 若點擊置頂『⚡ 一鍵戰報』，免點第二層直接 1 秒啟動全 67 檔即時戰報模式！
-if _picked_grp == "⚡ 一鍵戰報":
-    if st.session_state.main_mode != "daily_warroom_report":
-        st.session_state.main_mode = "daily_warroom_report"
-        st.session_state["_v113_synced_mode"] = "daily_warroom_report"
-        st.rerun()
+# 點擊置頂『⚡ 一鍵戰報』即直達 101 檔戰報；R10 起同組多一頁「⭐ 我的清單」，已在組內時不再強制跳轉
+if _picked_grp == "⚡ 一鍵戰報" and st.session_state.main_mode not in ("daily_warroom_report", "my_list"):
+    st.session_state.main_mode = "daily_warroom_report"
+    st.session_state["_v113_synced_mode"] = "daily_warroom_report"
+    st.rerun()
 else:
     _sub_items = _NAV_GROUPS.get(_picked_grp, _NAV_GROUPS["📡 即時"])
     _sub_labels = [lbl for lbl, _ in _sub_items]
@@ -4718,6 +4983,57 @@ else:
                         st.session_state.main_mode = _mkey
                         st.rerun()
 
+# ★ R10 導覽列：三路徑導覽、名詞白話、粒子特效（Muse 主題；檔位存在瀏覽器 mqd_fx，預設低）
+_fx_level = st.session_state.get("mqd_fx_select") if st.session_state.get("_mqd_fx_user") else None
+_fx_reported = _muse.particles(_fx_level, muse=_is_muse)
+if _fx_reported is not None and not st.session_state.get("_mqd_fx_user"):
+    st.session_state["mqd_fx_select"] = max(0, min(3, int(_fx_reported)))
+    st.session_state["_mqd_fx_user"] = True
+_tool_row = st.container(key="mqd_toolrow")
+_tool_cols = _tool_row.columns([1, 1, 1.2] if _is_muse else [1, 1])
+if _tool_cols[0].button("🧭 導覽・更新", key="mqd_tour_open", use_container_width=True):
+    st.session_state["mqd_welcome"] = "menu"
+with _tool_cols[1]:
+    _muse.glossary_popover()
+if _is_muse:
+    st.session_state.setdefault("mqd_fx_select", 1)
+    with _tool_cols[2].popover(f"✨ 粒子：{_muse.FX_LEVELS[int(st.session_state['mqd_fx_select'])]}",
+                               use_container_width=True):
+        st.radio("粒子特效", range(4), format_func=lambda i: _muse.FX_LEVELS[i], key="mqd_fx_select",
+                 horizontal=True, on_change=lambda: st.session_state.update(_mqd_fx_user=True))
+        st.caption("紅綠粒子只是背景氛圍，不代表行情；選擇存在這台瀏覽器，覺得干擾可關閉。")
+# R13.1：第一次來先選路徑；看過導覽的人只在有新功能時提醒一次
+_news_kind = _news.should_open(_mqd_stored, already=bool(st.session_state.get("_mqd_welcomed")))
+if _news_kind:
+    st.session_state["_mqd_welcomed"] = True
+    st.session_state["mqd_welcome"] = st.session_state.get("mqd_welcome") or _news_kind
+_open_kind = st.session_state.get("mqd_welcome")          # 使用者關閉前保持開啟
+if _open_kind:
+    _news.open_dialog(_open_kind, _NAV_GROUPS)
+_muse.render_tour()
+
+# ★ R7 看盤 SOP：每頁一條 6 步驟進度列（新手多一行「這頁先看什麼」），以及可展開的捲動式導覽
+from desk_ui import guide as _guide
+_sop_dark = "深空曜石" in curr_ui_theme
+st.session_state.setdefault("sop_novice", True)
+st.markdown(_guide.stepper_html(st.session_state.main_mode, novice=st.session_state["sop_novice"], dark=_sop_dark),
+            unsafe_allow_html=True)
+if st.session_state.get("sop_novice", True):
+    st.markdown(_muse.hint_html(st.session_state.main_mode), unsafe_allow_html=True)
+with st.expander("看盤 SOP　新手從這裡開始：六個步驟由淺入深", expanded=False, key="sop_guide_panel",
+                 on_change="rerun") as _sop_panel:
+    if _sop_panel.open:
+        st.toggle("顯示新手提示（老手可關閉，只保留進度列）", key="sop_novice")
+        st.markdown(_guide.guide_html(_sop_dark), unsafe_allow_html=True)
+        st.markdown(_guide.lessons_html(_sop_dark), unsafe_allow_html=True)
+        # 逐列排三顆，手機折行時仍維持 1→6 的順序
+        for _row in range(0, len(_guide.STEPS), 3):
+            for _col, (_i, _s) in zip(st.columns(3), list(enumerate(_guide.STEPS))[_row:_row + 3]):
+                with _col:
+                    if st.button(f"{_i + 1}. {_s['go']}", key=f"sop_go_{_s['key']}", use_container_width=True):
+                        st.session_state.main_mode = _s["mode"]
+                        st.rerun()
+
 _primary_workspace = st.container(key="desk_workspace")
 # 單一美股與焦點外電抽屜（預設收合，釋放首屏空間且絕不巢狀 Expander）
 with st.expander("全球市場　美股夜盤與次日預測", expanded=False, key="market_panel_111", on_change="rerun") as market_panel:
@@ -4756,7 +5072,7 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
 
     with sys_tab_cfg:
         st.caption(f"📌 本機參數檔：`{SETTINGS_FILE}`（雲端建議搭配「備份還原」保存個人設定）")
-        theme_opts = ["極淨白・科技終端 (亮白高質感・推薦)", "深空曜石 (機構深色)"]
+        theme_opts = ["極淨白・科技終端 (亮白高質感・推薦)", "深空曜石 (機構深色)", "深空曜石・Muse 玻璃流光"]
         saved_theme = user_memory.get("ui_theme", "極淨白・科技終端 (亮白高質感・推薦)")
         def_theme_idx = theme_opts.index(saved_theme) if saved_theme in theme_opts else 0
         u_theme = st.selectbox("🎨 終端顯示主題", options=theme_opts, index=def_theme_idx, key="prof_ui_theme_choice")
@@ -4768,11 +5084,11 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
 
         p_c1, p_c2 = st.columns(2)
         with p_c1:
-            u_cap_tw = st.number_input("台股預設本金(NTD)", value=int(user_memory.get("capital_tw", 1000000)), step=100000, key="prof_cap_tw")
-            u_cap_us = st.number_input("美股預設本金(USD)", value=int(user_memory.get("capital_us", 50000)), step=5000, key="prof_cap_us")
+            u_cap_tw = st.number_input("台股預設本金(NTD)", value=int(user_memory.get("capital_tw", 1000000)), step=100000, min_value=0, key="prof_cap_tw")
+            u_cap_us = st.number_input("美股預設本金(USD)", value=int(user_memory.get("capital_us", 50000)), step=5000, min_value=0, key="prof_cap_us")
         with p_c2:
-            u_cap_fut = st.number_input("期貨預設本金(NTD)", value=int(user_memory.get("capital_fut", 1000000)), step=100000, key="prof_cap_fut")
-            u_risk = st.number_input("單筆風險(%)", min_value=0.5, max_value=5.0, value=float(user_memory.get("risk_pct", 1.0)), step=0.1, key="prof_risk")
+            u_cap_fut = st.number_input("期貨預設本金(NTD)", value=int(user_memory.get("capital_fut", 1000000)), step=100000, min_value=0, key="prof_cap_fut")
+            u_risk = st.number_input("單筆風險(%)", min_value=0.5, max_value=5.0, value=min(max(safe_float(user_memory.get("risk_pct"), 1.0), 0.5), 5.0), step=0.1, key="prof_risk")
 
         u_disc = st.slider("券商手續費折讓（2.8 折輸入 0.28）", min_value=0.10, max_value=1.00, value=float(user_memory.get("daytrade_fee_discount", 0.28)), step=0.01, key="prof_disc")
         u_note = st.text_area("📝 個人看盤備忘錄", value=user_memory.get("personal_note", ""), height=68, key="prof_note")
@@ -4791,7 +5107,7 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
         with ai_c2:
             u_gemini_model = st.selectbox(
                 "首選推演模型",
-                options=["自動最佳模型 (推薦)", "gemini-2.5-flash", "gemini-2.0-flash"],
+                options=["自動最佳模型 (推薦)", *gemini_client.DEFAULT_MODELS],
                 index=0,
                 key="gemini_model_choice",
             )
@@ -4805,8 +5121,8 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
             user_memory["daytrade_fee_discount"] = u_disc
             user_memory["font_scale"] = u_font
             user_memory["personal_note"] = u_note
-            if u_gemini_key.strip():
-                st.session_state["session_gemini_api_key"] = u_gemini_key.strip()
+            # 清空欄位並儲存＝移除本次連線的金鑰
+            st.session_state["session_gemini_api_key"] = u_gemini_key.strip()
             save_user_data()
             st.success("已儲存並套用偏好設定！")
             st.rerun()
@@ -4828,9 +5144,9 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
         st.info(f"**目前推演燈號**：{light_res['light']} ｜ **建議防禦現金**：{light_res['cash_target_range']} ｜ **動用上限**：{light_res['max_action_limit_pct']*100:.1f}%")
 
         c_f1, c_f2, c_f3 = st.columns(3)
-        u_tot = c_f1.number_input("台股總資金 (NTD)", value=int(user_memory.get("capital_tw", 1000000)), step=100000, key="sys_u_tot")
-        u_csh = c_f2.number_input("目前帳戶現金 (NTD)", value=300000, step=50000, key="sys_u_csh")
-        u_t2 = c_f3.number_input("T+2 已買未交割款", value=0, step=10000, key="sys_u_t2")
+        u_tot = c_f1.number_input("台股總資金 (NTD)", value=int(user_memory.get("capital_tw", 1000000)), step=100000, min_value=0, key="sys_u_tot")
+        u_csh = c_f2.number_input("目前帳戶現金 (NTD)", value=300000, step=50000, min_value=0, key="sys_u_csh")
+        u_t2 = c_f3.number_input("T+2 已買未交割款", value=0, step=10000, min_value=0, key="sys_u_t2")
 
         floor_pct = float(light_res['cash_target_range'].split("%")[0])/100.0 if "紅燈" not in light_res['light'] else 0.35
         fund_res = calc_available_fund(u_tot, u_csh, u_t2, light_res['max_action_limit_pct'], floor_pct)
@@ -4860,10 +5176,11 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
                 st.error(f"備份碼格式錯誤：{str(e)}")
 
     with sys_tab_log:
+        st.markdown(_news.log_markdown())
         st.markdown("""
         > ⚠️ **最高安全與免責宣告**：本系統**純粹提供量化分析與紀律檢核建議，非投資建議**；全面遵守**「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」**原則，僅供現股零股（ROD 限價）波段研究參考，最終決策由使用者自行負責。
 
-        ### V11.12.0　亮白看盤
+        ### V11.12.0　亮白看盤（初版）
         - 頁首直達外部風險站。行動籌碼室可直接切換個股、自選、分時、庫存、籌碼、財務和新聞。
         - 點選日 K 讀懂當天走勢，展開多空對照與法人明細。庫存可比較持股表現與法人動向。
 
@@ -4979,6 +5296,7 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
             "💡 LINE 內建瀏覽器若無法開啟外部連結，請點右上角或右下角「⋮」→「以預設瀏覽器開啟」，"
             "或直接複製網址：`https://stocks-two-omega.vercel.app/`"
         )
+        st.caption("「診斷 → 十大指標×葛蘭碧」已改用與外部站相同的評分公式；外部站的估值與法人資料有時落後一個交易日，本站以證交所最新公告為準。")
 
 with _primary_workspace:
     auto_refresh = False
@@ -5007,7 +5325,44 @@ with _primary_workspace:
             market98.market_chart(_refresh_market(), dark="深空曜石" in str(user_memory.get("ui_theme","")))
         _live_chart()
 
-        st.markdown("### 📊 大盤即時委買委賣與漲跌家數統計")
+        # R11.6：大盤目標價與回檔（日 K＋證交所當日開高低，每 30 秒更新）
+        @st.fragment(run_every=30)
+        def _market_levels():
+            from desk_ui import daily_levels as _dl
+            _job = market98.background_jobs().submit(("bench", "^TWII"), fetch_and_calc, "^TWII")
+            _off = market98.background_jobs().submit("index_daily", market98.index_daily)
+            _wait_daily([_job, _off], timeout=1.5)
+            _df = market98._ready(_job)
+            _df = df_market if _df is None else _df
+            st.markdown("#### 📏 大盤目標價與回檔數據")
+            if _df is None and not _job.done():
+                st.caption("加權日線載入中…")
+                return
+            try:
+                _res = _dl.index_result(_df, market98.snapshot(st.session_state)["index"], datetime.now(TAIPEI_TZ),
+                                        market98._ready(_off))
+            except Exception:
+                _res = None
+            st.markdown(_dl.html(_res, dark="深空曜石" in curr_ui_theme), unsafe_allow_html=True)
+        _market_levels()
+
+        # ★ R8 盤勢脈動：每一格回答一個看盤問題，每 15 秒（與大盤統計快取同步）更新，數字變動時滾動閃色
+        @st.fragment(run_every=15)
+        def _market_pulse():
+            from desk_ui import pulse as _pulse
+            _now = datetime.now(TAIPEI_TZ)
+            st.markdown(
+                '<div style="font-size:1.15rem;font-weight:800;margin:14px 0 2px">盤勢脈動　'
+                '<span style="font-size:.82rem;font-weight:500;opacity:.75">一眼看懂現在的盤面</span></div>',
+                unsafe_allow_html=True)
+            st.markdown(_pulse.pulse_html(st.session_state, fetch_twse_market_dashboard(),
+                                          minutes_since_open=_now.hour * 60 + _now.minute - 540,
+                                          dark="深空曜石" in curr_ui_theme,
+                                          header_index=st.session_state.get("market98_index")),
+                        unsafe_allow_html=True)
+        _market_pulse()
+
+        st.markdown("#### 完整統計數字")
         st.caption(f"📡 證交所數據同步狀態：**{dash.get('market_phase', '即時同步')}** ｜ 資料時間：`{dash['data_time']}`")
 
         tw_cls = "tw-up" if dash["twii_chg"] > 0 else ("tw-down" if dash["twii_chg"] < 0 else "tw-flat")
@@ -5192,10 +5547,15 @@ with _primary_workspace:
 
         cleaned_tw_ticker = resolve_tw_ticker(raw_tw_input)
 
-        if exec_clicked or st.session_state.auto_run_tw:
+        gate_text = tw_diagnosis_gate(cleaned_tw_ticker)
+        if gate_text:
+            st.session_state.auto_run_tw = False
+            st.session_state.analysis_cache_tw = None
+            st.warning(gate_text)
+        elif exec_clicked or st.session_state.auto_run_tw:
             st.session_state.auto_run_tw = False
             st.session_state.selected_tw_ticker = cleaned_tw_ticker
-            with st.spinner("連線 TWSE 撮合主機與四大權威機構資料庫計算中..."):
+            with st.spinner("連線 TWSE 撮合主機與四大權威機構資料庫計算中…"):
                 df_stk = fetch_and_calc(cleaned_tw_ticker)
                 if df_stk is not None:
                     r = analyze_full_stock(
@@ -5217,7 +5577,14 @@ with _primary_workspace:
 
         if st.session_state.analysis_cache_tw is not None:
             r, df_stk, cur_t = st.session_state.analysis_cache_tw
-            render_analysis_view(r, df_stk, mode_type="tw", ticker_raw=cur_t)
+            stale_text = tw_diagnosis_gate(cur_t, df_stk)
+            if stale_text:
+                st.warning(stale_text)
+            else:
+                from desk_ui import policy as _policy
+                if _policy.leverage_text(cur_t):
+                    st.info(_policy.leverage_text(cur_t))
+                render_analysis_view(r, df_stk, mode_type="tw", ticker_raw=cur_t)
 
     # ================= 模式 2：🇺🇸 美股診斷 =================
     elif st.session_state.main_mode == "us_stock":
@@ -5298,7 +5665,7 @@ with _primary_workspace:
         if exec_us_btn or st.session_state.auto_run_us:
             st.session_state.auto_run_us = False
             st.session_state.selected_us_ticker = cleaned_us_ticker
-            with st.spinner("連線美股即時行情與華爾街四大研究資料庫中..."):
+            with st.spinner("連線美股即時行情與華爾街四大研究資料庫中…"):
                 df_stk_us = fetch_and_calc(cleaned_us_ticker)
                 if df_stk_us is not None:
                     r_us = analyze_full_stock(
@@ -5324,7 +5691,7 @@ with _primary_workspace:
 
     # ================= 模式 3：⚡ 台灣期貨 =================
     elif st.session_state.main_mode == "tw_futures":
-        st.subheader("⚡ 台灣期貨全維度專區 (優質契約・期顧共識・基差診斷)")
+        st.subheader("⚡ 台灣期貨全維度專區 (優質契約・均線規則・基差診斷)")
         st.caption("內建熱門台期契約池・自選查詢・多空目標壓力與保證金風控")
 
         def set_and_jump_fut_contract(contract_key: str):
@@ -5381,7 +5748,25 @@ with _primary_workspace:
             else:
                 st.caption(f"⚪ 跨市場連線：加權現貨最新收盤為 `{twii_close:.1f}` 點（期現貨日期不同步，暫停計算基差避免失真）。")
         else:
-            st.caption("⚪ 基差提示：外部資料庫目前未提供獨立 TAIFEX 撮合報價，已嚴格停用假基差計算。")
+            # R11.4：改向期交所行情網（mis.taifex.com.tw）取臺指期近月；取不到才維持停用基差
+            _tx = fetch_taifex_front("TXF")
+            try:
+                _spot = __import__("market_live").index_tick()
+                _spot = _spot if isinstance(_spot, dict) else None
+            except Exception:
+                _spot = None
+            if _tx and _spot and _spot.get("price"):
+                _basis = _tx["last"] - _spot["price"]
+                b_c1, b_c2, b_c3 = st.columns(3)
+                b_c1.metric("加權現貨（證交所）", f"{_spot['price']:,.2f}")
+                b_c2.metric(f"臺指期近月 {_tx['name']}（期交所）", f"{_tx['last']:,.0f}",
+                            f"{_tx['last'] - _tx['ref']:+,.0f}" if _tx.get("ref") else None, delta_color="normal")
+                b_c3.metric("基差（期－現）", f"{_basis:+,.0f} 點",
+                            "正價差" if _basis > 25 else ("逆價差" if _basis < -50 else "平價區間"), delta_color="off")
+                st.caption(f"期交所 {_tx['time']}・證交所 {_spot.get('time', '')}；兩邊時間不同步時基差僅供參考。"
+                           "下方診斷卡的走勢仍以加權現貨為位階參考，期貨下單建議維持停用。")
+            else:
+                st.caption("⚪ 基差提示：這一輪沒有取得期交所即時報價，已停用基差計算（不以現貨代替）。")
 
         clean_key = raw_fut_input.strip().upper().replace("=F", "")
         spec_info = TW_FUTURES_SPECS.get(clean_key, TW_FUTURES_SPECS["WTX"])
@@ -5397,7 +5782,7 @@ with _primary_workspace:
         if exec_fut_btn or st.session_state.auto_run_fut or st.session_state.analysis_cache_fut is None:
             st.session_state.auto_run_fut = False
             st.session_state.selected_fut_contract = clean_key
-            with st.spinner(f"連線【{spec_info['name']} ({target_fut_ticker})】行情中..."):
+            with st.spinner(f"連線【{spec_info['name']} ({target_fut_ticker})】行情中…"):
                 df_target_fut = fetch_and_calc(target_fut_ticker)
                 fallback_note = None
                 is_spot_fb = False
@@ -5436,6 +5821,13 @@ with _primary_workspace:
     elif st.session_state.main_mode == "us_futures":
         st.subheader("📈 美股期貨獨立專區")
         st.caption("四大美指期貨即時動能・微那斯達克 / 微標普 / 道瓊 / 羅素2000")
+        try:
+            from next_day_forecast import futures_roll_window
+            if futures_roll_window():
+                st.warning("⚠️ 本週為季月期貨換月週：連續月報價的前後兩根分屬不同合約，下方漲跌幅含遠近月價差，"
+                           "不是當日真實漲跌，★待核對。請以現貨指數漲跌為準。")
+        except Exception:
+            pass
 
         US_FUT_LIST = [
             ("微那斯達克期 (NQ)", "NQ=F", "全球科技龍頭風向球"),
@@ -5524,7 +5916,9 @@ with _primary_workspace:
                             asset_type="tw",
                             include_inst_suite=False
                         )
+                        r, _v = _main_verdict(r, df_stk, "etf")   # 與個股頁同一個主結論與防守價
                         return {
+                            "主結論": (_v or {}).get("tone", "na"), "結論說明": (_v or {}).get("title", "★待核對（日線不足）"),
                             "名稱": name,
                             "代碼": code,
                             "類別": cat,
@@ -5565,7 +5959,7 @@ with _primary_workspace:
             if etf_results:
                 df_etf = pd.DataFrame(etf_results).sort_values(by="總評分", ascending=False).reset_index(drop=True)
                 for rank, row in df_etf.iterrows():
-                    badge = "🟢 偏多" if row['總評分'] >= 75 else ("🟡 定額區" if row['總評分'] >= 60 else "🔴 觀望")
+                    badge = scan_badge(row["主結論"], row["總評分"], ("🟢 偏多", "🟡 定額區", "🔴 觀望"))
                     with st.container():
                         c1, c2, c3 = st.columns([2, 1, 1])
                         c1.markdown(f"**#{rank+1} {row['名稱']} ({row['代碼']})**")
@@ -5577,7 +5971,8 @@ with _primary_workspace:
                         c_m1.caption(f"現價: **{row['現價']:.2f}**")
                         yield_disp = f"{row['殖利率']:.1f}%" if row['殖利率'] is not None else "--"
                         c_m2.caption(f"殖利率: **{yield_disp}**")
-                        c_m3.caption(f"防守: **{row['建議防守']:.2f}**")
+                        c_m3.caption(f"主防守價: **{row['建議防守']:.2f}**" if pd.notna(row["建議防守"]) else "主防守價: ★待核對")
+                        st.caption(f"主結論：{row['結論說明']}")
                         st.write("---")
 
             if failed_etfs:
@@ -5621,7 +6016,9 @@ with _primary_workspace:
                             asset_type="tw",
                             include_inst_suite=False
                         )
+                        r, _v = _main_verdict(r, df_stk, "etf")   # 與個股頁同一個主結論與防守價
                         return {
+                            "主結論": (_v or {}).get("tone", "na"), "結論說明": (_v or {}).get("title", "★待核對（日線不足）"),
                             "名稱": name,
                             "代碼": code,
                             "產業地位": desc,
@@ -5660,7 +6057,7 @@ with _primary_workspace:
             if scan_results:
                 df_res = pd.DataFrame(scan_results).sort_values(by="總評分", ascending=False).reset_index(drop=True)
                 for rank, row in df_res.iterrows():
-                    badge = "🟢 優選" if row['總評分'] >= 75 else ("🟡 觀察" if row['總評分'] >= 60 else "🔴 暫緩")
+                    badge = scan_badge(row["主結論"], row["總評分"], ("🟢 優選", "🟡 觀察", "🔴 暫緩"))
                     with st.container():
                         c1, c2, c3 = st.columns([2, 1, 1])
                         c1.markdown(f"**#{rank+1} {row['名稱']} ({row['代碼']})**")
@@ -5670,9 +6067,10 @@ with _primary_workspace:
                         st.caption(f"📌 {row['產業地位']}")
                         c_m1, c_m2, c_m3 = st.columns(3)
                         c_m1.caption(f"現價: **{row['現價']:.2f}**")
-                        c_m2.caption(f"ROE: **{row['ROE']:.1f}%**" if row['ROE'] is not None else "ROE: --")
+                        _roe = row['ROE']
+                        c_m2.caption(f"ROE: **{_roe:.1f}%**" if (_roe is not None and pd.notna(_roe)) else "ROE: --（ETF／未揭露）")
                         c_m3.caption(f"PE: **{row['本益比']:.1f}x**" if (row['本益比'] is not None and row['本益比'] > 0) else "PE: --")
-                        st.caption(f"防守 (停損): **{row['建議防守']:.2f} 元**")
+                        st.caption(f"主結論：{row['結論說明']}　主防守價：" + (f"**{row['建議防守']:.2f} 元**" if pd.notna(row["建議防守"]) else "★待核對"))
                         st.write("---")
 
             if failed_stocks:
@@ -5765,7 +6163,7 @@ with _primary_workspace:
 
         if news_clicked:
             clean_news_t = resolve_tw_ticker(news_ticker)
-            with st.spinner("連線即時新聞庫檢索中..."):
+            with st.spinner("連線即時新聞庫檢索中…"):
                 news_items = fetch_stock_news(clean_news_t)
                 if news_items:
                     st.success(f"{get_stock_display_label(clean_news_t)} 最新重大訊息：")
@@ -5794,9 +6192,9 @@ with _primary_workspace:
         fx_info = global_forex
 
         col_f1, col_f2, col_f3 = st.columns(3)
-        col_f1.metric("USD/TWD", f"{fx_info['twd_rate']:.3f}" if fx_info['twd_rate'] else "檢索中", f"{fx_info['twd_change']:+.3f}" if fx_info.get("twd_change") is not None else None)
-        col_f2.metric("美元 (DXY)", f"{fx_info['dxy_rate']:.2f}" if fx_info['dxy_rate'] else "檢索中")
-        col_f3.metric("日圓 (JPY)", f"{fx_info['jpy_rate']:.2f}" if fx_info['jpy_rate'] else "檢索中")
+        col_f1.metric("USD/TWD", f"{fx_info['twd_rate']:.3f}" if fx_info['twd_rate'] else "★待核對", f"{fx_info['twd_change']:+.3f}" if fx_info.get("twd_change") is not None else None)
+        col_f2.metric("美元 (DXY)", f"{fx_info['dxy_rate']:.2f}" if fx_info['dxy_rate'] else "★待核對")
+        col_f3.metric("日圓 (JPY)", f"{fx_info['jpy_rate']:.2f}" if fx_info['jpy_rate'] else "★待核對")
 
         st.caption(f"基準來源：**{fx_info['source']}**")
         st.write("---")
@@ -5810,9 +6208,12 @@ with _primary_workspace:
         vix_info = fetch_vix_percentile()
         if vix_info["has_data"]:
             v_c1, v_c2, v_c3 = st.columns(3)
-            v_c1.metric("VIX 即時恐慌指數", f"{vix_info['vix_price']:.2f}", vix_info["status"])
+            from desk_ui.us_market import close_note
+            vix_day, vix_late = close_note(vix_info.get("date"), datetime.now(timezone.utc))
+            v_c1.metric("VIX 恐慌指數（收盤）", f"{vix_info['vix_price']:.2f}", vix_info["status"])
             v_c2.metric("252 日歷史百分位 (Percentile)", f"{vix_info['vix_pct']:.1f}%", "極端恐慌區" if vix_info['vix_pct'] > 80 else ("偏高警戒" if vix_info['vix_pct'] > 60 else "常態平穩"))
             v_c3.metric("20日均價 (MA20)", f"{vix_info['vix_ma20']:.2f}")
+            st.caption(f"VIX 為 {vix_day}。" + ("資料源還沒有最近一場的收盤價，以上數值★待核對。" if vix_late else ""))
             st.caption("📌 **VIX 百分位解讀**：若百分位高於 80%，代表市場波動極度劇烈、避險情緒高漲；若低於 30%，通常代表市場流動性佳、風險偏好穩定。")
         else:
             st.info("💡 目前暫時無法取得 ^VIX 歷史行情數據。")
@@ -5826,7 +6227,7 @@ with _primary_workspace:
         if df_usdtwd is not None:
             st.line_chart(df_usdtwd[['Close', 'MA20']].dropna().tail(60))
         else:
-            st.write("暫時無法取得匯率走勢。")
+            st.write("★待核對：這一輪沒有取得可用的美元兌台幣日線（來源 Yahoo），稍後重新整理再試。")
 
     # ================= 模式 9：🧠 八大機構級 AI 研究員工作總部 =================
     elif st.session_state.main_mode == "ai_agents":
@@ -5834,7 +6235,7 @@ with _primary_workspace:
         _latest_rss = fetch_live_macro_rss("台股 OR 美股 OR CPI OR 聯準會 OR 台積電 OR 費半")
         render_ai_research_hub_mode(
             api_key=get_gemini_api_key(),
-            model_name=str(st.session_state.get("gemini_model_choice", GEMINI_DEFAULT_MODEL)),
+            model_name=str(st.session_state.get("gemini_model_choice", "")),
             usd_twd_rate=_fx_rate,
             latest_news_list=_latest_rss,
         )
@@ -5857,7 +6258,7 @@ with _primary_workspace:
             news_fn=fetch_stock_news,
             local_news_fn=fetch_categorized_news,
             market_fn=_refresh_market,
-            batch_fn=fetch_twse_realtime_batch,
+            batch_fn=fetch_twse_realtime_batch_live,
             fetch_twse_realtime_fn=fetch_twse_realtime,
             quote_status_fn=twse_display_status,
             stock_names=GLOBAL_STOCK_NAMES,
@@ -5868,7 +6269,7 @@ with _primary_workspace:
     elif st.session_state.main_mode == "daily_warroom_report":
         render_daily_warroom_report_mode(
             market_fn=_refresh_market,
-            fetch_live_batch_fn=fetch_twse_realtime_batch,
+            fetch_live_batch_fn=fetch_twse_realtime_batch_live,
             extra_symbols=[(s, GLOBAL_STOCK_NAMES.get(s, s.split(".")[0]))
                            for s in user_memory.get("tw_favorites", []) if isinstance(s, str)],
             stock_names=GLOBAL_STOCK_NAMES,
@@ -5877,6 +6278,10 @@ with _primary_workspace:
     # ================= 模式 15：🤖 V11.6 本機模擬自動交易唯讀監控面板 =================
     elif st.session_state.main_mode == "sim_monitor":
         render_sim_monitor_panel_mode()
+
+    # ================= 模式 19：⭐ R10 我的清單（瀏覽器保存，一鍵戰報連動） =================
+    elif st.session_state.main_mode == "my_list":
+        _mylist.render(stock_names=GLOBAL_STOCK_NAMES)
 
     # ================= 模式 16：🔬 V11.7 深度個股技術分析 × 葛蘭碧八大法則 =================
     elif st.session_state.main_mode == "stock_analysis_v117":
@@ -5887,16 +6292,24 @@ with _primary_workspace:
         from market_screener_v1110 import render_twse_market_screener_mode
 
         def _jump_to_tw_diag(code: str) -> None:
-            ticker = f"{code}.TW"
+            ticker = code if "." in str(code) else f"{code}.TW"
             st.session_state.update(tw_ticker_field=ticker, selected_tw_ticker=ticker,
                                     analysis_cache_tw=None, auto_run_tw=True)
             st.session_state["main_mode"] = "tw_stock"
             st.rerun()
 
-        render_twse_market_screener_mode(
-            stock_names=GLOBAL_STOCK_NAMES,
-            on_pick_stock_fn=_jump_to_tw_diag,
-        )
+        # R12.6：同一頁提供兩種選股——28 種型態／強度選股法，以及證交所估值與外資連買
+        _scr_tool = st.radio("選股工具", ["28 種選股法（型態與強度）", "證交所估值與外資連買"], horizontal=True, key="scr_tool")
+        if _scr_tool.startswith("28"):
+            from desk_ui import screens28 as _s28
+            _my = st.session_state.get("mqd_watch_codes")
+            _s28.render(stock_names=GLOBAL_STOCK_NAMES, on_pick=_jump_to_tw_diag,
+                        my_codes=_my if isinstance(_my, list) and _my else None)
+        else:
+            render_twse_market_screener_mode(
+                stock_names=GLOBAL_STOCK_NAMES,
+                on_pick_stock_fn=_jump_to_tw_diag,
+            )
 
 # 盤中 30 秒非阻塞式自動刷新控制器 (僅在即時看盤室且勾選時啟動前端計時，不阻塞 Python 執行緒)
 if auto_refresh and st.session_state.get("main_mode") == "live_watch":

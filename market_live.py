@@ -20,7 +20,7 @@ INDEX = MIS + "getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0"
 TREND = MIS + "getChartOhlcStatis.jsp?ex=tse&ch=t00.tw&it=t"
 YAHOO = "https://{}/v8/finance/chart/TWD=X?range=1d&interval=5m"
 FX_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
-REFRESH_REVISION = "11120-r4"
+REFRESH_REVISION = "11120-r136"
 mis_sessions = local()
 MIS_HOST = "mis.twse.com.tw"
 
@@ -41,7 +41,7 @@ class MisGate:
 
     def reset(self):
         with getattr(self, "lock", Lock()):
-            self.sent, self.cool_until, self.strikes = [], 0.0, 0
+            self.sent, self.cool_until, self.strikes, self.soft = [], 0.0, 0, 0
             self.stats = {"sent": 0, "denied": 0, "ok": 0, "errors": 0}
             self.last_error, self.last_ok_at = "", ""
 
@@ -71,12 +71,21 @@ class MisGate:
         with self.lock:
             if ok:
                 self.strikes = 0
+                self.soft = 0
                 self.stats["ok"] += 1
                 self.last_ok_at = clock().strftime("%H:%M:%S")
                 return
             self.stats["errors"] += 1
             self.last_error = f"{clock().strftime('%H:%M:%S')} {reason}".strip()
-            self.strikes += 2 if blocked else 1
+            if not blocked:
+                # R11.4：逾時多半是證交所回應慢（實測同一請求 6 秒或 0.03 秒都有），不是封鎖。
+                # 舊版兩次逾時就冷卻 30 秒並逐次加倍，盤中整站退回日線；改為連續 4 次才短冷卻 15 秒。
+                self.soft = getattr(self, "soft", 0) + 1
+                if self.soft >= 4:
+                    self.soft = 0
+                    self.cool_until = max(self.cool_until, monotonic() + 15.0)
+                return
+            self.strikes += 2
             if self.strikes >= 2:
                 self.cool_until = monotonic() + min(600.0, 30.0 * 2 ** max(0, self.strikes // 2 - 1))
 
@@ -185,7 +194,10 @@ def _get(url):
     if url.startswith(MIS):
         url += "&_=" + str(int(clock().timestamp() * 1000))
         headers["Referer"] = "https://mis.twse.com.tw/stock/index.jsp"
-    r = gated_get(requests.get, url, headers=headers, timeout=(2.2, 3.5))
+    # R11.4：分時序列（getChartOhlcStatis，約 14 KB）實測回應 2.2 秒，3.5 秒讀取上限常逾時 → 放寬到 6 秒，並多等閘門額度
+    slow = "getChartOhlcStatis" in url
+    r = gated_get(requests.get, url, headers=headers, timeout=(2.2, 6.0 if slow else 3.5),
+                  **({"gate_wait": 3.0} if slow else {}))
     r.raise_for_status()
     now = clock()
     return r.json(), source_clock(r.headers.get("Date"), now), now
@@ -210,8 +222,14 @@ def decode_index(payload, now):
     z, y = _number(row["z"]), _number(row["y"])
     if ("l" in row and z < _number(row["l"])) or ("h" in row and z > _number(row["h"])):
         raise ValueError("MIS range")
-    return dict(price=z, prev=y, change=z-y, pct=(z-y)*100/y, stamp=stamp,
-                day=stamp.date().isoformat(), time=stamp.strftime("%H:%M:%S"), source="證交所 MIS")
+    out = dict(price=z, prev=y, change=z-y, pct=(z-y)*100/y, stamp=stamp,
+               day=stamp.date().isoformat(), time=stamp.strftime("%H:%M:%S"), source="證交所 MIS")
+    if all(k in row for k in ("o", "h", "l")):      # R11.6：大盤目標價與回檔需要當日開高低
+        try:
+            out.update(open=_number(row["o"]), high=_number(row["h"]), low=_number(row["l"]))
+        except ValueError:
+            pass
+    return out
 
 
 def decode_fx(payload, now):
@@ -258,6 +276,39 @@ def _read(url, decoder):
 
 _INDEX_NAME = "發行量加權股價指數"
 _DAILY = "https://www.twse.com.tw/rwd/zh/"
+
+
+def decode_index_month(raw, today):
+    """證交所「發行量加權股價指數歷史資料」：日期、開、高、低、收。任何一列不合理就略過那一列。"""
+    if raw.get("stat") != "OK" or raw.get("fields") != ["日期", "開盤指數", "最高指數", "最低指數", "收盤指數"]:
+        return {}
+    rows = {}
+    for r in raw.get("data") or []:
+        try:
+            y, mo, d = (int(x) for x in str(r[0]).split("/"))
+            day = today.replace(year=y + 1911, month=mo, day=d)
+            o, h, l, c = map(_positive, r[1:5])
+            if day <= today and l <= min(o, c) <= max(o, c) <= h:
+                rows[day.isoformat()] = (o, h, l, c)
+        except (ValueError, TypeError, IndexError):
+            continue
+    return rows
+
+
+@st.cache_data(ttl=180, show_spinner=False)
+def _index_month(month, day):
+    try:
+        raw, _, _ = _get(_DAILY + f"TAIEX/MI_5MINS_HIST?response=json&date={month}01")
+        return decode_index_month(raw, datetime.fromisoformat(day).date())
+    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError, OSError):
+        return {}
+
+
+def index_daily():
+    """本月與上月的加權指數官方日線，用來補 Yahoo 日線的缺漏日。取不到回傳空字典。"""
+    today = clock().date()
+    last = today.replace(day=1) - timedelta(days=1)
+    return {**_index_month(f"{last:%Y%m}", today.isoformat()), **_index_month(f"{today:%Y%m}", today.isoformat())}
 
 
 def after_close(now):
@@ -542,6 +593,41 @@ def snapshot(session, refresh=False, *, budget=2.5):
     return out
 
 
+# R8.1：大盤統計的最近一次成功資料（常駐模組，跨重跑與使用者共用）。
+DASH_IDX_KEYS = ("twii_price", "twii_yclose", "twii_chg", "twii_pct", "twii_open", "twii_high", "twii_low",
+                 "ex_fin_price", "ex_fin_chg", "ex_fin_pct", "otc_price", "otc_chg", "otc_pct",
+                 "turnover_billion", "trade_lots", "trade_orders", "trade_date_ymd", "data_time")
+DASH_OHLC_KEYS = ("intraday_turnover_billion", "bid_orders", "ask_orders", "trade_orders", "bid_lots",
+                  "ask_lots", "trade_lots", "avg_bid_lots", "avg_ask_lots")
+DASH_LAST = {}
+DASH_INTRADAY_MAX_AGE = 90.0
+
+
+def keep_dash(kind, result, ok, now_mono=None):
+    """成功時記下這組欄位；失敗時沿用最近一次成功的資料。
+
+    盤中只沿用 90 秒內的資料；最近一筆指數時間已在 13:30 以後（收盤定格）則沿用到下一次成功。
+    沿用時回傳該筆的資料時間字串，否則回傳空字串。不會捏造任何數字。
+    """
+    from time import monotonic
+    now_mono = monotonic() if now_mono is None else now_mono
+    keys = DASH_IDX_KEYS if kind == "idx" else DASH_OHLC_KEYS
+    if ok:
+        DASH_LAST[kind] = (now_mono, {k: result.get(k) for k in keys})
+        return ""
+    rec = DASH_LAST.get(kind)
+    if not rec:
+        return ""
+    stamp = str(DASH_LAST.get("idx", (0, {}))[1].get("data_time") or "")
+    closed = len(stamp) >= 19 and stamp[11:19] >= "13:30:00"
+    if now_mono - rec[0] > DASH_INTRADAY_MAX_AGE and not closed:
+        return ""
+    for k in keys:
+        if rec[1].get(k) not in (None, 0, 0.0, ""):
+            result[k] = rec[1][k]
+    return stamp[11:19] if stamp else "最近一次"
+
+
 def dash_fields(snap):
     idx = snap["index"]
     return {"twii_price": idx["price"] if idx else None, "twii_pct": idx["pct"] if idx else None,
@@ -572,13 +658,23 @@ def view_meta(q):
     return f"{q['source']} · {q['day'][5:]} {q['time']} · {q['status']}" if q else "來源未回應"
 
 
-def header_html(snap, tsm="", sox=""):
+def header_html(snap, tsm="", sox="", state=None):
+    """頁首。傳入 state（session_state）時啟用 R5 動態：時間與指數數字滾動、漲跌閃色、已更新小勾。"""
     idx, fx = snap["index"], snap["fx"]
     active = idx and idx["status"] == "盤中"
     dot = "v113-pulse-dot" if active else "v113-pulse-dot v113-idle"
-    label = view_meta(idx) if idx else "行情★待核對"
+    label = escape(view_meta(idx)) if idx else "行情★待核對"
+    motion = None
+    if state is not None:
+        from desk_ui import motion
+        if idx:
+            t_prev, t_phase = motion.step(state, "hdr_time", f'{idx["day"]} {idx["time"]}')
+            same_day = t_prev is not None and t_prev[:10] == idx["day"]
+            clock_html = motion.roll(t_prev[11:] if same_day else None, idx["time"], t_phase, "up")
+            label = (f'{escape(idx["source"])} · {escape(idx["day"][5:])} {clock_html} · {escape(idx["status"])}'
+                     + motion.fresh_mark(t_prev, t_phase))
     head = (f'<div class="v113-topbar"><div class="v113-brand">'
-            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R4</span>'
+            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R13.3</span>'
             f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div>'
             '<a class="rd-link" href="https://stocks-two-omega.vercel.app/?openExternalBrowser=1" '
             'target="_blank" rel="noopener noreferrer" aria-label="外部風險站，另開分頁">外部風險站 '
@@ -586,9 +682,17 @@ def header_html(snap, tsm="", sox=""):
     tw = "加權 ★待核對"
     if idx:
         css = "tw-up" if idx["pct"] > 0 else ("tw-down" if idx["pct"] < 0 else "tw-flat")
-        tw = (f'加權 <b class="{css}">{idx["price"]:,.2f}　{idx["pct"]:+.2f}%</b>'
+        price_s, pct_s = f'{idx["price"]:,.2f}', f'{idx["pct"]:+.2f}%'
+        if motion is not None:
+            price_s = motion.live_value(state, "hdr_px", price_s)
+            p_prev, p_phase = motion.step(state, "hdr_pct", pct_s)
+            pct_s = motion.roll(p_prev, pct_s, p_phase)
+        tw = (f'加權 <b class="{css}">{price_s}　{pct_s}</b>'
               f' <small>昨收 {idx["prev"]:,.2f}</small>')
-    rate = (f'美元兌台幣 <b>{fx["price"]:.3f}</b> <small>{view_meta(fx)}</small>'
+    fx_s = f'{fx["price"]:.3f}' if fx else ""
+    if fx and motion is not None:
+        fx_s = motion.live_value(state, "hdr_fx", fx_s)
+    rate = (f'美元兌台幣 <b>{fx_s}</b> <small>{view_meta(fx)}</small>'
             if fx else "美元兌台幣 ★待核對")
     items = [f'<span class="v113-ticker-item">{part}</span>' for part in (tw, rate)]
     if tsm:
@@ -705,8 +809,13 @@ def market_chart(snap, *, label=None, pct=None, series_key=None, key="market", d
     st.caption(note + "滑動或指向曲線查看時間與漲跌幅。")
 
 
-def breadth_html(rows, idx, dark=False):
-    """A visual watchlist, not a proxy for the whole market."""
+def breadth_html(rows, idx, dark=False, state=None, show_tiles=True):
+    """A visual watchlist, not a proxy for the whole market.
+
+    R5.1：傳入 state 時，漲跌幅變動會滾動並閃色，漲平跌比例條平滑伸縮，磚塊首次出現時依序淡入。"""
+    motion = None
+    if state is not None:
+        from desk_ui import motion
     active = [r for r in rows if r.get("live") and not r.get("restricted")]
     if not active:
         return ""
@@ -715,27 +824,41 @@ def breadth_html(rows, idx, dark=False):
     fall = sum(r["chg_pct"] < 0 for r in active)
     total = len(active)
     flat = total - rise - fall
-    up, down, neutral = ("#FA858D","#54DAB2","#D0DBEA") if dark else ("#B32336","#007558","#4A5D77")
-    backdrop = "#142238" if dark else "#FFFFFF"
+    up, down, neutral = ("#F26B7E","#36C999","#9AA5B4") if dark else ("#C8233F","#037D58","#525A65")
+    backdrop = "#151B23" if dark else "#FFFFFF"
+    rule = "#252F3D" if dark else "#E2E5E9"
     tiles = []
-    for r in active:
+    for i, r in enumerate(active):
         v = r["chg_pct"]
-        rgb, color = ("220,50,70",up) if v>0 else (("0,156,108",down) if v<0 else ("118,138,158",neutral))
+        rgb, color = ("200,35,63",up) if v>0 else (("3,125,88",down) if v<0 else ("118,138,158",neutral))
         alpha = .055 + min(.19,abs(v)*.02)
-        tiles.append(f'<div style="background:rgba({rgb},{alpha});color:{color}">'
+        pct_s = f"{v:+.2f}%"
+        cls, delay = "", ""
+        if motion is not None:
+            pct_s = motion.live_value(state, f'br_{r["code"]}', pct_s)
+            cls, delay = ' class="lm-in"', f"animation-delay:{min(i * 36, 432)}ms;"
+        tiles.append(f'<div{cls} style="{delay}background:rgba({rgb},{alpha});color:{color}">'
                      f'<small>{escape(str(r["code"]))} {escape(str(r.get("name","")))}</small>'
-                     f'<b>{v:+.2f}%</b><span>{r["close"]:,.2f} · {escape(str(r["src"])[-8:])}</span></div>')
+                     f'<b>{pct_s}</b><span>{r["close"]:,.2f} · {escape(str(r["src"])[-8:])}</span></div>')
+    counts = {"total": str(total), "rise": str(rise), "flat": str(flat), "fall": str(fall)}
+    if motion is not None:
+        for k in counts:
+            prev, phase = motion.step(state, f"br_n_{k}", counts[k])
+            counts[k] = motion.roll(prev, counts[k], phase)
     faster = (f'　強於加權 {sum(r["chg_pct"] > idx["pct"] for r in active)} 檔'
               if idx and idx["usable"] else "")
     return f"""<style>
-.b98{{background:{backdrop};border:1px solid #839AB34D;border-radius:12px;padding:12px;color:{neutral};
-font-variant-numeric:tabular-nums;font-size:.84rem}}
+.b98{{background:{backdrop};border:1px solid {rule};border-radius:12px;padding:12px;color:{neutral};
+font-variant-numeric:tabular-nums;font-size:.84rem;box-shadow:0 1px 2px rgba(20,23,26,.04)}}
 .b98 .bar98{{display:flex;overflow:hidden;border-radius:4px;gap:1px;height:7px;margin:8px 0 13px}}
 .b98 .tiles98{{display:grid;gap:5px;grid-template-columns:repeat(auto-fit,minmax(min(122px,100%),1fr));}}
-.tiles98>div{{border-radius:7px;padding:8px;min-width:0}}
+.tiles98>div{{border-radius:8px;padding:8px;min-width:0}}
 .tiles98 :is(b,span,small){{display:block;line-height:1.5;overflow-wrap:anywhere}}
-.tiles98 b{{font-size:1.05rem}}.tiles98 :is(span,small){{color:{neutral};font-size:.73rem}}
-</style><div class="b98" role="region" aria-label="自選股漲跌分布"><strong>成交 {total} 檔</strong>　
-<span style="color:{up}">漲 {rise}</span>　平 {flat}　<span style="color:{down}">跌 {fall}</span>{faster}
+.tiles98 b{{font-size:1.05rem;font-family:"JetBrains Mono",ui-monospace,monospace}}.tiles98 :is(span,small){{color:{neutral};font-size:.73rem}}
+.b98 .bar98 i{{transition:flex-grow .6s cubic-bezier(.23,1,.32,1)}}
+.b98.s98{{margin-bottom:12px}}.b98.s98 .bar98{{margin-bottom:2px}}
+@media (prefers-reduced-motion:reduce){{.b98 .bar98 i{{transition:none}}}}
+</style><div class="b98{'' if show_tiles else ' s98'}" role="region" aria-label="自選股漲跌分布"><strong>成交 {counts['total']} 檔</strong>　
+<span style="color:{up}">漲 {counts['rise']}</span>　平 {counts['flat']}　<span style="color:{down}">跌 {counts['fall']}</span>{faster}
 <div class="bar98"><i style="flex:{rise};background:{up}"></i><i style="flex:{flat};background:#90A1B5"></i>
-<i style="flex:{fall};background:{down}"></i></div><div class="tiles98">{''.join(tiles)}</div></div>"""
+<i style="flex:{fall};background:{down}"></i></div>{f'<div class="tiles98">{"".join(tiles)}</div>' if show_tiles else ''}</div>"""

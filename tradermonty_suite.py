@@ -10,7 +10,7 @@
 
 硬性安全紅線：
 - 不建議做空、不建議放空、不建議當沖、零槓桿；純粹提供量化分析建議，非投資建議。
-- 台股紅漲綠跌；自動攔截永久禁區 (3443/3037/3374/5274) 與風險隔離 (2314/76101)。
+- 台股紅漲綠跌；R10 解禁 3443/3037/3374/5274/76101/00631L，2314 已下市不給買賣點。
 - 資料品管（data-quality-checker）：所有數據即時連線，缺失一律標註 ★待核對，絕不捏造。
 """
 
@@ -30,9 +30,13 @@ import yfinance as yf
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
+REFRESH_REVISION = "11120-r136"
 
-RESTRICTED_CODES = {"3443", "3037", "3374", "5274"}
-ISOLATED_CODES = {"2314", "76101"}
+from desk_ui import policy as _policy
+
+# R10：解禁 3443／3037／3374／5274／76101／00631L；只剩已下市代號不給買賣點
+RESTRICTED_CODES = set(_policy.PERMANENT_BAN)
+ISOLATED_CODES = set(_policy.BLOCKED_CODES)
 
 DIVIDEND_DEFENSE_UNIVERSE: list[tuple[str, str]] = [
     ("2603.TW", "2603 長榮"),
@@ -78,31 +82,32 @@ def _inject_tm_mobile_css() -> None:
         """
         <style>
         .tm-disclaimer {
-            background: rgba(245, 158, 11, 0.12);
-            border: 1px solid rgba(245, 158, 11, 0.45);
+            background: rgba(161, 92, 7, 0.09);
+            border: 1px solid rgba(161, 92, 7, 0.32);
             border-radius: 10px;
-            padding: 0.65rem 0.85rem;
+            padding: 0.7rem 0.9rem;
             font-size: 0.84rem;
-            line-height: 1.5;
+            line-height: 1.55;
             margin-bottom: 0.75rem;
             word-break: break-word;
         }
         .tm-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-            gap: 0.5rem;
+            gap: 0.6rem;
             width: 100%;
             margin-bottom: 0.75rem;
             box-sizing: border-box;
         }
         .tm-card {
-            background: rgba(128, 128, 128, 0.08);
-            border: 1px solid rgba(128, 128, 128, 0.22);
-            border-radius: 11px;
-            padding: 0.7rem 0.8rem;
+            background: var(--qt-surface, rgba(128, 128, 128, 0.06));
+            border: 1px solid var(--qt-line, rgba(128, 128, 128, 0.22));
+            border-radius: 10px;
+            padding: 0.75rem 0.9rem;
             min-width: 0;
             box-sizing: border-box;
             word-break: break-word;
+            box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
         }
         .tm-title {
             font-size: 0.78rem;
@@ -112,18 +117,21 @@ def _inject_tm_mobile_css() -> None:
         }
         .tm-val {
             font-size: 1.18rem;
-            font-weight: 800;
+            font-weight: 700;
+            font-family: "JetBrains Mono", ui-monospace, monospace;
+            font-variant-numeric: tabular-nums;
             line-height: 1.25;
             margin-bottom: 0.15rem;
         }
         .tm-sub {
             font-size: 0.76rem;
             opacity: 0.85;
-            line-height: 1.3;
+            line-height: 1.35;
         }
         .tm-box {
-            background: rgba(128, 128, 128, 0.06);
-            border-left: 4px solid #0ea5e9;
+            background: var(--qt-subtle, rgba(128, 128, 128, 0.05));
+            border: 1px solid var(--qt-line, rgba(128, 128, 128, 0.22));
+            border-left: 3px solid #0F5C6E;
             border-radius: 10px;
             padding: 0.8rem 0.95rem;
             margin-bottom: 0.65rem;
@@ -203,16 +211,20 @@ def compute_exposure_and_top_risk() -> dict[str, Any]:
     def _ftd_status(df: pd.DataFrame | None) -> str:
         if df is None or len(df) < 20:
             return "★待核對"
-        sub = df.tail(20)
-        low_idx = sub["Low"].idxmin() if "Low" in sub.columns else sub["Close"].idxmin()
-        pos = sub.index.get_loc(low_idx)
+        # 漲幅與量增要在切片前算好，否則第 4 日沒有前一日可比，永遠算不到
+        full = df.assign(_ret=df["Close"].pct_change(),
+                         _vol_up=(df["Volume"] > df["Volume"].shift(1)) if "Volume" in df.columns else False)
+        sub = full.tail(20)
+        lows = pd.to_numeric(sub["Low"] if "Low" in sub.columns else sub["Close"], errors="coerce").to_numpy()
+        if np.isnan(lows).all():
+            return "★待核對"
+        pos = int(np.nanargmin(lows))
         days_since_low = (len(sub) - 1) - pos
         if days_since_low < 4:
             return f"反彈第 {days_since_low} 日（尚未進入第 4-10 日跟進窗）"
         if days_since_low <= 10:
             recent = sub.iloc[pos + 4 :]
-            rets = recent["Close"].pct_change()
-            if (rets >= 0.0125).any():
+            if ((recent["_ret"] >= 0.0125) & recent["_vol_up"]).any():
                 return f"第 {days_since_low} 日窗口出現放量強彈訊號（仍須防破低）"
             return f"反彈第 {days_since_low} 日（等待單日 >= +1.25% 帶量跟進日）"
         return "距近期低點逾 10 日（依均線結構判定）"
@@ -237,7 +249,12 @@ def compute_exposure_and_top_risk() -> dict[str, Any]:
         risk_score += 10
     risk_score = max(0, min(100, risk_score))
 
-    if risk_score >= 70:
+    if any(x is None for x in (tw_dist, sp_dist, vix_last, tw_below_ma20)):
+        # 四項缺任何一項都不給綠燈：缺資料不等於沒有風險
+        missing = "、".join(n for n, x in (("台股出貨日", tw_dist), ("美股出貨日", sp_dist), ("VIX", vix_last),
+                                          ("台股月線", tw_below_ma20)) if x is None)
+        posture, cash_band, light, risk_score = f"缺少{missing}，暫不判斷", "35%～40%", "★待核對", None
+    elif risk_score >= 70:
         posture, cash_band, light = "高防禦警戒（收縮曝險）", "35%～40%", "🔴 紅燈防禦"
     elif risk_score >= 45:
         posture, cash_band, light = "中性警戒（分批限價、禁追高）", "30%～35%", "🟡 黃燈警戒"
@@ -285,18 +302,22 @@ def compute_exit_and_vol_plan(raw_symbol: str, target_vol_pct: float = 15.0) -> 
 
     rets = c.pct_change().dropna()
     vol20 = float(rets.tail(20).std() * np.sqrt(252) * 100) if len(rets) >= 20 else None
-    vol60 = float(rets.tail(60).std() * np.sqrt(252) * 100) if len(rets) >= 60 else vol20
+    vol60 = float(rets.tail(60).std() * np.sqrt(252) * 100) if len(rets) >= 60 else None   # R11.4：樣本不足不沿用 20 日值
 
     # volatility-target-sizer 純比例公式（不觸及個人金額）
     ref_vol = max(vol20 or 20.0, 5.0)
     raw_weight = min(100.0, round((target_vol_pct / ref_vol) * 100.0, 1))
-    # 針對 00631L 等槓桿 ETF 額外壓低建議權重參考並強制禁加碼提醒
-    is_00631L = code == "00631L"
+    # 針對 00631L 等槓桿 ETF 額外壓低建議權重參考（波動約為大盤兩倍）
+    is_00631L = code in _policy.LEVERAGED_ETFS
     if is_00631L:
         raw_weight = min(raw_weight, 10.0)
 
+    from desk_ui import entry as _entry, verdict as _verdict
+    main = _verdict.unify(_entry.analyze(_verdict.frame_from_ohlc(df)), last) or {}
     return {
         "ok": True,
+        "main_stop": main.get("stop"),
+        "main_title": main.get("title", "★待核對（日線不足）"),
         "symbol": sym,
         "code": code,
         "price": last,
@@ -392,9 +413,9 @@ def compute_dividend_defense_ranking() -> pd.DataFrame:
         ma20 = float(c.rolling(20).mean().iloc[-1])
         above = last >= ma20
         vol = float(c.pct_change().dropna().tail(60).std() * np.sqrt(252) * 100)
-        dy_raw = _safe_float(info.get("dividendYield"))
-        # yfinance dividendYield 有時已為百分比（如 5.2）或小數（如 0.052）
-        dy_pct = (dy_raw * 100.0) if (dy_raw is not None and dy_raw < 0.5) else dy_raw
+        # 與十大指標頁共用同一算法（年配息 ÷ 股價優先；Yahoo 的 dividendYield 已是百分比，不再乘 100）
+        from stock_analysis_v117 import dividend_yield_pct
+        dy_pct = dividend_yield_pct(info, last)
         pe = _safe_float(info.get("trailingPE"))
 
         score = 40
@@ -465,7 +486,7 @@ def render_tradermonty_suite_hub_mode() -> None:
             <div class="tm-grid">
                 <div class="tm-card">
                     <div class="tm-title">啟發式做頭風險分</div>
-                    <div class="tm-val">{exp['risk_score']} / 100</div>
+                    <div class="tm-val">{f"{exp['risk_score']} / 100" if exp['risk_score'] is not None else '★待核對'}</div>
                     <div class="tm-sub">&gt;=70 高防禦 / &lt;45 穩健</div>
                 </div>
                 <div class="tm-card">
@@ -490,18 +511,19 @@ def render_tradermonty_suite_hub_mode() -> None:
 
         st.markdown("#### 🛡️ 下單前 6 項紀律檢核閘門（`pre-trade-discipline-gate`）")
         st.caption("規劃現股零股前逐項勾選，任一紅線未過即自動攔截提醒：")
-        g1 = st.checkbox("✅ 1. 本次為「現股零股 ROD 限價單」（絕不做空、不放空、不當沖、零槓桿）", value=True, key="tm_g1")
-        g2 = st.checkbox("✅ 2. 標的已避開永久禁區（3443/3037/3374/5274）與隔離股（2314/76101）", value=True, key="tm_g2")
-        g3 = st.checkbox("✅ 3. 並非在 09:00～10:00 開盤衝動追高或接急跌刀", value=False, key="tm_g3")
-        g4 = st.checkbox("✅ 4. 並非對 00631L（正2槓桿 ETF）進行加碼或攤平", value=True, key="tm_g4")
-        g5 = st.checkbox("✅ 5. 保留防禦現金已達標（常態 25%～40%，紅燈 35%～40%）", value=True, key="tm_g5")
-        g6 = st.checkbox("✅ 6. 已先寫好「論點推翻條件」與 2.0x ATR 防守底線", value=False, key="tm_g6")
+        g1 = st.checkbox("1. 本次為「現股零股 ROD 限價單」（絕不做空、不放空、不當沖、零槓桿）", value=True, key="tm_g1")
+        g2 = st.checkbox("2. 標的非已下市股（2314 台揚已於 2026/12/21 終止上市）", value=True, key="tm_g2")
+        g3 = st.checkbox("3. 並非在 09:00～10:00 開盤衝動追高或接急跌刀", value=False, key="tm_g3")
+        g4 = st.checkbox("4. 不對槓桿型 ETF（如 00631L，波動約大盤兩倍）加碼或攤平", value=True, key="tm_g4")
+        g5 = st.checkbox("5. 保留防禦現金已達標（常態 25%～40%，紅燈 35%～40%）", value=True, key="tm_g5")
+        g6 = st.checkbox("6. 已先寫好「論點推翻條件」與主防守價", value=False, key="tm_g6")
 
         passed = all([g1, g2, g3, g4, g5, g6])
         if passed:
             st.success("✅ **通過 6 項紀律閘門**（僅供量化研究檢核，請依單筆零股規格理性執行）。")
         else:
-            st.error("🚫 **紀律閘門攔截**：尚有未滿足之風控條件，建議先暫緩操作、保持觀望與現金防禦！")
+            _miss = "、".join(f"第 {i} 項" for i, g in enumerate([g1, g2, g3, g4, g5, g6], 1) if not g)
+            st.error(f"🚫 **紀律閘門攔截**：{_miss}尚未勾選確認，建議先暫緩操作、保持觀望與現金防禦！")
 
     # ==================== Tab 2: Exit Manager ====================
     with tabs[1]:
@@ -527,20 +549,22 @@ def render_tradermonty_suite_hub_mode() -> None:
                     st.session_state.tm_sym = qs
                     st.rerun()
 
-        plan = compute_exit_and_vol_plan(st.session_state.tm_sym, 15.0)
-        if not plan.get("ok"):
+        stop_text = _policy.no_diagnosis_text(st.session_state.tm_sym)   # 已下市、可轉債不試算
+        plan = {} if stop_text else compute_exit_and_vol_plan(st.session_state.tm_sym, 15.0)
+        if stop_text:
+            st.warning(stop_text)
+        elif not plan.get("ok"):
             st.warning(plan.get("error"))
         else:
-            if plan["is_restricted"]:
-                st.error("🚫 **永久絕對禁區警告**：3443/3037/3374/5274 全面禁碰，僅供數據檢視！")
-            elif plan["is_isolated"]:
-                st.error("⚠️ **風險隔離警告**：2314/76101 嚴禁買進與接刀！")
-            elif plan["is_00631L"]:
-                st.warning("💎★ **00631L 特別監控紀律**：永遠嚴禁再加碼、嚴禁攤平！若反彈遇壓可依下方均線與 ATR 分批適度調節回收防禦現金。")
+            if plan["is_00631L"]:
+                st.info(_policy.leverage_text(plan["code"]) + "權重參考上限 10%。")
 
             pct_cls = "tm-up" if plan["pct"] > 0 else "tm-dn"
             st.markdown(
                 f"""
+                <div class="tm-box"><b>主結論：{plan['main_title']}</b><br>
+                    主防守價 <b>{f"{plan['main_stop']:,.2f}" if plan['main_stop'] else '★待核對'}</b>
+                    （與個股頁相同；下方 ATR 與均線只是波動參考，不是停損）</div>
                 <div class="tm-grid">
                     <div class="tm-card">
                         <div class="tm-title">{plan['symbol']} 最新價</div>
@@ -553,12 +577,12 @@ def render_tradermonty_suite_hub_mode() -> None:
                         <div class="tm-sub">單日平均震幅參考</div>
                     </div>
                     <div class="tm-card">
-                        <div class="tm-title">短波段保護 (1.5x ATR)</div>
+                        <div class="tm-title">波動參考 (1.5x ATR)</div>
                         <div class="tm-val">{plan['stop_15atr']:,.2f}</div>
                         <div class="tm-sub">5MA {plan['ma5']:,.1f} / 10MA {plan['ma10']:,.1f}</div>
                     </div>
                     <div class="tm-card">
-                        <div class="tm-title">波段防插針 (2.0x ATR)</div>
+                        <div class="tm-title">波動參考 (2.0x ATR)</div>
                         <div class="tm-val">{plan['stop_20atr']:,.2f}</div>
                         <div class="tm-sub">20MA {plan['ma20']:,.1f} / 60MA {plan['ma60']:,.1f}</div>
                     </div>
@@ -567,7 +591,7 @@ def render_tradermonty_suite_hub_mode() -> None:
                     <b>📋 現股波段三階分批保護參考（純分析・非投資建議）</b><br>
                     • <b>第 1 階（高檔獲利保護）</b>：乖離過大或爆量留長上影線時，可評估先減碼部分鎖定現金。<br>
                     • <b>第 2 階（短線轉弱警戒）</b>：收盤有效跌破 <b>10MA（{plan['ma10']:,.2f}）</b> 或 <b>1.5x ATR（{plan['stop_15atr']:,.2f}）</b> 時停止加碼。<br>
-                    • <b>第 3 階（波段結構失效）</b>：帶量有效跌破 <b>20MA（{plan['ma20']:,.2f}）</b> 與 <b>2.0x ATR（{plan['stop_20atr']:,.2f}）</b> 時啟動防禦減倉。
+                    • <b>第 3 階（波段結構失效）</b>：帶量有效跌破 <b>20MA（{plan['ma20']:,.2f}）</b> ，或跌破<b>主防守價（{f"{plan['main_stop']:,.2f}" if plan['main_stop'] else '★待核對'}）</b>時依紀律離場。
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -578,8 +602,10 @@ def render_tradermonty_suite_hub_mode() -> None:
         st.markdown("### ⚖️ 實現波動率目標權重控管（`volatility-target-sizer`）")
         st.caption("純粹以波動率推算權重比例上限（不詢問也不試算您的個人總資金）")
         target_vol = st.slider("設定目標年化波動率上限 (%)", min_value=8, max_value=25, value=15, step=1, key="tm_tvol")
-        vplan = compute_exit_and_vol_plan(st.session_state.tm_sym, float(target_vol))
-        if vplan.get("ok"):
+        vplan = {} if stop_text else compute_exit_and_vol_plan(st.session_state.tm_sym, float(target_vol))
+        if stop_text:
+            st.warning(stop_text)
+        elif vplan.get("ok"):
             v20 = vplan["vol20"]
             v60 = vplan["vol60"]
             cap = vplan["target_weight_cap"]
@@ -611,8 +637,10 @@ def render_tradermonty_suite_hub_mode() -> None:
     with tabs[3]:
         st.markdown("### 🎯 VCP 5 分 K 盤中結構純檢核（`vcp-intraday-entry`）")
         st.caption("⚠️ 本功能僅供盤中量價結構觀察與防追高警示，**絕不建議當沖或市價追單**。")
-        chk = compute_vcp_intraday_check(st.session_state.tm_sym)
-        if not chk.get("ok"):
+        chk = {} if stop_text else compute_vcp_intraday_check(st.session_state.tm_sym)
+        if stop_text:
+            st.warning(stop_text)
+        elif not chk.get("ok"):
             st.warning(chk.get("error"))
         else:
             rvol_str = f"{chk['rvol']:.2f}x" if chk["rvol"] is not None else "★待核對（休市）"

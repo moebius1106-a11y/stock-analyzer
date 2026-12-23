@@ -3,7 +3,7 @@
 設計原則：
 1. 100% 手機 RWD 防跑版：全站採用 CSS auto-fit 響應式網格與可橫向滑動表格，不擠壓不破版。
 2. 零捏造數據（data-quality-checker）：所有數字皆來自即時抓取（Yahoo Finance / FRED / TWSE），缺失一律標註 ★待核對。
-3. 硬性風控底線：台股紅漲綠跌；自動標示永久禁區 (3443/3037/3374/5274) 與風險隔離 (2314/76101)；絕不硬編個人持股張數。
+3. 硬性風控底線：台股紅漲綠跌；R10 解禁 3443/3037/3374/5274/76101，2314 已下市標示不給買賣點；絕不硬編個人持股張數。
 4. 支援「一句話換股票 Skill」：讀取 data/research_desk_focus.json 自動連動最新指定研究標的。
 """
 
@@ -34,8 +34,11 @@ logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 BASE_DIR = Path(__file__).resolve().parent
 TAIPEI_TZ = timezone(timedelta(hours=8))
 
-RESTRICTED_CODES = {"3443", "3037", "3374", "5274"}
-ISOLATED_CODES = {"2314", "76101"}
+from desk_ui import policy as _policy
+
+# R10：解禁 3443／3037／3374／5274／76101／00631L；只剩已下市代號不給買賣點
+RESTRICTED_CODES = set(_policy.PERMANENT_BAN)
+ISOLATED_CODES = set(_policy.BLOCKED_CODES)
 
 SECTOR_ETFS: list[tuple[str, str]] = [
     ("SOXX", "半導體 (SOXX)"),
@@ -108,43 +111,47 @@ def _inject_research_desk_css() -> None:
             box-sizing: border-box;
         }
         .rd-card {
-            background: rgba(128, 128, 128, 0.08);
-            border: 1px solid rgba(128, 128, 128, 0.22);
-            border-radius: 12px;
-            padding: 0.75rem 0.85rem;
+            background: var(--qt-surface, rgba(128, 128, 128, 0.06));
+            border: 1px solid var(--qt-line, rgba(128, 128, 128, 0.22));
+            border-radius: 10px;
+            padding: 0.75rem 0.9rem;
             box-sizing: border-box;
             min-width: 0;
             word-break: break-word;
+            box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
         }
         .rd-card-title {
-            font-size: 0.80rem;
+            font-size: 0.78rem;
             opacity: 0.82;
             font-weight: 600;
             margin-bottom: 0.25rem;
             line-height: 1.25;
         }
         .rd-card-val {
-            font-size: 1.22rem;
-            font-weight: 800;
+            font-size: 1.2rem;
+            font-weight: 700;
+            font-family: "JetBrains Mono", ui-monospace, monospace;
+            font-variant-numeric: tabular-nums;
             line-height: 1.25;
             margin-bottom: 0.15rem;
         }
         .rd-card-sub {
-            font-size: 0.78rem;
+            font-size: 0.76rem;
             opacity: 0.85;
-            line-height: 1.3;
+            line-height: 1.35;
         }
         .rd-banner {
-            border-radius: 13px;
-            padding: 0.95rem 1.05rem;
+            border-radius: 12px;
+            padding: 0.95rem 1.1rem;
             margin-bottom: 0.8rem;
-            border: 1px solid rgba(128, 128, 128, 0.28);
+            border: 1px solid var(--qt-line, rgba(128, 128, 128, 0.24));
             line-height: 1.55;
             word-break: break-word;
         }
         .rd-paper {
-            background: rgba(128, 128, 128, 0.06);
-            border-left: 4px solid #3b82f6;
+            background: var(--qt-subtle, rgba(128, 128, 128, 0.05));
+            border: 1px solid var(--qt-line, rgba(128, 128, 128, 0.22));
+            border-left: 3px solid #0F5C6E;
             border-radius: 10px;
             padding: 0.85rem 1rem;
             margin-bottom: 0.65rem;
@@ -152,14 +159,14 @@ def _inject_research_desk_css() -> None:
             word-break: break-word;
         }
         .rd-paper-warn {
-            border-left-color: #ef4444;
+            border-left-color: #C4243D;
         }
         .rd-paper-gap {
-            border-left-color: #f59e0b;
+            border-left-color: #A15C07;
         }
-        .rd-up { color: #ef4444 !important; font-weight: 700; }
-        .rd-dn { color: #22c55e !important; font-weight: 700; }
-        .rd-flat { color: #94a3b8 !important; font-weight: 700; }
+        .rd-up { color: #C4243D !important; font-weight: 700; }   /* R11.4 對比 ≥4.5 */
+        .rd-dn { color: #0C7A59 !important; font-weight: 700; }
+        .rd-flat { color: #525A65 !important; font-weight: 700; }
 
         /* 手機端 Tabs 橫向平滑捲動，避免換行擠壓 */
         div[data-testid="stTabs"] [role="tablist"] {
@@ -481,6 +488,7 @@ def _fetch_stock_research_pack(raw_symbol: str) -> dict[str, Any]:
         "target_mean": _safe_float(info.get("targetMeanPrice")),
         "is_restricted": code_clean in RESTRICTED_CODES,
         "is_isolated": code_clean in ISOLATED_CODES,
+        "code": code_clean,
         "updated_at": datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M:%S CST"),
     }
 
@@ -744,10 +752,8 @@ def render_research_desk_hub_mode() -> None:
         if not pack.get("ok"):
             st.error(pack.get("error", "查無資料"))
         else:
-            if pack["is_restricted"]:
-                st.error("🚫 **V10.25 永久絕對禁區警告**：此標的屬於全面禁碰清單（3443/3037/3374/5274），僅供數據檢視，嚴禁交易！")
-            elif pack["is_isolated"]:
-                st.error("⚠️ **風險隔離警告**：此標的具下市或極低流動性風險（2314/76101），嚴禁買進或接刀！")
+            if pack["is_isolated"]:
+                st.error("🚫 " + _policy.blocked_text(pack.get("code") or ""))
 
             ma_trend = "🔺 多頭排列" if (pack["price"] > pack["ma20"] > pack["ma60"]) else (
                 "🔻 空頭壓抑" if (pack["price"] < pack["ma20"] < pack["ma60"]) else "⚖️ 均線震盪整理"
@@ -821,7 +827,9 @@ def render_research_desk_hub_mode() -> None:
                 if (pack["target_mean"] and pack["price"])
                 else None
             )
-            tgt_str = f"{pack['target_mean']:,.2f}（潛在空間 {tgt_gap:+.1f}%）" if tgt_gap is not None else "★待核對"
+            tgt_str = f"{pack['target_mean']:,.2f}（潛在空間 {tgt_gap:+.1f}%；Yahoo 共識，未揭露券商與日期）" if tgt_gap is not None else "★待核對"
+            if tgt_gap is not None and (tgt_gap > 80 or tgt_gap < -45):   # R11.3：差距過大多為未調整除權或過時資料
+                tgt_str = f"★待核對（{pack['target_mean']:,.2f} 與現價差距 {tgt_gap:+.0f}%，疑似過時，不採用）"
 
             st.markdown(
                 f"""
@@ -960,4 +968,4 @@ def render_research_desk_hub_mode() -> None:
             {"模組資料": "一句話換股票連動檔", "權威來源": "data/research_desk_focus.json", "更新頻率": "由 stock-research-desk Skill 觸發更新"},
         ])
         st.dataframe(src_table, use_container_width=True, hide_index=True)
-        st.success(f"✅ 本頁所有數據均經即時 API 驗證（最後檢查時間：`{thermo['updated_at']}`），查無資料一律標註 `★待核對`，絕不捏造。")
+        st.success(f"✅ 標示「即時」的數字取自上表來源（最後檢查時間：`{thermo['updated_at']}`）；週報文字與事件日曆是人工整理，過期會另外標示。查無資料標 `★待核對`。")
