@@ -38,9 +38,9 @@ def _align_release():
         for name in ("desk_ui.external_score", "desk_ui.daily_levels", "desk_ui.verdict", "desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report",
                      "gemini_client", "taiex_19modules", "ai_research_agents", "tradermonty_suite",
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
-                     "desk_ui.us_market", "quant_enhancer", "sim_monitor_panel"):
+                     "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r126":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r127":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -3863,6 +3863,12 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
                                 unsafe_allow_html=True)
             except Exception:
                 st.caption("當日目標價與回檔：★待核對（日線格式無法解析）")
+        # R12.6：28 種選股法命中（收盤資料，不影響主結論與主防守價）
+        if mode_type == "tw":
+            from desk_ui import screens28 as _s28
+            _s28_pack, _ = _s28.ready(timeout=6)
+            if _s28_pack:
+                st.markdown(_s28.stock_html(_s28_pack, ticker_raw, datetime.now(TAIPEI_TZ), dark=_dark), unsafe_allow_html=True)
     has_ma20_flag = res.get('ma_status', {}).get('has_ma20', True)
     is_downtrend = bool(has_ma20_flag and (res.get('is_breakdown', False) or (res['close'] < res['ma_status']['ma20_val'])))
     close = safe_float(res.get('close', 0.0))
@@ -6267,16 +6273,24 @@ with _primary_workspace:
         from market_screener_v1110 import render_twse_market_screener_mode
 
         def _jump_to_tw_diag(code: str) -> None:
-            ticker = f"{code}.TW"
+            ticker = code if "." in str(code) else f"{code}.TW"
             st.session_state.update(tw_ticker_field=ticker, selected_tw_ticker=ticker,
                                     analysis_cache_tw=None, auto_run_tw=True)
             st.session_state["main_mode"] = "tw_stock"
             st.rerun()
 
-        render_twse_market_screener_mode(
-            stock_names=GLOBAL_STOCK_NAMES,
-            on_pick_stock_fn=_jump_to_tw_diag,
-        )
+        # R12.6：同一頁提供兩種選股——28 種型態／強度選股法，以及證交所估值與外資連買
+        _scr_tool = st.radio("選股工具", ["28 種選股法（型態與強度）", "證交所估值與外資連買"], horizontal=True, key="scr_tool")
+        if _scr_tool.startswith("28"):
+            from desk_ui import screens28 as _s28
+            _my = st.session_state.get("mqd_watch_codes")
+            _s28.render(stock_names=GLOBAL_STOCK_NAMES, on_pick=_jump_to_tw_diag,
+                        my_codes=_my if isinstance(_my, list) and _my else None)
+        else:
+            render_twse_market_screener_mode(
+                stock_names=GLOBAL_STOCK_NAMES,
+                on_pick_stock_fn=_jump_to_tw_diag,
+            )
 
 # 盤中 30 秒非阻塞式自動刷新控制器 (僅在即時看盤室且勾選時啟動前端計時，不阻塞 Python 執行緒)
 if auto_refresh and st.session_state.get("main_mode") == "live_watch":

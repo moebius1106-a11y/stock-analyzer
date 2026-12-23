@@ -32,7 +32,7 @@ import gemini_client
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
 
-REFRESH_REVISION = "11120-r126"
+REFRESH_REVISION = "11120-r127"
 
 
 def _safe_float(val, default=0.0):

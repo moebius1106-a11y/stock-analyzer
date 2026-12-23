@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r126"
+REFRESH_REVISION = "11120-r127"
 
 
 def _refresh_ticks_if_due(
@@ -3385,6 +3385,12 @@ def render_mobile_chip_hub_mode(
             _dl_res = None
         if not restricted:
             st.markdown(_dl.strip_html(_dl_res, dark=_is_dark_theme()), unsafe_allow_html=True)
+            # R12.6：28 種選股法命中；背景載入，還沒好就先不顯示
+            from desk_ui import screens28 as _s28
+            _s28_pack, _ = _s28.ready(timeout=0.05)
+            if _s28_pack:
+                st.markdown(_s28.stock_html(_s28_pack, yf_tk, datetime.now(TAIPEI_TZ), dark=_is_dark_theme()),
+                            unsafe_allow_html=True)
         shown = not restricted and render_desk(
             frame, ew_res, note, "daily_desk_"+yf_tk, name=cur.get("name") or sel_code,
             symbol=yf_tk, status=badge, price=cur.get("price"), pct=cur.get("pct_change"),
