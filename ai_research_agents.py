@@ -32,7 +32,7 @@ import gemini_client
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
 
-REFRESH_REVISION = "11120-r134"
+REFRESH_REVISION = "11120-r135"
 
 
 def _safe_float(val, default=0.0):
@@ -628,7 +628,7 @@ def render_stock_ai_agents_expander(
                 "rel_alpha_20d_pct": round(_safe_float(res.get("rel_alpha_20d")), 2),
             },
             "weekly_structure": weekly_tech,
-            "vix_environment": vix_info if vix_info else {"status": "未載入"},
+            "vix_environment": vix_info if vix_info and vix_info.get("has_data", True) else {"status": "★待核對：沒有 VIX 資料，不得填入或推測數值"},
         }
         if res.get("quant_enhancer_suite"):
             context_payload["quant_enhancer_v1025"] = res.get("quant_enhancer_suite")

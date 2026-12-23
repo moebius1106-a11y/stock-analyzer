@@ -40,7 +40,7 @@ def _align_release():
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
                      "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r134":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r135":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -3421,8 +3421,8 @@ def fetch_gemini_qualitative_playbook(
     is_breakdown: bool,
     k_type: str,
     gap_pct: float,
-    vix_price: float,
-    vix_pct: float,
+    vix_line: str,
+    vix_ok: bool,
     rel_alpha_20d: float,
     rec_label: str,
     news_titles_tuple: tuple
@@ -3433,7 +3433,7 @@ def fetch_gemini_qualitative_playbook(
     if not api_key:
         return False, "⚠️ 尚未設定 Gemini API Key。請展開頁面頂部「⚙️ 個人風控本金、當沖折讓與看盤備忘錄」填入金鑰，或於 Streamlit Secrets 設定 `GEMINI_API_KEY`。"
 
-    news_str = "；".join(news_titles_tuple[:3]) if news_titles_tuple else "目前無重大異常外電"
+    news_str = "；".join(news_titles_tuple[:3]) if news_titles_tuple else "★待核對（沒有取得外電標題，不代表沒有消息）"
     trend_state = "跌破月線(20MA)空方防守格局" if is_breakdown else "站穩月線(20MA)之上多方控盤格局"
 
     prompt_text = (
@@ -3449,7 +3449,8 @@ def fetch_gemini_qualitative_playbook(
         f"- 開盤型態：{k_type}（跳空幅度：{gap_pct:+.2f}%）\n"
         f"- 近 20 日相對大盤超額報酬 (Alpha)：{rel_alpha_20d:+.2f}%\n"
         f"- 評等（個股為 Yahoo 共識；期貨為本站均線規則）：{rec_label}\n"
-        f"- 全市場 VIX 恐慌指數：{vix_price:.2f}（位於過去 252 日之 {vix_pct:.1f}% 歷史百分位）\n"
+        f"- 全市場 VIX 恐慌指數：{vix_line}\n"
+        f"{'' if vix_ok else '  （VIX 沒有資料：不得填入、推測或引用任何 VIX 數值與高低判斷；第 3 點請寫明「VIX ★待核對」。）' + chr(10)}"
         f"- 近期焦點外電標題：{news_str}\n\n"
         f"請嚴格依以下三個小標題輸出 Markdown：\n"
         f"1. 🎯 **多空結構與籌碼定調**（判讀技術位階與相對大盤強弱）\n"
@@ -4177,8 +4178,8 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         if st.button("🚀 呼叫 Gemini 生成即時多空應變劇本", type="primary", use_container_width=True, key=f"btn_gemini_{stable_key_suffix}"):
             with st.spinner("連線 Gemini AI 進行跨維度質化劇本推演中…"):
                 vix_d = fetch_vix_percentile()
-                vix_p_val = safe_float(vix_d.get("vix_price"), 18.0) if vix_d.get("has_data") else 18.0
-                vix_pct_val = safe_float(vix_d.get("vix_pct"), 50.0) if vix_d.get("has_data") else 50.0
+                from desk_ui.us_market import vix_text as _vix_text
+                vix_line, vix_ok = _vix_text(vix_d, datetime.now(timezone.utc))
                 n_items = fetch_stock_news(ticker_raw) if (ticker_raw and mode_type != "futures") else []
                 n_titles = tuple( item["title"] for item in n_items[:3] ) if n_items else ()
                 sel_model = str(st.session_state.get("gemini_model_choice", ""))
@@ -4194,12 +4195,14 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
                     is_breakdown=bool(is_downtrend),
                     k_type=str(res.get("k_type", "")),
                     gap_pct=safe_float(res.get("gap_pct", 0.0)),
-                    vix_price=vix_p_val,
-                    vix_pct=vix_pct_val,
+                    vix_line=vix_line,
+                    vix_ok=vix_ok,
                     rel_alpha_20d=safe_float(res.get("rel_alpha_20d", 0.0)),
                     rec_label=str(an_data.get("rec_label", "中立")),
                     news_titles_tuple=n_titles
                 )
+                if ok_flag:
+                    ai_text += f"\n\n本次採用的 VIX：{vix_line}"
                 st.session_state[ai_cache_key] = (ok_flag, ai_text)
 
         if ai_cache_key in st.session_state:

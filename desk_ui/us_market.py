@@ -8,11 +8,12 @@
 """
 from __future__ import annotations
 
+import math
 from datetime import date, datetime, time, timedelta, timezone
 from html import escape
 from zoneinfo import ZoneInfo
 
-REFRESH_REVISION = "11120-r134"
+REFRESH_REVISION = "11120-r135"
 ET = ZoneInfo("America/New_York")
 TPE = timezone(timedelta(hours=8))
 YEARS = (2026, 2027, 2028)
@@ -70,6 +71,19 @@ def close_note(day: str | None, now: datetime) -> tuple[str, bool]:
     lag = close_lag(day, now)
     text = f"{day[5:].replace('-', '/')} 收盤"
     return (f"{text}・資料慢 {lag} 個交易日", True) if lag else (text, False)
+
+
+def vix_text(info, now: datetime) -> tuple[str, bool]:
+    """R13.2：給 AI 與畫面用的 VIX 文字。沒有有效數值就寫★待核對，不代入任何預設值。"""
+    info = info if isinstance(info, dict) and info.get("has_data") else {}
+    try:
+        price, pct = float(info["vix_price"]), float(info["vix_pct"])
+    except (KeyError, TypeError, ValueError):
+        return "★待核對（查無資料）", False
+    if not (math.isfinite(price) and price > 0 and math.isfinite(pct) and 0 <= pct <= 100):
+        return "★待核對（查無資料）", False
+    day = close_note(info.get("date"), now)[0]
+    return f"{price:.2f}（{day + '；' if day else ''}過去 252 日的 {pct:.1f}% 百分位）", True
 
 
 def status(now: datetime) -> dict | None:
