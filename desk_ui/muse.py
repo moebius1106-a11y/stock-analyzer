@@ -14,7 +14,7 @@ from html import escape
 
 import streamlit as st
 
-REFRESH_REVISION = "11120-r133"
+REFRESH_REVISION = "11120-r134"
 THEME = "深空曜石・Muse 玻璃流光"
 FX_LEVELS = ["關閉", "低", "中", "高"]
 
@@ -333,7 +333,7 @@ TOURS = {**PATHS, "news": ("🆕 新功能巡禮", "美股時段 → 大盤目�
      "在主結論正下方。價位是參考線，能不能進場、哪裡離場，一律以主結論與主防守價為準。"),
     ("twse_screener", None, "④ 28 種選股法",
      "先到「28 種方法與績效」看各方法過去的實際績效，再回「選股結果」挑條件，最後帶到台股診斷。"),
-    ("stock_analysis_v117", '[data-testid="stMetric"]', "⑤ 留意資料日期",
+    ("stock_analysis_v117", ".st-key-v117_code", "⑤ 留意資料日期",
      "按「開始分析」後，美股指數與 VIX 都會標收盤日期。看到「資料慢」或★待核對，先不要拿它做決定。"),
 ])}
 
