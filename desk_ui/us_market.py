@@ -12,7 +12,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from html import escape
 from zoneinfo import ZoneInfo
 
-REFRESH_REVISION = "11120-r130"
+REFRESH_REVISION = "11120-r131"
 ET = ZoneInfo("America/New_York")
 TPE = timezone(timedelta(hours=8))
 YEARS = (2026, 2027, 2028)
@@ -44,6 +44,32 @@ def segments(d: date) -> list[tuple[str, datetime, datetime]]:
     if d >= NIGHT_START:
         out.insert(0, ("night", at(d - timedelta(days=1), 21), at(d, 4)))
     return out
+
+
+def close_lag(day: str | None, now: datetime) -> int | None:
+    """R13.0：某個收盤日比「最近一場已收盤的正規盤」慢幾個交易日；收盤後 20 分鐘才算定案。日曆未收錄或日期無效回 None。"""
+    try:
+        have = date.fromisoformat(str(day))
+    except ValueError:
+        return None
+    d = now.astimezone(ET).date()
+    if have.year not in YEARS or d.year not in YEARS or have > d:
+        return None
+    lag = 0
+    while d > have:
+        regular = next((b for k, _, b in segments(d) if k == "regular"), None)
+        lag += regular is not None and now >= regular + timedelta(minutes=20)
+        d -= timedelta(days=1)
+    return lag
+
+
+def close_note(day: str | None, now: datetime) -> tuple[str, bool]:
+    """收盤日期的畫面文字，以及資料是否落後。"""
+    if not day:
+        return "", False
+    lag = close_lag(day, now)
+    text = f"{day[5:].replace('-', '/')} 收盤"
+    return (f"{text}・資料慢 {lag} 個交易日", True) if lag else (text, False)
 
 
 def status(now: datetime) -> dict | None:

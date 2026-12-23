@@ -82,7 +82,7 @@ _policy = _load_policy()
 RESTRICTED_CODES = set(_policy.PERMANENT_BAN)
 ISOLATED_CODES = set(_policy.BLOCKED_CODES)
 
-REFRESH_REVISION = "11120-r130"
+REFRESH_REVISION = "11120-r131"
 
 
 # ============================================================================
@@ -1013,7 +1013,10 @@ def _fetch_overnight_and_vix(industry: str, use_overnight: bool, use_vix: bool) 
     if use_overnight:
         got, same_day = _us_index_closes(industry)
         overnight = xs.overnight_score({k: v[0] if v else [] for k, v in got.items()}, industry) if same_day else None
-    vix = xs.vix_state((_us_closes("^VIX", "2y", 260) or ([],))[0]) if use_vix else None
+    values, day = (_us_closes("^VIX", "2y", 260) if use_vix else None) or ([], "")
+    vix = xs.vix_state(values)
+    if vix:
+        vix["date"] = day
     return overnight, vix
 
 
@@ -1265,9 +1268,13 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     k3.metric("個股技術分數", f"{tech_score:+.1f}", help="四大類加權：趨勢 35%、動能 25%、波動 20%、量能 20%")
     k4, k5, k6 = st.columns(3)
     k4.metric("美股隔夜分數", f"{overnight_score:+.1f}" if (use_overnight and overnight_score is not None) else ("未啟用" if not use_overnight else "★待核對"))
-    k5.metric("VIX 風險狀態", dec["vix_status"])
+    from desk_ui import us_market as um
+    vix_day, vix_late = um.close_note(vix_info.get("date"), datetime.now(timezone.utc)) if use_vix and vix_info else ("", False)
+    k5.metric("VIX 風險狀態", dec["vix_status"], delta=vix_day or None, delta_color="off", delta_arrow="off")
     k6.metric("建議部位（佔標準部位）", "暫停（★待核對）" if paused else f"{dec['suggested_pos_pct']}%",
               delta=None if paused else "公式值・未通過回測", delta_color="off", delta_arrow="off")
+    if vix_late:
+        st.caption(f"⚠️ VIX 是 {vix_day}，資料源還沒有最近一場的收盤價；風險分級與部位上限沿用這個舊數值（★待核對）。")
     st.warning(xs.BACKTEST_NOTE)
     with st.expander("📉 這套公式的回測結果（2017～2026）", expanded=False):
         st.markdown(xs.BACKTEST_DETAIL)
@@ -1279,7 +1286,7 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     us_lines = "".join(f"  - {t}\n" for t in _us_details_cached(industry)) if use_overnight else ""
     st.markdown("#### 📝 中文判斷說明")
     st.markdown(
-        f"- **綜合分數**：最終方向分數 `{dec['final_score']:+.1f}`（個股技術 `{tech_score:+.1f}`；VIX `{dec['vix_status']}`{vix_more}）。\n"
+        f"- **綜合分數**：最終方向分數 `{dec['final_score']:+.1f}`（個股技術 `{tech_score:+.1f}`；VIX `{dec['vix_status']}`{f"〔{vix_day}〕" if vix_day else ""}{vix_more}）。\n"
         f"- **偏多指標**：{'、'.join(ups) or '無'}\n- **偏空指標**：{'、'.join(downs) or '無'}\n"
         f"- **買進條件檢查**：{'；'.join(failed) if failed else '通過'}\n"
         + (f"- **美股隔夜**（{industry}權重，已收盤資料）：\n{us_lines}" if us_lines else "")

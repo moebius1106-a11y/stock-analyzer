@@ -10,7 +10,7 @@ import logging
 
 import requests
 
-REFRESH_REVISION = "11120-r130"
+REFRESH_REVISION = "11120-r131"
 
 # 2026-10 官方棄用頁：gemini-2.0-flash 已於 2026-06-01 停用；2.5 系列只開放給用過的帳號，放在最後。
 DEFAULT_MODELS = ("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash")

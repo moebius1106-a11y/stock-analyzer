@@ -40,7 +40,7 @@ def _align_release():
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
                      "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r130":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r131":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -1151,6 +1151,7 @@ def fetch_vix_percentile():
                 return {
                     "has_data": True,
                     "vix_price": curr_vix,
+                    "date": closes.index[-1].date().isoformat(),
                     "vix_pct": pct,
                     "vix_ma20": ma20_vix,
                     "status": "🟢 市場平穩無恐慌" if curr_vix < 20 else ("🟡 波動升溫警戒" if curr_vix < 30 else "🔴 市場高度恐慌崩盤區")
@@ -6199,9 +6200,12 @@ with _primary_workspace:
         vix_info = fetch_vix_percentile()
         if vix_info["has_data"]:
             v_c1, v_c2, v_c3 = st.columns(3)
-            v_c1.metric("VIX 即時恐慌指數", f"{vix_info['vix_price']:.2f}", vix_info["status"])
+            from desk_ui.us_market import close_note
+            vix_day, vix_late = close_note(vix_info.get("date"), datetime.now(timezone.utc))
+            v_c1.metric("VIX 恐慌指數（收盤）", f"{vix_info['vix_price']:.2f}", vix_info["status"])
             v_c2.metric("252 日歷史百分位 (Percentile)", f"{vix_info['vix_pct']:.1f}%", "極端恐慌區" if vix_info['vix_pct'] > 80 else ("偏高警戒" if vix_info['vix_pct'] > 60 else "常態平穩"))
             v_c3.metric("20日均價 (MA20)", f"{vix_info['vix_ma20']:.2f}")
+            st.caption(f"VIX 為 {vix_day}。" + ("資料源還沒有最近一場的收盤價，以上數值★待核對。" if vix_late else ""))
             st.caption("📌 **VIX 百分位解讀**：若百分位高於 80%，代表市場波動極度劇烈、避險情緒高漲；若低於 30%，通常代表市場流動性佳、風險偏好穩定。")
         else:
             st.info("💡 目前暫時無法取得 ^VIX 歷史行情數據。")
