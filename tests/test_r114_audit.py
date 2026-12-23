@@ -65,7 +65,7 @@ def test_wiring():
     guide = (ROOT / "desk_ui" / "guide.py").read_text(encoding="utf8")
     assert "示意圖，數字不是即時行情" in guide and "67 檔" not in guide
     rep = (ROOT / "daily_warroom_report.py").read_text(encoding="utf8")
-    assert "R12.6 一鍵戰報｜" in rep and "Top8 ✕" in rep
+    assert "R12.7 一鍵戰報｜" in rep and "Top8 ✕" in rep
     assert "已過期，不是本週行情" in (ROOT / "macro_weekly_radar.py").read_text(encoding="utf8")
     assert "範例持股（不是您的帳戶）" in (ROOT / "ai_research_agents.py").read_text(encoding="utf8")
 

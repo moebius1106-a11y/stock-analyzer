@@ -40,7 +40,7 @@ def _align_release():
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
                      "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r127":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r128":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -1142,7 +1142,8 @@ def fetch_vix_percentile():
             if isinstance(df_vix.columns, pd.MultiIndex):
                 df_vix.columns = df_vix.columns.get_level_values(0)
             from stock_analysis_v117 import completed_us_frame
-            closes = completed_us_frame(df_vix)['Close'].dropna()   # 延長時段的未完成 K 棒不算收盤
+            from stock_analysis_v117 import fill_us_close, us_close_meta
+            closes = fill_us_close(completed_us_frame(df_vix), us_close_meta(obj))['Close'].dropna()   # 延長時段的未完成 K 棒不算收盤
             if len(closes) > 20:
                 curr_vix = float(closes.iloc[-1])
                 pct = (closes < curr_vix).mean() * 100.0
@@ -2740,7 +2741,11 @@ def fetch_and_calc(ticker: str, period: str = "1y"):
         # 與模組 44（十大指標）相同定義，兩處停損距離才對得起來。
         df['ATR14'] = wilder_smooth(tr, 14, start=1)
 
-        return df.copy()
+        df = df.copy()
+        if ticker in ("TSM", "^SOX"):       # 日線缺最近一場時，頁首用這個正規盤收盤價補
+            from stock_analysis_v117 import us_close_meta
+            df.attrs["us_close"] = us_close_meta(obj)
+        return df
     except Exception:
         return None
 
@@ -4547,8 +4552,10 @@ else:
 df_market = bench_dict.get("^TWII")
 df_futures_bench = bench_dict.get("WTX=F")
 # 標示為「日線」的美股資料只用已收盤的交易日；美股盤中的未完成 K 棒不算
-from stock_analysis_v117 import completed_us_frame
+from stock_analysis_v117 import completed_us_frame, fill_us_close
 df_tsm, df_sox, df_spx = (completed_us_frame(bench_dict.get(s)) for s in ("TSM", "^SOX", "^GSPC"))
+# R12.7：Yahoo 當天日線是空值時，補同一來源的正規盤收盤價（只補收盤）
+df_tsm, df_sox = (fill_us_close(d, getattr(bench_dict.get(s), "attrs", {}).get("us_close")) for d, s in ((df_tsm, "TSM"), (df_sox, "^SOX")))
 if _first_market["fx"]:
     _f = _first_market["fx"]
     global_forex.update(twd_rate=_f["price"], source=market98.view_meta(_f),

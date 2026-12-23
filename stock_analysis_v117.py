@@ -82,7 +82,7 @@ _policy = _load_policy()
 RESTRICTED_CODES = set(_policy.PERMANENT_BAN)
 ISOLATED_CODES = set(_policy.BLOCKED_CODES)
 
-REFRESH_REVISION = "11120-r127"
+REFRESH_REVISION = "11120-r128"
 
 
 # ============================================================================
@@ -807,6 +807,54 @@ def completed_us_frame(frame, now=None):
     return frame[[i.date() < cut for i in frame.index]]
 
 
+def us_close_meta(ticker_obj) -> dict | None:
+    """Yahoo 隨日線一起提供的正規盤最新價與時間；history() 之後呼叫，不另外查報價。"""
+    from zoneinfo import ZoneInfo
+    try:
+        m = ticker_obj.get_history_metadata() or {}
+        px, ts = m.get("regularMarketPrice"), m.get("regularMarketTime")
+        if isinstance(px, bool) or not math.isfinite(float(px)) or float(px) <= 0 or ts is None:
+            return None
+        at = ts.to_pydatetime() if hasattr(ts, "to_pydatetime") else ts
+        if not isinstance(at, datetime):
+            at = datetime.fromtimestamp(float(at), timezone.utc)
+        if at.tzinfo is None:
+            return None
+        return {"symbol": str(m.get("symbol") or ""), "price": float(px),
+                "at": at.astimezone(ZoneInfo("America/New_York"))}
+    except Exception:
+        return None
+
+
+def fill_us_close(frame, meta: dict | None, now=None):
+    """R12.7：Yahoo 日線有時整天是空值。最近一個已收盤交易日缺收盤價時，用同一來源的正規盤收盤價補上。
+
+    只補最近一場、只補收盤價（開高低量留空，不推算），而且報價時間必須在那一場收盤之後；
+    中間還缺其他交易日、期貨、日曆未收錄的年份都不補，沿用原本的日線。"""
+    from desk_ui import us_market as um
+    if frame is None or not len(frame) or not meta or str(meta.get("symbol", "")).endswith("=F"):
+        return frame
+    ny = (now or datetime.now(timezone.utc)).astimezone(um.ET)
+    at, day = meta["at"], meta["at"].date()
+    if day.year not in um.YEARS or not um.is_trading_day(day):
+        return frame
+    close_at = next(b for k, _, b in um.segments(day) if k == "regular")
+    if at < close_at or ny < close_at + timedelta(minutes=20):
+        return frame
+    prev, nxt = day - timedelta(days=1), day + timedelta(days=1)
+    while not um.is_trading_day(prev):
+        prev -= timedelta(days=1)
+    while not um.is_trading_day(nxt):
+        nxt += timedelta(days=1)
+    if ny >= next(b for k, _, b in um.segments(nxt) if k == "regular") + timedelta(minutes=20):
+        return frame            # 之後又有一場已收盤，這個報價不是最近一場
+    valid = frame[pd.to_numeric(frame["Close"], errors="coerce") > 0]
+    if not len(valid) or valid.index[-1].date() != prev:
+        return frame
+    row = pd.DataFrame({"Close": [meta["price"]]}, index=pd.DatetimeIndex([pd.Timestamp(day)]).tz_localize(valid.index.tz))
+    return pd.concat([valid, row.reindex(columns=valid.columns)])
+
+
 def _twse_valuation_table(day_iso: str) -> tuple[str, dict]:
     """證交所個股本益比／淨值比／殖利率日報：先讀 day_iso，當天未公布才往前找 1–2 個交易日。
     OpenAPI 的 BWIBBU_ALL 會晚一天，不使用。全部失敗時丟出例外，避免把空結果存進快取。"""
@@ -944,7 +992,9 @@ def _fetch_overnight_and_vix(industry: str, use_overnight: bool, use_vix: bool) 
 
     def closes(sym, period, need):
         try:
-            h = completed_us_frame(yf.Ticker(sym).history(period=period, interval="1d", auto_adjust=False))
+            tk = yf.Ticker(sym)
+            h = completed_us_frame(tk.history(period=period, interval="1d", auto_adjust=False))
+            h = fill_us_close(h, us_close_meta(tk))
             return _recent_closes(h.dropna(subset=["Close"]), need)
         except Exception:
             return None
@@ -963,7 +1013,9 @@ def _us_index_details(industry: str) -> list[str]:
     out = []
     for sym in xs.US_WEIGHTS.get(industry, xs.US_WEIGHTS["半導體/電子/科技"]):
         try:
-            h = completed_us_frame(yf.Ticker(sym).history(period="6mo", interval="1d", auto_adjust=False))
+            tk = yf.Ticker(sym)
+            h = completed_us_frame(tk.history(period="6mo", interval="1d", auto_adjust=False))
+            h = fill_us_close(h, us_close_meta(tk))
             closes = _recent_closes(h.dropna(subset=["Close"]), 60)
         except Exception:
             closes = None
