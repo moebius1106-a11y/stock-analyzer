@@ -19,10 +19,11 @@ R11.6：加入大盤（加權指數，無漲跌停與升降單位）、一鍵戰
 """
 from __future__ import annotations
 
+import math
 from datetime import date, datetime, time, timedelta
 from html import escape
 
-REFRESH_REVISION = "11120-r135"
+REFRESH_REVISION = "11120-r136"
 
 import numpy as np
 import pandas as pd
@@ -551,6 +552,31 @@ def fill_official(frame, rows: dict | None):
     own = {r["date"]: (r["open"], r["high"], r["low"], r["close"]) for r in df.to_dict("records")}
     own.update({k: v for k, v in ((_to_date(k), v) for k, v in rows.items()) if k and k >= first})
     return pd.DataFrame([(k, *own[k]) for k in sorted(own)], columns=["date", "open", "high", "low", "close"])
+
+
+def excess_return(stock, market, n: int, official=None) -> float | None:
+    """R13.3：近 n 個交易日漲幅減大盤同期間漲幅（百分點）。以個股的起訖日對大盤同一天的收盤；
+    大盤缺其中一天時用 official()（證交所官方日線）補，還是沒有就回 None（★待核對），不當成 0。"""
+    def closes(f):
+        if f is None or not len(f) or "Close" not in f:
+            return {}
+        return {pd.Timestamp(d).date(): float(c) for d, c in zip(f.index, pd.to_numeric(f["Close"], errors="coerce"))
+                if math.isfinite(c) and c > 0}
+    if stock is None or len(stock) <= n:
+        return None
+    try:
+        a, b = (pd.Timestamp(stock.index[i]).date() for i in (-1 - n, -1))
+        own, mkt = closes(stock), closes(market)
+        if own and official and (a not in mkt or b not in mkt):
+            mkt = {**{d: float(r[3]) for k, r in (official() or {}).items() if (d := _to_date(k))}, **mkt}
+        value = (own[b] / own[a] - mkt[b] / mkt[a]) * 100
+    except Exception:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def excess_text(value) -> str:
+    return "★待核對" if value is None else f"{value:+.2f}%"
 
 
 def index_result(frame, idx: dict | None, now: datetime, official: dict | None = None) -> dict | None:

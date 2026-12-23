@@ -40,7 +40,7 @@ def _align_release():
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
                      "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r135":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r136":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -60,6 +60,7 @@ from quant_enhancer import (
     render_quant_enhancer_hub_mode,
 )
 from research_desk import render_research_desk_hub_mode
+from desk_ui.daily_levels import excess_text as _excess_text
 from tradermonty_suite import render_tradermonty_suite_hub_mode
 
 _MOBILE_CHIP_IMPORT_ERR = ""
@@ -3255,16 +3256,10 @@ def analyze_full_stock(ticker, df_stock, df_market, df_futures, df_tsm, df_sox, 
         except Exception:
             global_score += 8
 
-    rel_alpha_20d = 0.0
-    rel_alpha_60d = 0.0
-    if df_market is not None and len(df_market) >= 21 and len(df_stock) >= 21:
-        stk_20d = (df_stock['Close'].iloc[-1] / (df_stock['Close'].iloc[-21] + 1e-9) - 1.0) * 100.0
-        mkt_20d = (df_market['Close'].iloc[-1] / (df_market['Close'].iloc[-21] + 1e-9) - 1.0) * 100.0
-        rel_alpha_20d = stk_20d - mkt_20d
-    if df_market is not None and len(df_market) >= 61 and len(df_stock) >= 61:
-        stk_60d = (df_stock['Close'].iloc[-1] / (df_stock['Close'].iloc[-61] + 1e-9) - 1.0) * 100.0
-        mkt_60d = (df_market['Close'].iloc[-1] / (df_market['Close'].iloc[-61] + 1e-9) - 1.0) * 100.0
-        rel_alpha_60d = stk_60d - mkt_60d
+    # R13.3：缺大盤資料或日期對不上時為 None（★待核對），不當成 0；美股大盤是標普，不用證交所補
+    from desk_ui.daily_levels import excess_return
+    _official = None if asset_type == "us" else market98.index_daily
+    rel_alpha_20d, rel_alpha_60d = (excess_return(df_stock, df_market, n, _official) for n in (20, 60))
 
     mkt_score = 0
     mkt_reasons = []
@@ -3423,7 +3418,7 @@ def fetch_gemini_qualitative_playbook(
     gap_pct: float,
     vix_line: str,
     vix_ok: bool,
-    rel_alpha_20d: float,
+    rel_alpha_20d: float | None,
     rec_label: str,
     news_titles_tuple: tuple
 ):
@@ -3433,6 +3428,7 @@ def fetch_gemini_qualitative_playbook(
     if not api_key:
         return False, "⚠️ 尚未設定 Gemini API Key。請展開頁面頂部「⚙️ 個人風控本金、當沖折讓與看盤備忘錄」填入金鑰，或於 Streamlit Secrets 設定 `GEMINI_API_KEY`。"
 
+    from desk_ui.daily_levels import excess_text
     news_str = "；".join(news_titles_tuple[:3]) if news_titles_tuple else "★待核對（沒有取得外電標題，不代表沒有消息）"
     trend_state = "跌破月線(20MA)空方防守格局" if is_breakdown else "站穩月線(20MA)之上多方控盤格局"
 
@@ -3447,7 +3443,7 @@ def fetch_gemini_qualitative_playbook(
         f"- 最新報價：{close_p:,.2f} ｜ 綜合量化總分：{total_score} / 100\n"
         f"- 均線結構：{ma_alignment}（月線 20MA 乖離率：{ma20_diff:+.2f}% ｜ 位階：{trend_state}）\n"
         f"- 開盤型態：{k_type}（跳空幅度：{gap_pct:+.2f}%）\n"
-        f"- 近 20 日相對大盤超額報酬 (Alpha)：{rel_alpha_20d:+.2f}%\n"
+        f"- 近 20 日相對大盤超額報酬 (Alpha)：{excess_text(rel_alpha_20d)}\n"
         f"- 評等（個股為 Yahoo 共識；期貨為本站均線規則）：{rec_label}\n"
         f"- 全市場 VIX 恐慌指數：{vix_line}\n"
         f"{'' if vix_ok else '  （VIX 沒有資料：不得填入、推測或引用任何 VIX 數值與高低判斷；第 3 點請寫明「VIX ★待核對」。）' + chr(10)}"
@@ -3727,10 +3723,11 @@ def render_institutional_research_panel(res, ticker_raw, mode_type="tw"):
             mr_c3.metric("Beta 波動風險", f"{mkt['beta']:.2f}" if mkt['beta'] is not None else "未揭露")
 
             mr_c4, mr_c5 = st.columns(2)
-            mr_c4.metric("近 20 日相對大盤超額報酬 (Alpha)", f"{res.get('rel_alpha_20d', 0.0):+.2f}%",
-                         "強於大盤" if res.get('rel_alpha_20d', 0.0) > 0 else "弱於大盤")
-            mr_c5.metric("近 60 日相對大盤超額報酬 (Alpha)", f"{res.get('rel_alpha_60d', 0.0):+.2f}%",
-                         "波段領頭羊" if res.get('rel_alpha_60d', 0.0) > 0 else "波段落後大盤")
+            _a20, _a60 = res.get('rel_alpha_20d'), res.get('rel_alpha_60d')
+            mr_c4.metric("近 20 日相對大盤超額報酬 (Alpha)", _excess_text(_a20),
+                         None if _a20 is None else "強於大盤" if _a20 > 0 else "弱於大盤")
+            mr_c5.metric("近 60 日相對大盤超額報酬 (Alpha)", _excess_text(_a60),
+                         None if _a60 is None else "波段領頭羊" if _a60 > 0 else "波段落後大盤")
 
             pos_52w_str = "未揭露"
             if mkt['high_52w'] and mkt['low_52w'] and (mkt['high_52w'] - mkt['low_52w']) > 0:
@@ -3773,7 +3770,7 @@ def render_institutional_research_panel(res, ticker_raw, mode_type="tw"):
 
 ## 4. 🌐 Market Researcher（市場與籌碼研究）
 - **產業板塊**：{mkt['sector']} / {mkt['industry']} ｜ **總市值**：{format_large_money(mkt['mkt_cap'], curr_code)}
-- **機構籌碼與相對強度**：外資/機構持股 `{f"{mkt['inst_held']:.1f}%" if mkt['inst_held'] is not None else "N/A"}` ｜ 近20日相對大盤 Alpha `{res.get('rel_alpha_20d', 0.0):+.2f}%` ｜ 近60日相對大盤 Alpha `{res.get('rel_alpha_60d', 0.0):+.2f}%`
+- **機構籌碼與相對強度**：外資/機構持股 `{f"{mkt['inst_held']:.1f}%" if mkt['inst_held'] is not None else "N/A"}` ｜ 近20日相對大盤 Alpha `{_excess_text(res.get('rel_alpha_20d'))}` ｜ 近60日相對大盤 Alpha `{_excess_text(res.get('rel_alpha_60d'))}`
 - **技術均線結構**：{res['ma_alignment']}
 """
             st.code(report_md, language="markdown")
@@ -4197,7 +4194,7 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
                     gap_pct=safe_float(res.get("gap_pct", 0.0)),
                     vix_line=vix_line,
                     vix_ok=vix_ok,
-                    rel_alpha_20d=safe_float(res.get("rel_alpha_20d", 0.0)),
+                    rel_alpha_20d=res.get("rel_alpha_20d"),
                     rec_label=str(an_data.get("rec_label", "中立")),
                     news_titles_tuple=n_titles
                 )
@@ -4289,7 +4286,8 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         # 9. 綜合評分門檻
         chk_score = bool(res.get('total_score', 0) >= 70)
         # 10. 相對大盤強度
-        chk_alpha = bool(res.get('rel_alpha_20d', 0.0) >= 0.0)
+        alpha_v = res.get('rel_alpha_20d')
+        chk_alpha = alpha_v is not None and alpha_v >= 0.0
         
         rsi_disp_note = f"{rsi_v:.1f}" if rsi_v is not None else "N/A 暖機不足"
         atr_disp_note = f"{(atr_v / c_val * 100):.2f}%" if (atr_v is not None and c_val > 0) else "N/A 暖機不足"
@@ -4304,14 +4302,16 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             ("7. 實體 K 棒開低走高或收紅 (Close >= Open)", chk_k, True, "+5分"),
             (f"8. 波動率 ATR14 風控適度 <4% (當前: {atr_disp_note})", chk_atr, has_atr, "+5分"),
             ("9. 總合量化決策評分達標 (Score >= 70分)", chk_score, True, "+15分"),
-            ("10. 近 20 日相對大盤超額報酬 (Alpha >= 0%)", chk_alpha, len(df_asset) >= 21, "+10分"),
+            (f"10. 近 20 日相對大盤超額報酬 (Alpha >= 0%，當前: {_excess_text(alpha_v)})", chk_alpha, alpha_v is not None, "+10分"),
         ]
         
-        passed_count = sum(1 for _, passed, _, _ in check_items if passed)
-        st.markdown(f"**💡 檢核通過項目：`{passed_count} / 10 項`**（綜合評分：`{res.get('total_score', 0)} 分`）")
+        ready_items = [x for x in check_items if x[2]]          # 缺資料的項目不算通過，也不算未通過
+        passed_count = sum(1 for x in ready_items if x[1])
+        pending_note = f"，另有 {len(check_items) - len(ready_items)} 項缺資料不計" if len(ready_items) < len(check_items) else ""
+        st.markdown(f"**💡 檢核通過項目：`{passed_count} / {len(ready_items)} 項`**{pending_note}（綜合評分：`{res.get('total_score', 0)} 分`）")
         
         for desc, passed, is_ready, score_val in check_items:
-            icon = "🟢 符合" if passed else ("⏳ 資料暖機中(N/A)" if not is_ready else "⚪ 未符")
+            icon = "★待核對（缺資料，不計）" if not is_ready else "🟢 符合" if passed else "⚪ 未符"
             st.markdown(f"- `{icon}` **{desc}**（權重：{score_val}）")
 
     with st.expander("⚡ 【開盤即時撮合動態】", expanded=False):

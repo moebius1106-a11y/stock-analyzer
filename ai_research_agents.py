@@ -32,7 +32,7 @@ import gemini_client
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
 
-REFRESH_REVISION = "11120-r135"
+REFRESH_REVISION = "11120-r136"
 
 
 def _safe_float(val, default=0.0):
@@ -625,7 +625,7 @@ def render_stock_ai_agents_expander(
                 "ma60": round(_safe_float(ma_stat.get("ma60_val")), 2) if ma_stat.get("has_ma60") else "N/A (暖機未滿60日)",
                 "system_stop_loss": round(_safe_float(res["stop_loss"]), 2) if res.get("stop_loss") else "★待核對",
                 "system_target_60d": round(_safe_float(res.get("target_60d")), 2),
-                "rel_alpha_20d_pct": round(_safe_float(res.get("rel_alpha_20d")), 2),
+                "rel_alpha_20d_pct": round(_safe_float(res["rel_alpha_20d"]), 2) if res.get("rel_alpha_20d") is not None else "★待核對",
             },
             "weekly_structure": weekly_tech,
             "vix_environment": vix_info if vix_info and vix_info.get("has_data", True) else {"status": "★待核對：沒有 VIX 資料，不得填入或推測數值"},
