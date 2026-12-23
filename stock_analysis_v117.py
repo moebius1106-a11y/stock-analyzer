@@ -82,7 +82,7 @@ _policy = _load_policy()
 RESTRICTED_CODES = set(_policy.PERMANENT_BAN)
 ISOLATED_CODES = set(_policy.BLOCKED_CODES)
 
-REFRESH_REVISION = "11120-r129"
+REFRESH_REVISION = "11120-r130"
 
 
 # ============================================================================
@@ -984,42 +984,47 @@ def _fetch_stock_ohlcv_and_valuation(code: str) -> tuple[list[dict[str, Any]], d
     return [], {}, ""
 
 
+def _us_closes(sym: str, period: str, need: int) -> tuple[list[float], str] | None:
+    """最近 need 個已收盤交易日的收盤價與最後一天日期；缺資料回 None。"""
+    try:
+        tk = yf.Ticker(sym)
+        h = completed_us_frame(tk.history(period=period, interval="1d", auto_adjust=False))
+        h = fill_us_close(h, us_close_meta(tk)).dropna(subset=["Close"])
+        values = _recent_closes(h, need)
+        return (values, h.index[-1].date().isoformat()) if values else None
+    except Exception:
+        return None
+
+
+def _us_index_closes(industry: str) -> tuple[dict[str, tuple[list[float], str] | None], bool]:
+    """三大指數的收盤價，以及已取得的日期是否一致。R12.9：Yahoo 有時只有一個指數慢一天，不可混算。"""
+    from desk_ui import external_score as xs
+    got = {k: _us_closes(k, "6mo", 60) for k in xs.US_WEIGHTS.get(industry, xs.US_WEIGHTS["半導體/電子/科技"])}
+    return got, len({v[1] for v in got.values() if v}) <= 1
+
+
 def _fetch_overnight_and_vix(industry: str, use_overnight: bool, use_vix: bool) -> tuple[float | None, dict | None]:
-    """R12：美股隔夜分數與 VIX 分級改用外部風險站公式（desk_ui/external_score.py）；只採已收盤交易日。"""
+    """R12：美股隔夜分數與 VIX 分級改用外部風險站公式（desk_ui/external_score.py）；只採已收盤交易日。
+    三大指數的最後交易日不同時，隔夜分數回 None（★待核對）。"""
     if yf is None:
         return None, None
     from desk_ui import external_score as xs
-
-    def closes(sym, period, need):
-        try:
-            tk = yf.Ticker(sym)
-            h = completed_us_frame(tk.history(period=period, interval="1d", auto_adjust=False))
-            h = fill_us_close(h, us_close_meta(tk))
-            return _recent_closes(h.dropna(subset=["Close"]), need)
-        except Exception:
-            return None
-
     overnight = None
     if use_overnight:
-        weights = xs.US_WEIGHTS.get(industry, xs.US_WEIGHTS["半導體/電子/科技"])
-        overnight = xs.overnight_score({k: closes(k, "6mo", 60) or [] for k in weights}, industry)
-    vix = xs.vix_state(closes("^VIX", "2y", 260) or []) if use_vix else None
+        got, same_day = _us_index_closes(industry)
+        overnight = xs.overnight_score({k: v[0] if v else [] for k, v in got.items()}, industry) if same_day else None
+    vix = xs.vix_state((_us_closes("^VIX", "2y", 260) or ([],))[0]) if use_vix else None
     return overnight, vix
 
 
 def _us_index_details(industry: str) -> list[str]:
-    """美股三大指數明細（已收盤交易日），供中文判斷說明引用。"""
+    """美股三大指數明細（已收盤交易日，逐項標日期），供中文判斷說明引用。"""
     from desk_ui import external_score as xs
-    out = []
-    for sym in xs.US_WEIGHTS.get(industry, xs.US_WEIGHTS["半導體/電子/科技"]):
-        try:
-            tk = yf.Ticker(sym)
-            h = completed_us_frame(tk.history(period="6mo", interval="1d", auto_adjust=False))
-            h = fill_us_close(h, us_close_meta(tk))
-            closes = _recent_closes(h.dropna(subset=["Close"]), 60)
-        except Exception:
-            closes = None
-        out.append(xs.index_text(xs.INDEX_NAMES[sym], xs.index_detail(closes or [])))
+    got, same_day = _us_index_closes(industry)
+    out = [xs.index_text(xs.INDEX_NAMES[k], xs.index_detail(v[0] if v else [])) + (f"〔{v[1][5:].replace('-', '/')} 收盤〕" if v else "")
+           for k, v in got.items()]
+    if not same_day:
+        out.append("★待核對：三個指數的最後交易日不同，資料源有一部分慢了，隔夜分數暫不計算")
     return out
 
 
@@ -1253,7 +1258,7 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     if val.get("dropped_rows"):
         st.caption(f"ℹ️ 資料源有 {val['dropped_rows']} 列缺值已略過（未超過 5%，其餘日 K 照常分析）。")
     if use_overnight and overnight_score is None:
-        st.caption("ℹ️ 美股隔夜分數未取得（★待核對），最終方向分數僅採個股技術分數。")
+        st.caption("ℹ️ 美股隔夜分數★待核對（三大指數缺資料或日期不一致，各指數日期見下方「中文判斷說明」），最終方向分數僅採個股技術分數。")
     k1, k2, k3 = st.columns(3)
     k1.metric("收盤價", f"{close_now:,.2f}")
     k2.metric("參考分數（暫停判讀）" if paused else "最終方向分數", f"{dec['final_score']:+.1f}")
