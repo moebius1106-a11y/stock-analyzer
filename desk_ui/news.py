@@ -13,7 +13,7 @@ import streamlit as st
 
 from . import muse
 
-REFRESH_REVISION = "11120-r132"
+REFRESH_REVISION = "11120-r133"
 
 # 新的放最上面。kind：新功能／改版／修正；new＝新手怎麼用；pro＝老手重點；mode＝前往的頁面
 UPDATES = [
@@ -73,7 +73,14 @@ def should_open(stored, *, already: bool) -> str | None:
     return "news" if stored.get("seen_news") != NEWS_ID else None
 
 
+def close():
+    """使用者關閉視窗或按下任一選項：才算看過這一版更新。"""
+    st.session_state["mqd_welcome"] = None
+    st.session_state["_mqd_news_save"] = True
+
+
 def _go(mode):
+    close()
     st.session_state.main_mode = mode
     st.rerun()
 
@@ -83,9 +90,11 @@ def _paths():
                 "選一條路徑，我一步一步帶你走；隨時可跳過。")
     for key, (label, route, _) in muse.TOURS.items():
         if st.button(f"{label}\n\n{route}", key=f"mqd_path_{key}", width="stretch"):
+            close()
             muse.start_tour(key)
             st.rerun()
     if st.button("先自己逛逛", key="mqd_path_skip", width="stretch"):
+        close()
         st.session_state["mqd_guide_done"] = True
         st.rerun()
 
@@ -111,6 +120,7 @@ def _features(groups):
 def _updates():
     st.caption("只列會影響你怎麼看盤的更新；完整紀錄在「系統設定 › 更新日誌」。")
     if st.button("🆕 帶我走一遍新功能", key="news_tour", type="primary", width="stretch"):
+        close()
         muse.start_tour("news")
         st.rerun()
     for i, u in enumerate(UPDATES):
@@ -133,22 +143,21 @@ def _body(groups, start):
         _updates()
 
 
-@st.dialog("👋 歡迎：選一條看盤路徑", on_dismiss="rerun")
+@st.dialog("👋 歡迎：選一條看盤路徑", on_dismiss=close)
 def _first(groups):
     _body(groups, TABS[0])
 
 
-@st.dialog("🆕 最近更新了什麼", on_dismiss="rerun")
+@st.dialog("🆕 最近更新了什麼", on_dismiss=close)
 def _news(groups):
     _body(groups, TABS[2])
 
 
-@st.dialog("🧭 導覽與功能指引", on_dismiss="rerun")
+@st.dialog("🧭 導覽與功能指引", on_dismiss=close)
 def _menu(groups):
     _body(groups, TABS[0])
 
 
 def open_dialog(kind, groups):
-    """kind：first／news／menu。開啟即算看過這一版更新，下次不再自動跳。"""
-    st.session_state["_mqd_news_save"] = True
+    """kind：first／news／menu。進站時元件回報會讓整頁多重繪幾次，所以每次重繪都要再叫一次，直到使用者關閉。"""
     {"first": _first, "news": _news}.get(kind, _menu)(groups)

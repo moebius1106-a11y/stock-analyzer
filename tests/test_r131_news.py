@@ -55,8 +55,8 @@ def _open(kind):
         "import streamlit as st\nfrom desk_ui import news\n"
         f"G = {NAV!r}\n"
         "st.session_state.setdefault('main_mode', 'mobile_chip_live')\n"
-        f"k = st.session_state.pop('kind', {kind!r} if 'opened' not in st.session_state else None)\n"
-        "st.session_state['opened'] = True\n"
+        f"st.session_state.setdefault('mqd_welcome', {kind!r})\n"
+        "k = st.session_state['mqd_welcome']\n"
         "if k:\n    news.open_dialog(k, G)\n", default_timeout=20).run()
     assert not at.exception
     return at
@@ -67,13 +67,15 @@ def test_dialog_has_all_three_parts(kind):
     at = _open(kind)
     keys = {b.key for b in at.button}
     assert {f"mqd_path_{k}" for k in ("new", "mid", "pro", "news", "skip")} <= keys and "news_tour" in keys
-    assert at.session_state["_mqd_news_save"] is True
+    at.run()                                      # 其他元件造成的重繪不可以把視窗關掉，也不算看過
+    assert "news_tour" in {b.key for b in at.button} and "_mqd_news_save" not in at.session_state
+    at.button(key="mqd_path_skip").click().run()
+    assert not at.button and at.session_state["_mqd_news_save"] is True and at.session_state["mqd_guide_done"] is True
 
 
 def test_every_page_is_in_the_feature_guide():
     for grp, items in NAV.items():
         at = _open("menu")
-        at.session_state["kind"] = "menu"
         at.session_state["news_group"] = grp
         at.run()
         assert not at.exception and {f"news_go_{m}" for _, m in items} <= {b.key for b in at.button}
@@ -82,12 +84,13 @@ def test_every_page_is_in_the_feature_guide():
 def test_go_button_changes_page_and_tour_starts():
     at = _open("menu")
     at.button(key="news_go_live_watch").click().run()
-    assert at.session_state["main_mode"] == "live_watch"
+    assert at.session_state["main_mode"] == "live_watch" and at.session_state["mqd_welcome"] is None
     at = _open("news")
     at.button(key="news_tour").click().run()
     assert at.session_state["mqd_tour"] == {"path": "news", "i": 0}
 
 
 def test_wiring():
+    assert 'pop("mqd_welcome"' not in APP and (ROOT / "desk_ui" / "news.py").read_text(encoding="utf8").count("on_dismiss=close") == 3
     assert "_news.open_dialog(_open_kind, _NAV_GROUPS)" in APP and "_news.log_markdown()" in APP and '"desk_ui.news")' in APP
     assert "mqd_seenNews" in muse.STORE_JS and "seen_news: news" in muse.STORE_JS

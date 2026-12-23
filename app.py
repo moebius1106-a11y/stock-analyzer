@@ -40,7 +40,7 @@ def _align_release():
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
                      "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r132":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r133":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -5001,8 +5001,8 @@ if _is_muse:
 _news_kind = _news.should_open(_mqd_stored, already=bool(st.session_state.get("_mqd_welcomed")))
 if _news_kind:
     st.session_state["_mqd_welcomed"] = True
-    st.session_state.setdefault("mqd_welcome", _news_kind)
-_open_kind = st.session_state.pop("mqd_welcome", None)
+    st.session_state["mqd_welcome"] = st.session_state.get("mqd_welcome") or _news_kind
+_open_kind = st.session_state.get("mqd_welcome")          # 使用者關閉前保持開啟
 if _open_kind:
     _news.open_dialog(_open_kind, _NAV_GROUPS)
 _muse.render_tour()

@@ -14,7 +14,7 @@ from html import escape
 
 import streamlit as st
 
-REFRESH_REVISION = "11120-r132"
+REFRESH_REVISION = "11120-r133"
 THEME = "深空曜石・Muse 玻璃流光"
 FX_LEVELS = ["關閉", "低", "中", "高"]
 
@@ -344,7 +344,7 @@ def tour_state():
 
 def start_tour(path):
     st.session_state["mqd_tour"] = {"path": path, "i": 0}
-    st.session_state["mqd_welcome"] = False
+    st.session_state["mqd_welcome"] = None
     st.session_state.main_mode = TOURS[path][2][0][0]
 
 
