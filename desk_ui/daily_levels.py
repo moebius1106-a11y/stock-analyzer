@@ -22,7 +22,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 from html import escape
 
-REFRESH_REVISION = "11120-r131"
+REFRESH_REVISION = "11120-r132"
 
 import numpy as np
 import pandas as pd

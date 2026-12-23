@@ -4,7 +4,7 @@
   深空底、玻璃卡片、流光邊框、青紫互動色。預設主題仍為亮白（使用者決定）。
 - 粒子流場：四檔（關／低／中／高），預設低。particles() 可接受上漲比例與燈號，本版尚未接行情：紅綠各半、固定流速，僅為背景氛圍。
 - 導覽三路徑（新手 6 步／進階 4 步／老手 3 步）、白話名詞字典 12 詞、每頁三段提示列。
-- 瀏覽器保存：localStorage 前綴 mqd_（mqd_fx 粒子、mqd_guideDone 導覽、mqd_watch 我的清單）。
+- 瀏覽器保存：localStorage 前綴 mqd_（mqd_fx 粒子、mqd_guideDone 導覽、mqd_seenNews 看過的更新、mqd_watch 我的清單）。
 
 紅漲綠跌；只用 transform／opacity／filter 做動畫；prefers-reduced-motion 時動畫近乎停用、粒子預設低。
 """
@@ -14,7 +14,7 @@ from html import escape
 
 import streamlit as st
 
-REFRESH_REVISION = "11120-r131"
+REFRESH_REVISION = "11120-r132"
 THEME = "深空曜石・Muse 玻璃流光"
 FX_LEVELS = ["關閉", "低", "中", "高"]
 
@@ -178,11 +178,12 @@ export default function({data, setStateValue}){
   if (data && data.watch) { try { localStorage.setItem('mqd_watch', data.watch); } catch (e) {} }
   if (data && data.clear_watch) { try { localStorage.removeItem('mqd_watch'); } catch (e) {} }
   if (data && data.guide_done) { try { localStorage.setItem('mqd_guideDone', 'true'); } catch (e) {} }
+  if (data && data.seen_news) { try { localStorage.setItem('mqd_seenNews', data.seen_news); } catch (e) {} }
   if (!W.__mqdStoreReported) {
     W.__mqdStoreReported = true;
-    let watch = null, done = false;
-    try { watch = localStorage.getItem('mqd_watch'); done = localStorage.getItem('mqd_guideDone') === 'true'; } catch (e) {}
-    setStateValue('stored', {watch: watch, guide_done: done});
+    let watch = null, done = false, news = null;
+    try { watch = localStorage.getItem('mqd_watch'); done = localStorage.getItem('mqd_guideDone') === 'true'; news = localStorage.getItem('mqd_seenNews'); } catch (e) {}
+    setStateValue('stored', {watch: watch, guide_done: done, seen_news: news});
   }
 }
 """
@@ -217,8 +218,8 @@ def particles(level, *, muse, up_ratio=None, light=""):
     return getattr(res, "fx", None)
 
 
-def store(*, watch_json=None, clear_watch=False, guide_done=False):
-    res = _store(data=dict(watch=watch_json, clear_watch=clear_watch, guide_done=guide_done), key="mqd_store_c",
+def store(*, watch_json=None, clear_watch=False, guide_done=False, seen_news=None):
+    res = _store(data=dict(watch=watch_json, clear_watch=clear_watch, guide_done=guide_done, seen_news=seen_news), key="mqd_store_c",
                  height=0, on_stored_change=lambda: None)
     return getattr(res, "stored", None)
 
@@ -263,7 +264,7 @@ HINTS3 = {
                              "直接複製 LINE 戰報分篇貼到記事本"),
     "tw_stock": ("一檔台股的完整體質", "先看趨勢與位置，再看估值與成交量", "和十大指標、葛蘭碧位置交叉比對"),
     "stock_analysis_v117": ("深入研究一檔的指標與相對位置，不是進場訊號本身", "先看十大指標多數方向，再看與多數衝突的指標",
-                            "葛蘭碧三條均線乖離帶與 VIX 濾網後的部位"),
+                            "葛蘭碧三條均線乖離帶、VIX 濾網後的部位，以及美股與 VIX 的收盤日期"),
     "us_stock": ("美股標的體質與隔夜影響", "先看趨勢與成交量，再看和台股供應鏈的連動", "財報日與盤後價"),
     "etf": ("ETF 的費用、配息與追蹤", "先看配息日曆與殖利率，再看折溢價", "成分股集中度與槓桿型的波動"),
     "tw_futures": ("台指期行情判讀（不提供槓桿交易建議）", "先看期現價差與夜盤方向", "未平倉與外資期貨部位"),
@@ -274,7 +275,7 @@ HINTS3 = {
     "ai_agents": ("AI 研究員的判讀摘要（須核對資料時間）", "先看結論與依據，再看反方審查", "回測與日誌復盤"),
     "market": ("體質雷達：獲利、成長、財務、估值、籌碼", "先看哪個角最弱", "與同族群比較"),
     "tradermonty_suite": ("下單前最後一道門，過不了就不下", "先逐項勾紀律閘門，全過才考慮", "移動保護線與回撤熔斷"),
-    "forex": ("匯率與恐慌指數", "先看 VIX 位階與美元兌台幣方向", "日圓 160 警戒線"),
+    "forex": ("匯率與恐慌指數", "先看 VIX 位階與收盤日期，再看美元兌台幣方向", "日圓 160 警戒線"),
     "sim_monitor": ("本機模擬帳戶的唯讀監控", "先看心跳與對帳狀態，再看損益", "與防守價的距離與紀律執行"),
     "my_list": ("把這份 101 檔變成你自己的清單", "加入你關注的台股、刪掉不看的，戰報會即時連動", "匯出 JSON 備份，換裝置再匯入"),
 }
@@ -312,7 +313,7 @@ PATHS = {
         ("quant_suite", None, "③ DCF 估值",
          "101 檔 DCF 估值總表與敏感度；無正向自由現金流者標待核對，不捏造。"),
         ("twse_screener", None, "④ 全市場選股",
-         "依證交所本益比、殖利率與法人日報篩選，搭配季線徽章找候選。"),
+         "28 種選股法掃全市場，先看方法績效再選條件；也能用本益比、殖利率與外資連買篩選。"),
     ]),
     "pro": ("⚡ 老手路徑", "一鍵戰報 → 風控閘門 → 模擬盤監控", [
         ("daily_warroom_report", ".lm-vd", "① 直達戰報", "燈號、參考現金、收紅機率量尺（規則式情境估算，未經回測校準）。"),
@@ -322,6 +323,21 @@ PATHS = {
 }
 
 
+_SEC = 'section[aria-label="{}"]'.format
+TOURS = {**PATHS, "news": ("🆕 新功能巡禮", "美股時段 → 大盤目標價 → 個股目標價 → 28 種選股法 → 資料日期", [
+    ("mobile_chip_live", _SEC("美股交易狀態"), "① 美股現在開著嗎",
+     "全站最上方。美股改為每天 23 小時交易，這裡看目前時段、切換倒數，以及下一場正規盤的台灣時間。"),
+    ("mobile_chip_live", _SEC("大盤目標價與回檔機率"), "② 大盤目標價與回檔",
+     "先看上檔目標與回檔支撐，再看收盤自高點回檔 1%／2%／3% 的歷史比例。是統計，不是保證。"),
+    ("mobile_chip_live", _SEC("當日目標價與回檔"), "③ 個股目標價與回檔",
+     "在主結論正下方。價位是參考線，能不能進場、哪裡離場，一律以主結論與主防守價為準。"),
+    ("twse_screener", None, "④ 28 種選股法",
+     "先到「28 種方法與績效」看各方法過去的實際績效，再回「選股結果」挑條件，最後帶到台股診斷。"),
+    ("stock_analysis_v117", '[data-testid="stMetric"]', "⑤ 留意資料日期",
+     "按「開始分析」後，美股指數與 VIX 都會標收盤日期。看到「資料慢」或★待核對，先不要拿它做決定。"),
+])}
+
+
 def tour_state():
     return st.session_state.get("mqd_tour")
 
@@ -329,16 +345,16 @@ def tour_state():
 def start_tour(path):
     st.session_state["mqd_tour"] = {"path": path, "i": 0}
     st.session_state["mqd_welcome"] = False
-    st.session_state.main_mode = PATHS[path][2][0][0]
+    st.session_state.main_mode = TOURS[path][2][0][0]
 
 
 def render_tour():
     """浮動導覽卡＋聚光。回傳 True 表示導覽中。"""
     t = tour_state()
-    if not t or t.get("path") not in PATHS:
+    if not t or t.get("path") not in TOURS:
         spotlight(None)
         return False
-    steps = PATHS[t["path"]][2]
+    steps = TOURS[t["path"]][2]
     i = max(0, min(int(t.get("i", 0)), len(steps) - 1))
     mode, selector, title, body = steps[i]
     if st.session_state.get("main_mode") != mode:
@@ -363,22 +379,8 @@ def render_tour():
             if last:
                 st.session_state["mqd_tour"] = None
                 st.session_state["mqd_guide_done"] = True
-                st.toast("🎉 導覽完成！之後按「🧭 導覽」可重播。")
+                st.toast("🎉 導覽完成！之後按「🧭 導覽・更新」可重播。")
             else:
                 t["i"] = i + 1
             st.rerun()
     return True
-
-
-@st.dialog("👋 第一次來？先選你的看盤路徑")
-def welcome_dialog():
-    st.markdown("這裡有完整的 101 檔監控清單，你也可以在「⭐ 我的清單」自己加入、刪減。"
-                "不知道從哪裡看起沒關係，選一條路徑，我一步一步帶你走（隨時可跳過，之後按「🧭 導覽」可重播）。")
-    for key, (label, route, _) in PATHS.items():
-        if st.button(f"{label}\n\n{route}", key=f"mqd_path_{key}", use_container_width=True):
-            start_tour(key)
-            st.rerun()
-    if st.button("先自己逛逛", key="mqd_path_skip", use_container_width=True):
-        st.session_state["mqd_welcome"] = False
-        st.session_state["mqd_guide_done"] = True
-        st.rerun()

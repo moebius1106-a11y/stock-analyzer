@@ -103,7 +103,7 @@ def test_merged_job_keeps_only_my_list_rows():
 
 def test_new_modules_join_release_alignment():
     from desk_ui import muse as m, mylist as ml, policy as pol
-    assert m.REFRESH_REVISION == ml.REFRESH_REVISION == pol.REFRESH_REVISION == "11120-r131"
+    assert m.REFRESH_REVISION == ml.REFRESH_REVISION == pol.REFRESH_REVISION == "11120-r132"
 
 
 # ---------------------------------------------------------------- R10 一鍵戰報規格（claude_v11_12_0_r9_1.md）

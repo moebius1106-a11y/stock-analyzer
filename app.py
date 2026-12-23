@@ -38,9 +38,9 @@ def _align_release():
         for name in ("desk_ui.external_score", "desk_ui.daily_levels", "desk_ui.verdict", "desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report",
                      "gemini_client", "taiex_19modules", "ai_research_agents", "tradermonty_suite",
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
-                     "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel"):
+                     "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r131":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r132":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -4786,13 +4786,16 @@ from desk_ui import motion as _motion
 st.markdown(_motion.motion_css("深空曜石" in curr_ui_theme) + _motion.surface_css("深空曜石" in curr_ui_theme),
             unsafe_allow_html=True)
 # ★ R10 Muse 視覺：主題選 Muse 時疊加玻璃流光；提示列與導覽卡樣式各主題共用
-from desk_ui import muse as _muse, mylist as _mylist
+from desk_ui import muse as _muse, mylist as _mylist, news as _news
 _is_muse = _muse.is_muse(curr_ui_theme)
 st.markdown((_muse.muse_css() if _is_muse else "") + _muse.common_css("深空曜石" in curr_ui_theme),
             unsafe_allow_html=True)
 _store_cmd = st.session_state.pop("mqd_store_cmd", None) or {}
-if st.session_state.pop("_mqd_guide_save", False):
-    _store_cmd["guide_done"] = True
+if st.session_state.get("mqd_guide_done") and not st.session_state.get("_mqd_guide_saved"):
+    st.session_state["_mqd_guide_saved"] = True
+    _store_cmd["guide_done"] = True          # 完成或跳過後的下一次重繪就存，不必再多點一次
+if st.session_state.pop("_mqd_news_save", False):
+    _store_cmd["seen_news"] = _news.NEWS_ID
 _mqd_stored = _muse.store(**_store_cmd)
 _mylist.restore_from_browser(_mqd_stored)
 # R12.5：最上層的美股即時時段（23 小時交易），全站每頁都有；純時間推算，不連網
@@ -4983,8 +4986,8 @@ if _fx_reported is not None and not st.session_state.get("_mqd_fx_user"):
     st.session_state["_mqd_fx_user"] = True
 _tool_row = st.container(key="mqd_toolrow")
 _tool_cols = _tool_row.columns([1, 1, 1.2] if _is_muse else [1, 1])
-if _tool_cols[0].button("🧭 導覽", key="mqd_tour_open", use_container_width=True):
-    st.session_state["mqd_welcome"] = True
+if _tool_cols[0].button("🧭 導覽・更新", key="mqd_tour_open", use_container_width=True):
+    st.session_state["mqd_welcome"] = "menu"
 with _tool_cols[1]:
     _muse.glossary_popover()
 if _is_muse:
@@ -4994,15 +4997,14 @@ if _is_muse:
         st.radio("粒子特效", range(4), format_func=lambda i: _muse.FX_LEVELS[i], key="mqd_fx_select",
                  horizontal=True, on_change=lambda: st.session_state.update(_mqd_fx_user=True))
         st.caption("紅綠粒子只是背景氛圍，不代表行情；選擇存在這台瀏覽器，覺得干擾可關閉。")
-if (isinstance(_mqd_stored, dict) and not _mqd_stored.get("guide_done")
-        and not st.session_state.get("_mqd_welcomed")):
+# R13.1：第一次來先選路徑；看過導覽的人只在有新功能時提醒一次
+_news_kind = _news.should_open(_mqd_stored, already=bool(st.session_state.get("_mqd_welcomed")))
+if _news_kind:
     st.session_state["_mqd_welcomed"] = True
-    st.session_state["mqd_welcome"] = True
-if st.session_state.get("mqd_guide_done") and not st.session_state.get("_mqd_guide_saved"):
-    st.session_state["_mqd_guide_saved"] = True
-    st.session_state["_mqd_guide_save"] = True
-if st.session_state.pop("mqd_welcome", False):
-    _muse.welcome_dialog()
+    st.session_state.setdefault("mqd_welcome", _news_kind)
+_open_kind = st.session_state.pop("mqd_welcome", None)
+if _open_kind:
+    _news.open_dialog(_open_kind, _NAV_GROUPS)
 _muse.render_tour()
 
 # ★ R7 看盤 SOP：每頁一條 6 步驟進度列（新手多一行「這頁先看什麼」），以及可展開的捲動式導覽
@@ -5169,10 +5171,11 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
                 st.error(f"備份碼格式錯誤：{str(e)}")
 
     with sys_tab_log:
+        st.markdown(_news.log_markdown())
         st.markdown("""
         > ⚠️ **最高安全與免責宣告**：本系統**純粹提供量化分析與紀律檢核建議，非投資建議**；全面遵守**「不建議做空、不建議放空、不建議當沖、零融資融券槓桿」**原則，僅供現股零股（ROD 限價）波段研究參考，最終決策由使用者自行負責。
 
-        ### V11.12.0　亮白看盤
+        ### V11.12.0　亮白看盤（初版）
         - 頁首直達外部風險站。行動籌碼室可直接切換個股、自選、分時、庫存、籌碼、財務和新聞。
         - 點選日 K 讀懂當天走勢，展開多空對照與法人明細。庫存可比較持股表現與法人動向。
 
