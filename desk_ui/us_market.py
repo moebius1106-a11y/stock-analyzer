@@ -117,11 +117,12 @@ def tw(t: datetime, now: datetime | None = None) -> str:
 
 
 def bar_html(now: datetime, *, dark: bool = False) -> str:
-    ink, sub, card, line = (("#EEF6FF", "#B8C7D9", "#0D1626", "#2B3C55") if dark
-                            else ("#10233D", "#3E5571", "#FFFFFF", "#C9D6E3"))
-    live, calm, idle = ("#69E8D6", "#F5B14C", "#8FA3BA") if dark else ("#00645F", "#8A5000", "#526980")
-    box = (f'<section aria-label="美股交易狀態" style="background:{card};color:{ink};border:1px solid {line};border-radius:12px;'
-           'padding:8px 12px;margin:0 0 8px;font-size:13px;line-height:1.6;font-variant-numeric:tabular-nums">')
+    ink, sub, card, line = (("#F0F3F6", "#9AA5B4", "#151B23", "#252F3D") if dark
+                            else ("#14171A", "#525A65", "#FFFFFF", "#E2E5E9"))
+    live, calm, idle = ("#56B4C6", "#E8A849", "#6C7888") if dark else ("#0F5C6E", "#A15C07", "#7C8592")
+    box = (f'<section aria-label="美股交易狀態" style="background:{card};color:{ink};border:1px solid {line};border-radius:10px;'
+           'padding:7px 14px;margin:0 0 8px;font-size:12.5px;line-height:1.55;box-shadow:0 1px 2px rgba(20,23,26,.03);'
+           'font-variant-numeric:tabular-nums">')
     s = status(now)
     if s is None:
         return box + '🇺🇸 <b>美股</b>　★待核對（休市日曆尚未收錄這段期間）</section>'

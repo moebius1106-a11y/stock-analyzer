@@ -1,0 +1,62 @@
+/* Quiet Precision Terminal — Unified Taste-Design Token System (Daylight Porcelain + Obsidian Slate) */
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
+
+:root {
+  --qt-bg: #F7F7F5;
+  --qt-surface: #FFFFFF;
+  --qt-subtle: #F1F2EE;
+  --qt-hover: #EAECE6;
+  --qt-ink: #14171A;
+  --qt-ink-2: #525A65;
+  --qt-ink-3: #7C8592;
+  --qt-line: #E2E5E9;
+  --qt-line-strong: #CBD1D9;
+  --qt-accent: #0F5C6E;
+  --qt-accent-soft: #E5F1F4;
+  --qt-accent-ink: #0B4350;
+  --qt-up: #C4243D;
+  --qt-up-soft: #FDF0F2;
+  --qt-dn: #0C7A59;
+  --qt-dn-soft: #EAF7F2;
+  --qt-warn: #A15C07;
+  --qt-warn-soft: #FEF8EC;
+  --qt-shadow-sm: 0 1px 2px rgba(20, 23, 26, 0.04);
+  --qt-radius-sm: 6px;
+  --qt-radius-md: 10px;
+  --qt-radius-lg: 12px;
+  --qt-font-sans: "Plus Jakarta Sans", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --qt-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --qt-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
+  font-family: var(--qt-font-sans) !important;
+  -webkit-font-smoothing: antialiased;
+}
+
+body .block-container [data-testid="stMetricValue"],
+body .block-container .v113-ticker-pill b,
+body .block-container .v113-ticker-pill span {
+  font-family: var(--qt-font-mono) !important;
+  font-variant-numeric: tabular-nums !important;
+}
+
+body .block-container [data-testid="stMetric"] {
+  background: var(--qt-surface);
+  border: 1px solid var(--qt-line) !important;
+  border-radius: var(--qt-radius-lg) !important;
+  box-shadow: var(--qt-shadow-sm);
+}
+
+body .block-container [data-testid="stExpander"] details {
+  border-radius: var(--qt-radius-lg) !important;
+  border: 1px solid var(--qt-line) !important;
+  background: var(--qt-surface);
+  box-shadow: var(--qt-shadow-sm) !important;
+}
+
+body .block-container [data-testid="stDataFrame"] {
+  border: 1px solid var(--qt-line);
+  border-radius: var(--qt-radius-lg);
+  overflow: hidden;
+}

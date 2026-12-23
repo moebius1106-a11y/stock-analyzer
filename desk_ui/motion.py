@@ -92,12 +92,12 @@ def fresh_mark(prev, phase):
 
 def _palette(dark):
     if dark:
-        return {"ink": "#eef6ff", "muted": "#a9bdd4", "rule": "#2f4560", "paper": "#0f1d2e",
-                    "up": "#ff7c83", "dn": "#42dca0", "good": "#3fcf8e", "warn": "#f5b14c", "bad": "#ff6b6b",
-                    "up_tint": "rgba(255,110,120,.26)", "dn_tint": "rgba(60,215,155,.24)"}
-    return {"ink": "#12253f", "muted": "#4f6680", "rule": "#d7e2ef", "paper": "#ffffff",
+        return {"ink": "#F0F3F6", "muted": "#9AA5B4", "rule": "#252F3D", "paper": "#151B23",
+                    "up": "#F26B7E", "dn": "#36C999", "good": "#36C999", "warn": "#E8A642", "bad": "#F26B7E",
+                    "up_tint": "rgba(242,107,126,.22)", "dn_tint": "rgba(54,201,153,.20)"}
+    return {"ink": "#14171A", "muted": "#525A65", "rule": "#E2E5E9", "paper": "#FFFFFF",
                 "up": "#c8233f", "dn": "#037d58", "good": "#1d8a4e", "warn": "#b86b00", "bad": "#c8233f",
-                "up_tint": "rgba(220,38,38,.16)", "dn_tint": "rgba(5,150,105,.16)"}
+                "up_tint": "rgba(200,35,63,.14)", "dn_tint": "rgba(3,125,88,.14)"}
 
 
 def motion_css(dark=False):
@@ -207,9 +207,9 @@ def gauge_html(state, slot, value, *, lo, hi, bands, title, value_text, verdict,
         f'<div class="lm-gauge" role="img" aria-label="{escape(aria)}" style="--lm-ink:{p["ink"]};--lm-muted:{p["muted"]};'
         f'--lm-rule:{p["rule"]};--lm-paper:{p["paper"]}">'
         '<style>.lm-gauge{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--lm-rule);'
-        'border-radius:14px;background:var(--lm-paper);color:var(--lm-ink);margin:8px 0}'
+        'border-radius:12px;background:var(--lm-paper);color:var(--lm-ink);margin:8px 0;box-shadow:0 1px 2px rgba(20,23,26,.04)}'
         '.lm-gauge svg{width:150px;height:auto;flex:none}.lm-gauge .g-t{font-size:.8rem;color:var(--lm-muted)}'
-        '.lm-gauge .g-v{font-size:1.5rem;font-weight:750;font-variant-numeric:tabular-nums;line-height:1.3}'
+        '.lm-gauge .g-v{font-size:1.5rem;font-weight:750;font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums;line-height:1.3}'
         '.lm-gauge .g-s{font-size:.86rem;font-weight:650}.lm-gauge .g-n{font-size:.76rem;color:var(--lm-muted);margin-top:3px;max-width:36ch}'
         '.lm-gauge .g-l{display:flex;gap:10px;flex-wrap:wrap;font-size:.74rem;color:var(--lm-muted);margin-top:4px}'
         '.lm-gauge .g-l i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px}</style>'
@@ -257,15 +257,15 @@ def institutional_html(state, slot, rec, date_text, dark=False):
             f'<i class="ib-b lm-bar-{phase}" style="{side};width:{w:.2f}%;background:{color};animation-delay:{i * 60}ms"></i>'
             f'</span><span class="ib-v" title="{v:+,.3f} 張">{_lots(v)} 張</span></div>')
     css = (
-        f'<style>.lm-ib{{border:1px solid {p["rule"]};border-radius:14px;padding:10px 14px;margin:6px 0 10px;'
-        f'background:{p["paper"]};color:{p["ink"]}}}.lm-ib .ib-h{{display:flex;justify-content:space-between;gap:8px;'
+        f'<style>.lm-ib{{border:1px solid {p["rule"]};border-radius:12px;padding:10px 14px;margin:6px 0 10px;'
+        f'background:{p["paper"]};color:{p["ink"]};box-shadow:0 1px 2px rgba(20,23,26,.04)}}.lm-ib .ib-h{{display:flex;justify-content:space-between;gap:8px;'
         f'flex-wrap:wrap;font-size:.84rem;font-weight:650;margin-bottom:6px}}.lm-ib .ib-h small{{font-weight:400;color:{p["muted"]}}}'
         '.lm-ib .ib-r{display:grid;grid-template-columns:3.4em 1fr 7.2em;align-items:center;gap:8px;font-size:.82rem;'
         'min-height:24px;font-variant-numeric:tabular-nums}.lm-ib .ib-sum{border-top:1px dashed ' + p["rule"] +
         ';margin-top:3px;padding-top:4px;font-weight:650}.lm-ib .ib-t{position:relative;height:12px}'
         '.lm-ib .ib-t::before{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:' + p["rule"] +
         '}.lm-ib .ib-b{position:absolute;top:0;height:12px;border-radius:3px;display:block}'
-        '.lm-ib .ib-v{text-align:right;white-space:nowrap}</style>')
+        '.lm-ib .ib-v{text-align:right;white-space:nowrap;font-family:"JetBrains Mono",ui-monospace,monospace}</style>')
     return (css + '<div class="lm-ib"><div class="ib-h"><span>證交所三大法人買賣超</span>'
             f'<small>{escape(date_text)} · 紅色買超　綠色賣超</small></div>'
             '<div role="list">' + "".join(body) + '</div></div>')
@@ -326,11 +326,11 @@ def verdict_html(state, *, light_tag, cash_band, vix, open_prob, close_prob, tar
     p = _palette(dark)
     tone = light_tone(light_tag)
     ink = p[tone] if tone != "muted" else p["muted"]
-    tint = {"good": ("rgba(29,138,78,.07)", "rgba(63,207,142,.09)"),
-            "warn": ("rgba(184,107,0,.08)", "rgba(245,177,76,.10)"),
-            "bad": ("rgba(200,35,63,.07)", "rgba(255,107,107,.10)"),
-            "muted": ("rgba(79,102,128,.06)", "rgba(169,189,212,.07)")}[tone][1 if dark else 0]
-    edge = {"good": "29,138,78", "warn": "184,107,0", "bad": "200,35,63", "muted": "79,102,128"}[tone]
+    tint = {"good": ("rgba(29,138,78,.06)", "rgba(54,201,153,.09)"),
+            "warn": ("rgba(184,107,0,.07)", "rgba(232,166,66,.10)"),
+            "bad": ("rgba(200,35,63,.06)", "rgba(242,107,126,.10)"),
+            "muted": ("rgba(82,90,101,.05)", "rgba(154,165,180,.07)")}[tone][1 if dark else 0]
+    edge = {"good": "29,138,78", "warn": "184,107,0", "bad": "200,35,63", "muted": "82,90,101"}[tone]
     _, sphase = step(state, "vd_state", (tone, str(cash_band)))
     status = _strip_badge(light_tag)
     svg = gauge_svg(state, "vd_vix", vix, lo=10, hi=40, bands=VIX_BANDS, dark=dark)
@@ -345,7 +345,7 @@ def verdict_html(state, *, light_tag, cash_band, vix, open_prob, close_prob, tar
     css = (
         "<style>"
         f".lm-vd{{display:grid;grid-template-columns:minmax(0,1.05fr) auto minmax(0,1.25fr);gap:14px 22px;"
-        f"align-items:center;padding:16px 18px;margin:8px 0 12px;border-radius:16px;background:{tint};"
+        f"align-items:center;padding:16px 18px;margin:8px 0 12px;border-radius:14px;background:{tint};"
         f"border:1px solid rgba({edge},.32);color:{p['ink']};font-variant-numeric:tabular-nums}}"
         ".lm-vd .vd-s{display:flex;align-items:center;gap:10px;font-size:1.65rem;font-weight:800;"
         f"line-height:1.15;color:{ink};letter-spacing:.01em}}"
@@ -355,13 +355,13 @@ def verdict_html(state, *, light_tag, cash_band, vix, open_prob, close_prob, tar
         f".lm-vd .vd-g{{display:flex;flex-direction:column;align-items:center;gap:2px;padding:0 6px;"
         f"border-left:1px solid {p['rule']};border-right:1px solid {p['rule']}}}"
         ".lm-vd .vd-g svg{width:136px;height:auto}"
-        ".lm-vd .vd-gv{font-size:1.15rem;font-weight:750;margin-top:-4px}"
+        '.lm-vd .vd-gv{font-size:1.15rem;font-weight:750;margin-top:-4px;font-family:"JetBrains Mono",ui-monospace,monospace}'
         f".lm-vd .vd-gv small{{font-size:.74rem;font-weight:600;color:{p['muted']};margin-right:4px}}"
         f".lm-vd .vd-gl{{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;font-size:.72rem;color:{p['muted']}}}"
         ".lm-vd .vd-gl i{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:3px}"
         ".lm-vd .vd-p{display:flex;flex-direction:column;gap:12px;min-width:0}"
         ".lm-vd .vd-ml{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:.86rem}"
-        ".lm-vd .vd-ml b{font-size:1.45rem;font-weight:800;line-height:1}"
+        '.lm-vd .vd-ml b{font-size:1.45rem;font-weight:800;line-height:1;font-family:"JetBrains Mono",ui-monospace,monospace}'
         ".lm-vd .vd-ml small{font-size:.8rem;margin-left:1px}"
         f".lm-vd .vd-bar{{position:relative;height:8px;border-radius:4px;background:{p['rule']};margin-top:6px;overflow:hidden}}"
         ".lm-vd .vd-bar i{position:absolute;inset:0;transform-origin:left center;border-radius:4px}"
@@ -400,9 +400,9 @@ def verdict_html(state, *, light_tag, cash_band, vix, open_prob, close_prob, tar
 def surface_css(dark=False):
     """選取反白、捲軸、焦點框與數字等寬；深色主題另外覆寫 Streamlit 的輸入框、次要按鈕、開關、分頁與程式碼框。"""
     if dark:
-        acc, sel_bg, sel_fg, thumb, track = "#38BDF8", "rgba(56,189,248,.32)", "#F8FAFC", "#2B3B52", "#0B1220"
+        acc, sel_bg, sel_fg, thumb, track = "#56B4C6", "rgba(86,180,198,.26)", "#F0F3F6", "#252F3D", "#0E1217"
     else:
-        acc, sel_bg, sel_fg, thumb, track = "#0284C7", "rgba(2,132,199,.18)", "#0F172A", "#C3CFDD", "#EEF3F9"
+        acc, sel_bg, sel_fg, thumb, track = "#0F5C6E", "rgba(15,92,110,.16)", "#14171A", "#CBD2DA", "#F1F2EE"
     css = [
         f"::selection{{background:{sel_bg};color:{sel_fg}}}",
         f"html{{scrollbar-color:{thumb} {track};accent-color:{acc};caret-color:{acc}}}",
@@ -414,40 +414,40 @@ def surface_css(dark=False):
         "a{text-underline-offset:.18em}",
     ]
     if not dark:
-        # 分段按鈕選中時的紅字在淡粉底上只有 4.2:1，加深到 AA 以上
-        css.append("[data-testid=stButtonGroup] button[aria-checked=true] p{color:#A3182C}")
+        # 分段按鈕選中時使用深青主色，對比度超過 7:1（WCAG AAA）
+        css.append("[data-testid=stButtonGroup] button[aria-checked=true] p{color:#0F5C6E}")
     if dark:
         css += [
             # 輸入框與下拉選單
             ("[data-testid=stTextInputRootElement],[data-testid=stNumberInputContainer],[data-baseweb=textarea],"
-            "[data-baseweb=select]>div{background:#0D1626!important;border-color:rgba(148,163,184,.30)!important}"),
+            "[data-baseweb=select]>div{background:#151B23!important;border-color:#252F3D!important}"),
             ("[data-testid=stTextInputRootElement] input,[data-testid=stNumberInputContainer] input,textarea,"
-            "[data-baseweb=select] div{color:#F1F5F9!important;-webkit-text-fill-color:#F1F5F9}"),
-            "input::placeholder,textarea::placeholder{color:#8DA2BB!important;-webkit-text-fill-color:#8DA2BB}",
-            # 次要按鈕（例如「刷新」）
+            "[data-baseweb=select] div{color:#F0F3F6!important;-webkit-text-fill-color:#F0F3F6}"),
+            "input::placeholder,textarea::placeholder{color:#9AA5B4!important;-webkit-text-fill-color:#9AA5B4}",
+            # 次要按鈕（例如「刷新」，保留深色背景與高對比文字契約）
             ("[data-testid=stBaseButton-secondary],[data-testid=stDownloadButton] button{background:#0F1A2C!important;"
-            "color:#E2E8F0!important;border-color:rgba(148,163,184,.34)!important}"),
+            "color:#E2E8F0!important;border-color:#252F3D!important}"),
             "[data-testid=stBaseButton-secondary] p,[data-testid=stDownloadButton] button p{color:inherit!important}",
             ("@media (hover:hover){[data-testid=stBaseButton-secondary]:hover,[data-testid=stDownloadButton] button:hover"
-            "{border-color:#38BDF8!important;color:#F8FAFC!important}}"),
+            "{border-color:#56B4C6!important;color:#F0F3F6!important}}"),
             # 開關
-            "[data-testid=stCheckbox] label>div:first-of-type{background:#243247!important}",
+            "[data-testid=stCheckbox] label>div:first-of-type{background:#252F3D!important}",
             "[data-testid=stCheckbox] label>div:first-of-type>div{background:#CBD5E1!important}",
-            "[data-testid=stCheckbox] label:has(input:checked)>div:first-of-type{background:#0EA5E9!important}",
-            "[data-testid=stCheckbox] label:has(input:checked)>div:first-of-type>div{background:#F8FAFC!important}",
-            # 分頁（第一層維持實心，其餘選中改為深色可讀的淡色）
+            "[data-testid=stCheckbox] label:has(input:checked)>div:first-of-type{background:#0F5C6E!important}",
+            "[data-testid=stCheckbox] label:has(input:checked)>div:first-of-type>div{background:#F0F3F6!important}",
+            # 分頁（第一層維持實心，其餘選中改為 Quiet Precision 青色微亮）
             "[data-testid=stButtonGroup] button{color:#CBD5E1!important}[data-testid=stButtonGroup] button p{color:inherit!important}",
-            ("[data-testid=stButtonGroup] button:not([aria-checked=true]){background:#0F1A2C!important;"
-             "border-color:rgba(148,163,184,.30)!important}"),
-            ("[data-testid=stButtonGroup] button[aria-checked=true]{background:rgba(56,189,248,.16)!important;"
-            "color:#E0F2FE!important;border-color:rgba(56,189,248,.5)!important}"),
+            ("[data-testid=stButtonGroup] button:not([aria-checked=true]){background:#151B23!important;"
+             "border-color:#252F3D!important}"),
+            ("[data-testid=stButtonGroup] button[aria-checked=true]{background:rgba(86,180,198,.16)!important;"
+            "color:#E6F4F7!important;border-color:rgba(86,180,198,.48)!important}"),
             ('html body .block-container [class*="st-key-v113_sub_"] button[aria-checked=true]{'
-             "background:rgba(56,189,248,.16)!important;box-shadow:inset 0 -2px #38BDF8!important}"),
-            'html body .block-container [class*="st-key-v113_sub_"] button[aria-checked=true] *{color:#E0F2FE!important}',
+             "background:rgba(86,180,198,.16)!important;box-shadow:inset 0 -2px #56B4C6!important}"),
+            'html body .block-container [class*="st-key-v113_sub_"] button[aria-checked=true] *{color:#E6F4F7!important}',
             'html body .block-container [class*="st-key-v113_sub_"] button:not([aria-checked=true]) *{color:#CBD5E1!important}',
             # 程式碼框（LINE 複製框）
-            "[data-testid=stCode] pre,[data-testid=stCode] code{background:#0B1322!important;color:#E2E8F0!important}",
-            "[data-testid=stCode] pre{border:1px solid rgba(148,163,184,.22)!important}",
+            "[data-testid=stCode] pre,[data-testid=stCode] code{background:#0E1217!important;color:#E2E8F0!important}",
+            "[data-testid=stCode] pre{border:1px solid #252F3D!important}",
             # 警示框文字
             "[data-testid=stAlert] p{color:inherit!important}",
         ]

@@ -17,8 +17,8 @@ from html import escape
 
 REFRESH_REVISION = "11120-r136"
 
-TONE = {"ok": ("符合", "#C8233F", "#FF7C83"), "warn": ("觀望", "#975800", "#F5B14C"),
-        "bad": ("不新增", "#037D58", "#42DCA0"), "na": ("待核對", "#5F7590", "#8FA3BA")}
+TONE = {"ok": ("符合", "#C4243D", "#F26B7E"), "warn": ("觀望", "#A15C07", "#E8A849"),
+        "bad": ("不新增", "#0C7A59", "#36C999"), "na": ("待核對", "#525A65", "#9AA5B4")}
 
 
 def frame_from_ohlc(df):
@@ -80,22 +80,38 @@ def with_main_stop(entry_res, v):
 
 
 def banner_html(v, name, code, *, dark=False, stamp=""):
-    """個股頁／診斷頁最上方的主結論列。包含代號，切換股票時一眼可確認不是上一檔。"""
+    """個股頁／診斷頁最上方的主結論列（Quiet Precision 單一來源主結論）。包含代號，切換股票時一眼可確認不是上一檔。"""
+    line = "#252F3D" if dark else "#E2E5E9"
+    ink, sub, card, tint = (("#F0F3F6", "#9AA5B4", "#151B23", "#1B232E") if dark
+                            else ("#14171A", "#525A65", "#FFFFFF", "#F7F7F5"))
     if not v:
-        return (f'<div style="padding:10px 14px;border:1px dashed #8FA3BA;border-radius:10px">'
+        return (f'<div style="padding:12px 16px;background:{card};color:{ink};border:1px dashed {line};'
+                f'border-radius:12px;font-size:13.5px">'
                 f'<b>{escape(str(name))} {escape(str(code))}</b>　主結論：★待核對（日線不足）</div>')
     word, light, deep = TONE[v["tone"]]
     color = deep if dark else light
-    ink, sub, card = ("#EEF6FF", "#B8C7D9", "#0D1626") if dark else ("#10233D", "#3E5571", "#FFFFFF")
+    badge_bg = f"{color}1A"
     stop = f'{v["stop"]:,.2f}' if v["stop"] else "★待核對"
+    px = v.get("price") or 0
+    dist = f'距現價 {(v["stop"] / px - 1):.2%}' if v.get("stop") and px else "尚無低於現價防守依據"
     when = f"　·　{escape(stamp)}" if stamp else ""
     return (
-        f'<section aria-label="主結論 {escape(str(code))}" style="background:{card};border:1px solid {color};'
-        f'border-left:6px solid {color};border-radius:12px;padding:10px 14px;margin:4px 0 10px">'
-        f'<div style="font-size:12px;color:{sub}">主結論（全站以此為準）　{escape(str(name))} <b>{escape(str(code))}</b>{when}</div>'
-        f'<div style="display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline;margin-top:2px">'
-        f'<b style="font-size:18px;color:{color}">{escape(v["title"])}</b>'
-        f'<span style="color:{ink}">主防守價 <b style="font-variant-numeric:tabular-nums">{stop}</b></span></div>'
-        f'<div style="font-size:12.5px;color:{sub};margin-top:2px">{escape(v["reason"])}'
-        f' 其他區塊（波浪、費波、ATR 試算）的價位都是參考線，與這裡衝突時以這裡為準。條件檢核，不是買賣建議。</div>'
+        f'<section aria-label="主結論 {escape(str(code))}" style="background:{card};color:{ink};'
+        f'border:1px solid {line};border-left:4px solid {color};border-radius:12px;padding:14px 18px;'
+        f'margin:4px 0 12px;box-shadow:0 1px 2px rgba(20,23,26,.04);'
+        f'display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between">'
+        f'<div style="flex:1 1 320px;min-width:0">'
+        f'<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px;color:{sub};margin-bottom:4px">'
+        f'<span style="background:{badge_bg};color:{color};font-weight:700;padding:2px 8px;border-radius:4px">{escape(word)}</span>'
+        f'<span>主結論（全站以此為準）　{escape(str(name))} <b style="font-family:\'JetBrains Mono\',ui-monospace,monospace">{escape(str(code))}</b>{when}</span></div>'
+        f'<div style="font-size:18px;font-weight:700;letter-spacing:-.015em;color:{ink};line-height:1.35">{escape(v["title"])}</div>'
+        f'<div style="font-size:12.5px;color:{sub};margin-top:4px;line-height:1.55;max-width:66ch">{escape(v["reason"])}'
+        f' 其他區塊（波浪、費波、ATR 試算）的價位都是參考線，與這裡衝突時以這裡為準。條件檢核，不是買賣建議。</div></div>'
+        f'<div style="flex:0 0 auto;min-width:154px;padding:10px 14px;border-radius:8px;background:{tint};'
+        f'border:1px solid {line};text-align:right">'
+        f'<div style="font-size:11.5px;color:{sub};font-weight:600">主防守價</div>'
+        f'<div style="font-size:24px;font-weight:700;line-height:1.2;margin-top:2px;color:{ink};'
+        f'font-family:\'JetBrains Mono\',ui-monospace,monospace;font-variant-numeric:tabular-nums;letter-spacing:-.025em">{stop}</div>'
+        f'<div style="font-size:11.5px;color:{color};font-weight:600;margin-top:2px;'
+        f'font-family:\'JetBrains Mono\',ui-monospace,monospace;font-variant-numeric:tabular-nums">{dist}</div></div>'
         f'</section>')

@@ -26,17 +26,16 @@ def is_muse(theme) -> bool:
 # ---------------------------------------------------------------- 樣式（第 15 章 tokens）
 def muse_css() -> str:
     return """<style>
-:root{--mq-bg:#04060f;--mq-card:rgba(13,20,40,.66);--mq-card2:rgba(20,30,58,.66);--mq-line:rgba(120,170,255,.18);
---mq-txt:#eef3ff;--mq-dim:#9db0d6;--mq-red:#ff3b4e;--mq-grn:#16c784;--mq-cyan:#38e1ff;--mq-gold:#ffc94d;--mq-vio:#9a7bff}
+:root{--mq-bg:#0E1217;--mq-card:rgba(21,27,35,.86);--mq-card2:rgba(27,35,46,.88);--mq-line:rgba(154,165,180,.18);
+--mq-txt:#F0F3F6;--mq-dim:#9AA5B4;--mq-red:#ff3b4e;--mq-grn:#16c784;--mq-cyan:#56B4C6;--mq-gold:#E8A849;--mq-vio:#3D6C7A}
 html,body{background:
- radial-gradient(1100px 600px at 85% -10%,#16295e 0,transparent 60%),
- radial-gradient(900px 700px at -10% 30%,#3a1030 0,transparent 55%),var(--mq-bg) fixed!important;color:var(--mq-txt)!important}
+ radial-gradient(1000px 560px at 88% -12%,rgba(15,92,110,.22) 0,transparent 62%),var(--mq-bg) fixed!important;color:var(--mq-txt)!important}
 /* 粒子畫在 body 最底層：App 容器改透明並墊高一層，卡片的玻璃底就透出流動粒子 */
 [data-testid="stApp"],[data-testid="stAppViewContainer"],[data-testid="stMain"],[data-testid="stBottomBlockContainer"]{background:transparent!important;color:var(--mq-txt)!important}
 [data-testid="stApp"]{position:relative;z-index:1}
-#mqd-particles{z-index:0!important}
-[data-testid="stHeader"]{background:rgba(4,6,15,.72)!important;backdrop-filter:blur(10px)}
-/* 既有亮色表面在 Muse 主題轉成深色玻璃 */
+#mqd-particles{z-index:0!important;opacity:.22!important}
+[data-testid="stHeader"]{background:rgba(14,18,23,.82)!important;backdrop-filter:blur(10px)}
+/* 既有亮色表面在 Muse 主題轉成沉穩曜石玻璃 */
 .v113-topbar,.v11-hero-body,[class*="st-key-v11_tools"],[class*="st-key-reader_nav"],[data-testid="stAlertContainer"],
 [data-testid="stExpander"] summary,[data-testid="stPopoverButton"]{background:var(--mq-card2)!important;
  border-color:var(--mq-line)!important;color:var(--mq-txt)!important}
@@ -46,48 +45,40 @@ html,body{background:
 [data-testid="stApp"] p,[data-testid="stApp"] label,[data-testid="stApp"] li,[data-testid="stCaptionContainer"]{color:var(--mq-txt)}
 [data-testid="stCaptionContainer"],[data-testid="stCaptionContainer"] *{color:var(--mq-dim)!important}
 .num,[data-testid="stMetricValue"]{font-variant-numeric:tabular-nums}
-/* 玻璃卡片＋流光邊框（第 15.3 節） */
+/* 曜石玻璃卡片（克制髮絲線，無霓虹光暈） */
 [data-testid="stExpander"] details,[data-testid="stVerticalBlockBorderWrapper"]:has(> div > [data-testid="stVerticalBlock"]),
 [data-testid="stMetric"],.pl-c,.lm-vd,.ec,.wr-kpi,.b98,.sop-guide,.sop-learn{position:relative;
- background:var(--mq-card)!important;border:1px solid var(--mq-line)!important;border-radius:18px!important;
- backdrop-filter:blur(6px);isolation:isolate}
-[data-testid="stMetric"]{padding:12px 14px}
-[data-testid="stExpander"] details::before,[data-testid="stMetric"]::before,.pl-c::before,.lm-vd::before,.ec::before,
-.wr-kpi::before,.b98::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;
- background:linear-gradient(120deg,transparent,rgba(56,225,255,.55),transparent,rgba(255,59,78,.45),transparent);
- background-size:260% 100%;-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
- -webkit-mask-composite:xor;mask-composite:exclude;animation:mqflow 7s linear infinite;z-index:0}
-@keyframes mqflow{to{background-position:260% 0}}
+ background:var(--mq-card)!important;border:1px solid var(--mq-line)!important;border-radius:12px!important;
+ backdrop-filter:blur(8px);isolation:isolate}
+[data-testid="stMetric"]{padding:12px 15px}
 [data-testid="stExpander"] summary{color:var(--mq-txt)!important}
-/* 按鈕（第 15.4 節） */
+/* 按鈕（沉穩青灰觸感，無外發光） */
 [data-testid="stBaseButton-secondary"],[data-testid="stBaseButton-primary"],[data-testid="stDownloadButton"] button{
- background:linear-gradient(135deg,rgba(56,225,255,.18),rgba(154,123,255,.18))!important;border:1px solid rgba(56,225,255,.4)!important;
- color:var(--mq-txt)!important;border-radius:12px!important;font-weight:700;transition:transform .2s,box-shadow .2s}
+ background:rgba(86,180,198,.14)!important;border:1px solid rgba(86,180,198,.34)!important;
+ color:var(--mq-txt)!important;border-radius:8px!important;font-weight:600;transition:transform .18s,background-color .18s}
 [data-testid="stBaseButton-secondary"]:hover,[data-testid="stBaseButton-primary"]:hover{transform:translateY(-1px);
- box-shadow:0 6px 22px rgba(56,225,255,.25)}
-/* 分頁與分段鈕：選中＝深青→紫漸層＋青光暈 */
-[data-testid="stButtonGroup"] button{border-radius:999px!important;border:1px solid var(--mq-line)!important;
- background:rgba(13,20,40,.8)!important;color:var(--mq-txt)!important;font-weight:800}
+ background:rgba(86,180,198,.24)!important}
+/* 分頁與分段鈕：單一機構青灰主色 */
+[data-testid="stButtonGroup"] button{border-radius:8px!important;border:1px solid var(--mq-line)!important;
+ background:rgba(21,27,35,.88)!important;color:var(--mq-txt)!important;font-weight:600}
 [data-testid="stButtonGroup"] button[aria-checked="true"],[data-testid="stButtonGroup"] button[kind*="Active"],
-[data-testid="stButtonGroup"] button[data-testid*="Active"]{background:linear-gradient(135deg,#0e5f78,#4b2f8f)!important;
- border-color:var(--mq-cyan)!important;box-shadow:0 0 18px rgba(56,225,255,.35)}
+[data-testid="stButtonGroup"] button[data-testid*="Active"]{background:#0F5C6E!important;
+ border-color:var(--mq-cyan)!important;color:#FFFFFF!important}
 [data-testid="stTabs"] [role="tab"][aria-selected="true"]{color:var(--mq-cyan)!important}
 /* 輸入框 */
 [data-baseweb="select"]>div *{background-color:transparent!important}
 [data-testid="stDialog"] [role="dialog"],[data-testid="stPopoverBody"],[data-baseweb="popover"] ul{
- background:linear-gradient(160deg,#12224e,#0a0f24)!important;border:1px solid rgba(56,225,255,.45)!important;color:var(--mq-txt)!important}
+ background:#151B23!important;border:1px solid var(--mq-line)!important;color:var(--mq-txt)!important}
 [data-testid="stDialog"] [role="dialog"] *,[data-testid="stPopoverBody"] *,[data-baseweb="popover"] li{color:var(--mq-txt)}
 [data-testid="stTextInputRootElement"],[data-baseweb="select"]>div,[data-testid="stNumberInputContainer"],
 [data-testid="stTextAreaRootElement"],textarea{
- background:rgba(8,13,28,.85)!important;border-color:var(--mq-line)!important;border-radius:10px!important;color:var(--mq-txt)!important}
-/* SOP 六步：當前步青框青光 */
-.sop-bar li.sp-now i{box-shadow:0 0 0 2px var(--mq-cyan),0 0 18px rgba(56,225,255,.45)}
-/* 熱力磚呼吸（第 19 章 4.5s） */
-.tiles98>div{animation:mqbreathe 4.5s ease-in-out infinite;border:1px solid rgba(255,255,255,.14)}
-@keyframes mqbreathe{0%,100%{filter:brightness(1)}50%{filter:brightness(1.13)}}
-/* 頁面進場 pin */
-[data-testid="stMainBlockContainer"]{animation:mqpin .45s ease}
-@keyframes mqpin{from{opacity:0;transform:translateY(10px)}to{opacity:1}}
+ background:rgba(14,18,23,.9)!important;border-color:var(--mq-line)!important;border-radius:8px!important;color:var(--mq-txt)!important}
+/* SOP 六步 */
+.sop-bar li.sp-now i{box-shadow:0 0 0 2px var(--mq-cyan)}
+.tiles98>div{border:1px solid rgba(255,255,255,.10)}
+/* 頁面進場 */
+[data-testid="stMainBlockContainer"]{animation:mqpin .28s cubic-bezier(.22,1,.36,1)}
+@keyframes mqpin{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
 a{color:var(--mq-cyan)}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01s!important;transition-duration:.01s!important}}
 </style>"""

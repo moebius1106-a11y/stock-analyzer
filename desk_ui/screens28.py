@@ -274,8 +274,8 @@ def stock_html(pack, code, now, *, dark=False) -> str:
     if not sym or policy.bare(sym) in policy.BLOCKED_CODES:
         return ""
     r, names = pack["rows"][sym], {p["id"]: p["name"] for p in pack["presets"]}
-    ink, sub, card, line = (("#EEF6FF", "#B8C7D9", "#0D1626", "#2B3C55") if dark
-                            else ("#10233D", "#3E5571", "#FFFFFF", "#C9D6E3"))
+    ink, sub, card, line = (("#F0F3F6", "#9AA5B4", "#151B23", "#252F3D") if dark
+                            else ("#14171A", "#525A65", "#FFFFFF", "#E2E5E9"))
     got = [names[i] for i in pack["hits"][sym]]
     late = behind(pack["day"], now)
     rs = _num(r["rs_rating"])
@@ -283,9 +283,9 @@ def stock_html(pack, code, now, *, dark=False) -> str:
             f"{STAGE[r['stage']]}階段" if r.get("stage") in STAGE else "", f"族群 {escape(group_text(pack, r))}",
             f"狀態：{STATE.get(r.get('action_state'), '★待核對')}"]
     return (f'<section aria-label="選股法命中" style="background:{card};color:{ink};border:1px solid {line};border-radius:12px;'
-            'padding:8px 12px;margin:8px 0;font-size:13px;line-height:1.65">'
-            f'<b>🔎 選股法命中 {len(got)} 種</b>{"：" + escape("、".join(got)) if got else ""}<br>{"　".join(b for b in bits if b)}'
-            f'<div style="color:{sub};font-size:12px">{pack["day"]:%m/%d} 收盤資料{f"（★落後 {late} 個交易日）" if late else ""}。'
+            'padding:10px 14px;margin:8px 0;font-size:13px;line-height:1.65;box-shadow:0 1px 2px rgba(20,23,26,.04);font-variant-numeric:tabular-nums">'
+            f'<b>選股法命中 {len(got)} 種</b>{"：" + escape("、".join(got)) if got else ""}<br>{"　".join(b for b in bits if b)}'
+            f'<div style="color:{sub};font-size:12px;margin-top:2px">{pack["day"]:%m/%d} 收盤資料{f"（★落後 {late} 個交易日）" if late else ""}。'
             '只是條件命中，不改變上方主結論與主防守價。</div></section>')
 
 

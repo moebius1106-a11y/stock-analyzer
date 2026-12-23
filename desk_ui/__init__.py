@@ -25,7 +25,7 @@ def _component(kind):
 
 def install():
     dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
-    st.html("<style>" + _asset("shell.css") + _asset("reader.css") + ("" if dark else _asset("day.css")) + "</style>")
+    st.html("<style>" + _asset("tokens.css") + _asset("shell.css") + _asset("reader.css") + ("" if dark else _asset("day.css")) + "</style>")
     _component("hints")(key="desk_scroll_hints", height=1)
 
 

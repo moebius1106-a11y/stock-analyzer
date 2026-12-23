@@ -317,10 +317,10 @@ STATE_WORD = {OK: "符合", WARN: "留意", BAD: "不符合", INFO: "參考", NA
 
 def _pal(dark):
     if dark:
-        return {"ink": "#EEF6FF", "sub": "#B8C7D9", "mut": "#8FA3BA", "rule": "#22324A", "card": "#0D1626",
-                    "up": "#FF7C83", "dn": "#42DCA0", "warn": "#F5B14C", "acc": "#38BDF8"}
-    return {"ink": "#10233D", "sub": "#3E5571", "mut": "#5F7590", "rule": "#D9E3EE", "card": "#FFFFFF",
-                "up": "#C8233F", "dn": "#037D58", "warn": "#975800", "acc": "#0369A1"}
+        return {"ink": "#F0F3F6", "sub": "#9AA5B4", "mut": "#6C7888", "rule": "#252F3D", "card": "#151B23",
+                    "up": "#F26B7E", "dn": "#36C999", "warn": "#E8A849", "acc": "#56B4C6"}
+    return {"ink": "#14171A", "sub": "#525A65", "mut": "#57606A", "rule": "#E2E5E9", "card": "#FFFFFF",
+                "up": "#C8233F", "dn": "#037D58", "warn": "#A15C07", "acc": "#0F5C6E"}
 
 
 def checklist_html(state, slot, res, *, dark=False):
@@ -328,7 +328,7 @@ def checklist_html(state, slot, res, *, dark=False):
     from desk_ui import motion
     p = _pal(dark)
     if not res:
-        return (f'<div style="border:1px solid {p["rule"]};border-radius:14px;padding:12px 14px;color:{p["mut"]}">'
+        return (f'<div style="border:1px solid {p["rule"]};border-radius:12px;padding:12px 16px;background:{p["card"]};color:{p["mut"]}">'
                 '進場條件檢核：日線不足 30 根，★待核對</div>')
     vstate, vtitle, vtext = res["verdict"]
     vcol = {OK: p["up"], WARN: p["warn"], BAD: p["dn"]}[vstate]
@@ -355,25 +355,26 @@ def checklist_html(state, slot, res, *, dark=False):
         dfn = '<div class="ec-def"><span>已跌破近 20 日低點，沒有有效的防守價可參考。</span></div>'
     css = (
         "<style>"
-        f".ec{{border:1px solid {p['rule']};border-radius:16px;background:{p['card']};color:{p['ink']};"
-        "padding:14px 16px;margin:8px 0 12px;font-variant-numeric:tabular-nums}"
+        f".ec{{border:1px solid {p['rule']};border-radius:12px;background:{p['card']};color:{p['ink']};"
+        "padding:16px 18px;margin:8px 0 12px;box-shadow:0 1px 2px rgba(20,23,26,.04);font-variant-numeric:tabular-nums}"
         ".ec-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}"
-        f".ec-v{{font-size:1.3rem;font-weight:800;color:{vcol};display:flex;align-items:center;gap:8px}}"
-        f".ec-v i{{width:12px;height:12px;border-radius:50%;background:{vcol};box-shadow:0 0 0 4px {vcol}22}}"
-        f".ec-vt{{font-size:.88rem;color:{p['sub']};margin:4px 0 0;line-height:1.55}}"
-        f".ec-sc{{text-align:right;font-size:.8rem;color:{p['mut']}}}.ec-sc b{{font-size:1.4rem;color:{p['ink']}}}"
-        ".ec-bar{display:flex;gap:4px;margin:10px 0 4px}.ec-seg{flex:1;height:7px;border-radius:4px}"
+        f".ec-v{{font-size:1.18rem;font-weight:700;letter-spacing:-.015em;color:{vcol};display:flex;align-items:center;gap:8px}}"
+        f".ec-v i{{width:10px;height:10px;border-radius:50%;background:{vcol};box-shadow:0 0 0 3px {vcol}22}}"
+        f".ec-vt{{font-size:.86rem;color:{p['sub']};margin:4px 0 0;line-height:1.55}}"
+        f".ec-sc{{text-align:right;font-size:.78rem;color:{p['mut']}}}"
+        f".ec-sc b{{font-size:1.35rem;color:{p['ink']};font-family:'JetBrains Mono',ui-monospace,monospace}}"
+        ".ec-bar{display:flex;gap:4px;margin:10px 0 4px}.ec-seg{flex:1;height:6px;border-radius:3px}"
         ".ec ul{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:8px}"
         f".ec-r{{display:grid;grid-template-columns:22px 1fr;gap:8px;padding-top:8px;border-top:1px solid {p['rule']}}}"
-        ".ec-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;font-size:.92rem}"
-        f".ec-h span{{font-size:.76rem;font-weight:700;padding:1px 7px;border-radius:999px;background:{p['rule']}}}"
+        ".ec-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;font-size:.9rem}"
+        f".ec-h span{{font-size:.74rem;font-weight:700;padding:1px 7px;border-radius:4px;background:{p['rule']}88}}"
         f".ec-ok .ec-h span{{color:{p['up']}}}.ec-warn .ec-h span{{color:{p['warn']}}}.ec-bad .ec-h span{{color:{p['dn']}}}"
         f".ec-info .ec-h span{{color:{p['acc']}}}.ec-na .ec-h span{{color:{p['mut']}}}"
-        f".ec-h em{{font-style:normal;color:{p['sub']};font-size:.86rem}}"
-        f".ec-x{{font-size:.84rem;color:{p['sub']};line-height:1.55;margin-top:2px}}"
-        f".ec-def{{margin-top:12px;padding:10px 12px;border-radius:10px;border:1px dashed {p['rule']};font-size:.86rem;line-height:1.55}}"
-        f".ec-def b{{display:block;color:{p['ink']}}}.ec-def span{{color:{p['sub']}}}"
-        f".ec-foot{{font-size:.76rem;color:{p['mut']};margin-top:8px}}"
+        f".ec-h em{{font-style:normal;color:{p['sub']};font-size:.84rem;font-family:'JetBrains Mono',ui-monospace,monospace}}"
+        f".ec-x{{font-size:.82rem;color:{p['sub']};line-height:1.55;margin-top:2px}}"
+        f".ec-def{{margin-top:12px;padding:10px 12px;border-radius:8px;border:1px dashed {p['rule']};font-size:.84rem;line-height:1.55}}"
+        f".ec-def b{{display:block;color:{p['ink']};font-family:'JetBrains Mono',ui-monospace,monospace}}.ec-def span{{color:{p['sub']}}}"
+        f".ec-foot{{font-size:.75rem;color:{p['mut']};margin-top:8px}}"
         "@media (prefers-reduced-motion:no-preference){.ec-seg{transform-origin:left center}}"
         "</style>")
     return (css + f'<section class="ec" aria-label="進場條件檢核：{escape(vtitle)}，符合 {good}/{total} 項">'

@@ -83,12 +83,12 @@ MODE_STEP = {
 
 def _pal(dark):
     if dark:
-        return {"ink": "#EEF6FF", "sub": "#B8C7D9", "mut": "#8FA3BA", "rule": "#22324A", "card": "#0D1626",
-                    "acc": "#38BDF8", "acc_soft": "rgba(56,189,248,.16)", "up": "#FF7C83", "dn": "#42DCA0",
-                    "warn": "#F5B14C", "ghost": "rgba(148,163,184,.22)"}
-    return {"ink": "#10233D", "sub": "#3E5571", "mut": "#5F7590", "rule": "#D9E3EE", "card": "#FFFFFF",
-                "acc": "#0369A1", "acc_soft": "rgba(3,105,161,.10)", "up": "#C8233F", "dn": "#037D58",
-                "warn": "#975800", "ghost": "rgba(16,35,61,.12)"}
+        return {"ink": "#EEF6FF", "sub": "#9AA5B4", "mut": "#6C7888", "rule": "#252F3D", "card": "#151B23",
+                    "acc": "#56B4C6", "acc_soft": "rgba(86,180,198,.14)", "up": "#F26B7E", "dn": "#36C999",
+                    "warn": "#E8A849", "ghost": "rgba(154,165,180,.20)"}
+    return {"ink": "#10233D", "sub": "#525A65", "mut": "#57606A", "rule": "#E2E5E9", "card": "#FFFFFF",
+                "acc": "#0F5C6E", "acc_soft": "rgba(15,92,110,.09)", "up": "#C8233F", "dn": "#037D58",
+                "warn": "#A15C07", "ghost": "rgba(20,23,26,.10)"}
 
 
 # ---------- 每一頁：SOP 進度列 ----------

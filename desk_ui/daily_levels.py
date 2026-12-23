@@ -384,16 +384,19 @@ def mini_html(res: dict | None, idx: dict | None = None, *, dark: bool = False) 
 
 
 def hero_html(res: dict | None, idx: dict | None = None, *, dark: bool = False, loading: bool = False) -> str:
-    """首頁頂端：大盤目標價與回檔機率重點。盤中看今日；收盤後看下一交易日，並附今日結果。"""
-    ink, sub, card = ("#EEF6FF", "#B8C7D9", "#0D1626") if dark else ("#10233D", "#3E5571", "#FFFFFF")
-    up, dn, am = ("#FF7C83", "#42DCA0", "#F5B14C") if dark else ("#C8233F", "#037D58", "#975800")
-    line = "#2B3C55" if dark else "#C9D6E3"
+    """首頁頂端：大盤目標價與回檔機率重點（Quiet Precision 非對稱 2+1 結構）。盤中看今日；收盤後看下一交易日，並附今日結果。"""
+    ink, sub, card, tint = (("#F0F3F6", "#9AA5B4", "#151B23", "#1B232E") if dark
+                            else ("#14171A", "#525A65", "#FFFFFF", "#F7F7F5"))
+    up, dn, am = ("#F26B7E", "#36C999", "#E8A849") if dark else ("#C4243D", "#0C7A59", "#A15C07")
+    line = "#252F3D" if dark else "#E2E5E9"
+    mono = "font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums"
     box = (f'<section aria-label="大盤目標價與回檔機率" style="background:{card};color:{ink};border:1px solid {line};'
-           'border-radius:14px;padding:12px 14px;margin:2px 0 8px;font-variant-numeric:tabular-nums">')
+           'border-radius:12px;padding:14px 18px;margin:2px 0 10px;box-shadow:0 1px 2px rgba(20,23,26,.04);'
+           'font-variant-numeric:tabular-nums">')
     if not res:
         why = "加權日線載入中…" if loading else "★待核對（加權日線不足或缺最近交易日）"
-        return (box + f'<b style="font-size:16px">🎯 大盤目標價與回檔機率</b><div style="font-size:13px;color:{sub};'
-                f'min-height:96px">{why}</div></section>')
+        return (box + f'<b style="font-size:15px;letter-spacing:-.015em">大盤目標價與回檔機率</b>'
+                f'<div style="font-size:13px;color:{sub};min-height:84px;margin-top:6px">{why}</div></section>')
     d, lv, r, pp = res.get("day"), res["levels"], res["rates"], res["pull_prob"]
     done = bool(d and d["final"])
     if res["target_day"] == "今日":
@@ -403,38 +406,49 @@ def hero_html(res: dict | None, idx: dict | None = None, *, dark: bool = False, 
     px = (idx or {}).get("price")
     now_txt = (f"加權 {px:,.2f}（{escape(str(idx.get('time', '')))} {escape(str(idx.get('status') or ''))}）" if px else
                f"依 {res['base_day']:%m/%d} 收盤 {res['prev_close']:,.2f} 推算")
-    head = (f'<div style="display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline">'
-            f'<b style="font-size:17px">🎯 大盤{when}目標價與回檔機率{f"（{day:%m/%d}）" if day else ""}</b>'
-            f'<span style="font-size:12.5px;color:{sub}">{now_txt}</span></div>')
+    head = (f'<div style="display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;justify-content:space-between;'
+            f'padding-bottom:10px;border-bottom:1px solid {line}">'
+            f'<b style="font-size:15.5px;letter-spacing:-.015em">大盤{when}目標價與回檔機率{f"（{day:%m/%d}）" if day else ""}</b>'
+            f'<span style="font-size:12px;color:{sub};{mono}">{now_txt}</span></div>')
 
-    def tile(color, label, big, prob, note, basis=138):
-        return (f'<div style="flex:1 1 {basis}px;box-sizing:border-box;border:1px solid {color}66;border-top:4px solid {color};border-radius:10px;padding:8px 10px">'
-                f'<div style="font-size:13px;color:{sub}">{label}</div>'
-                f'<div style="display:flex;flex-wrap:wrap;gap:0 10px;align-items:baseline;color:{color}">'
-                f'<b style="font-size:23px;line-height:1.25">{big}</b><b style="font-size:15px">{prob}</b></div>'
-                f'<div style="font-size:12.5px;color:{sub}">{note}</div></div>')
+    def tile(color, label, big, prob, note):
+        return (f'<div style="flex:1 1 210px;box-sizing:border-box;background:{tint};border:1px solid {line};'
+                f'border-top:3px solid {color};border-radius:8px;padding:10px 12px">'
+                f'<div style="display:flex;justify-content:space-between;align-items:baseline;font-size:12px;color:{sub}">'
+                f'<span>{label}</span><b style="color:{color};{mono}">{prob}</b></div>'
+                f'<div style="font-size:23px;font-weight:700;line-height:1.25;margin:3px 0 2px;color:{color};{mono};letter-spacing:-.025em">{big}</div>'
+                f'<div style="font-size:12px;color:{sub};line-height:1.45">{note}</div></div>')
 
     def note(a, b):
         second = f'第二{"目標" if a == "R1" else "支撐"} {lv[b]:,.0f}（{r[b]:.0f}%）'
         if d and d["price"] and not d["flat"]:
             hit = d["hit_" + b] and 2 or d["hit_" + a] and 1 or 0
             txt = ("✓ 已到第二" + ("目標" if a == "R1" else "支撐") if hit == 2 else "✓ 已觸及" if hit else "未觸及")
-            second += (f'<br>今日 {d["levels"][a]:,.0f}：{txt}' if done else f'<br><b>今日 {txt}</b>')
+            second += (f'<br>今日 {d["levels"][a]:,.0f}：{txt}' if done else f'<br><b style="color:{ink}">今日 {txt}</b>')
         return second
 
     if res["flat"]:
-        tiles = f'<div style="font-size:13px">{FLAT_NOTE}</div>'
+        pair = f'<div style="font-size:13px;margin-top:10px">{FLAT_NOTE}</div>'
     else:
-        tiles = (tile(up, "上檔目標", f"{lv['R1']:,.0f}", f"機率 {r['R1']:.0f}%", note("R1", "R2"))
-                 + tile(dn, "回檔支撐", f"{lv['S1']:,.0f}", f"機率 {r['S1']:.0f}%", note("S1", "S2")))
-    pull_note = f"回檔 2% 以上 {pp[2.0]:.0f}%・3% 以上 {pp[3.0]:.0f}%"
+        pair = ('<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:10px">'
+                + tile(up, "上檔目標", f"{lv['R1']:,.0f}", f"機率 {r['R1']:.0f}%", note("R1", "R2"))
+                + tile(dn, "回檔支撐", f"{lv['S1']:,.0f}", f"機率 {r['S1']:.0f}%", note("S1", "S2"))
+                + '</div>')
+    pull_pct = min(100.0, max(0.0, float(pp[1.0])))
+    pull_note = f"回檔 2% 以上 {pp[2.0]:.0f}% · 3% 以上 {pp[3.0]:.0f}%"
     if d and d["price"]:
-        pull_note += f'<br><b>今日自高點回檔 {d["pull"]:.2f}%</b>'
-    tiles += tile(am, "收盤自當日高點回檔 1% 以上", f"{pp[1.0]:.0f}%", "機率", pull_note, basis=220)
-    lean = "" if res["flat"] else f'<div style="font-size:14px;margin-top:8px"><b>重點：</b>{lean_text(r)}。</div>'
-    return (box + head + '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">'
-            + tiles + '</div>' + lean
-            + f'<div style="font-size:12px;color:{sub};margin-top:4px">機率＝過去 {res["samples"]} 個交易日用同一算法實際發生的比例，'
+        pull_note += f'　·　<b style="color:{ink}">今日自高點回檔 {d["pull"]:.2f}%</b>'
+    pull_band = (
+        f'<div style="margin-top:10px;padding:10px 12px;border-radius:8px;background:{am}14;border:1px solid {am}40">'
+        f'<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:6px">'
+        f'<span style="font-size:12.5px;font-weight:600;color:{ink}">收盤自當日高點回檔 1% 以上</span>'
+        f'<span style="font-size:18px;font-weight:700;color:{am};{mono}">{pp[1.0]:.0f}% <small style="font-size:12px">機率</small></span></div>'
+        f'<div style="height:5px;border-radius:99px;background:{am}26;overflow:hidden;margin:6px 0">'
+        f'<i style="display:block;height:100%;width:{pull_pct:.1f}%;background:{am};border-radius:99px"></i></div>'
+        f'<div style="font-size:12px;color:{sub};{mono}">{pull_note}</div></div>')
+    lean = "" if res["flat"] else f'<div style="font-size:13.5px;margin-top:10px;color:{ink}"><b>重點：</b>{lean_text(r)}。</div>'
+    return (box + head + pair + pull_band + lean
+            + f'<div style="font-size:11.5px;color:{sub};margin-top:6px">機率＝過去 {res["samples"]} 個交易日用同一算法實際發生的比例，'
               '是歷史統計，不是保證，也沒有判斷當天消息面；不是買賣建議。</div></section>')
 
 

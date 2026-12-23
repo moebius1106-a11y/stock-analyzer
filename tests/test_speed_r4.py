@@ -19,6 +19,7 @@ def _hist(n=130):
 def test_bundle_downloads_watchlist_alongside_overseas_quotes(monkeypatch):
     lat = 0.3
     monkeypatch.setattr(W, "_fetch_single_quote_raw", lambda s: (time.sleep(lat), {"ok": True, "pct": 0.5, "price": 100.0})[1])
+    monkeypatch.setattr(W, "_fetch_taifex_quote", lambda *a, **kw: (time.sleep(lat), {"ok": True, "pct": 0.5, "price": 23000.0, "session": "夜盤"})[1])
     monkeypatch.setattr(W, "_fetch_leader_deep_pack", lambda s: (time.sleep(lat), {"ok": False})[1])
     monkeypatch.setattr(W, "fetch_global_weekly_radar_snapshot", None)
 
