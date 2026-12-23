@@ -112,8 +112,12 @@ def quarter_basis(dates, closes):
     try:
         bars = {}
         for d, c in zip(dates, closes):
-            day = (datetime.strptime(d, "%y/%m/%d").date() if isinstance(d, str)
-                   and re.fullmatch(r"\d{2}/\d{2}/\d{2}", d) else pd.Timestamp(d).date())
+            if type(d) is date:
+                day = d
+            elif isinstance(d, str) and re.fullmatch(r"\d{2}/\d{2}/\d{2}", d):
+                day = datetime.strptime(d, "%y/%m/%d").date()
+            else:
+                day = pd.Timestamp(d).date()
             if not _is_tw_trading_day(day):
                 continue
             bars[day] = _safe_float(c)
@@ -866,7 +870,7 @@ def render_twse_market_screener_mode(
 
     warn_cnt = sum(1 for r in matched if r["yield_alert"] != "正常")
     st.markdown(
-        f'<div role="region" aria-label="選股篩選統計" style="padding:8px 12px;border-radius:10px;border:1px solid #839AB34D;margin-bottom:10px;">'
+        f'<div role="region" aria-label="選股篩選統計" style="padding:10px 14px;border-radius:12px;border:1px solid rgba(131,154,179,.32);margin-bottom:10px;font-variant-numeric:tabular-nums;box-shadow:0 1px 2px rgba(20,23,26,.04);">'
         f'符合條件：<b>{len(matched)}</b> 檔上市股（全市場掃描 {len(pack["bwibbu_map"])} 檔）'
         f'　｜　高殖利率提醒（≥10%）：<b>{warn_cnt}</b> 檔</div>',
         unsafe_allow_html=True,

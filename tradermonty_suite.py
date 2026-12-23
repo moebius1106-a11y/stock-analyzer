@@ -82,31 +82,32 @@ def _inject_tm_mobile_css() -> None:
         """
         <style>
         .tm-disclaimer {
-            background: rgba(245, 158, 11, 0.12);
-            border: 1px solid rgba(245, 158, 11, 0.45);
+            background: rgba(161, 92, 7, 0.09);
+            border: 1px solid rgba(161, 92, 7, 0.32);
             border-radius: 10px;
-            padding: 0.65rem 0.85rem;
+            padding: 0.7rem 0.9rem;
             font-size: 0.84rem;
-            line-height: 1.5;
+            line-height: 1.55;
             margin-bottom: 0.75rem;
             word-break: break-word;
         }
         .tm-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-            gap: 0.5rem;
+            gap: 0.6rem;
             width: 100%;
             margin-bottom: 0.75rem;
             box-sizing: border-box;
         }
         .tm-card {
-            background: rgba(128, 128, 128, 0.08);
-            border: 1px solid rgba(128, 128, 128, 0.22);
-            border-radius: 11px;
-            padding: 0.7rem 0.8rem;
+            background: var(--qt-surface, rgba(128, 128, 128, 0.06));
+            border: 1px solid var(--qt-line, rgba(128, 128, 128, 0.22));
+            border-radius: 10px;
+            padding: 0.75rem 0.9rem;
             min-width: 0;
             box-sizing: border-box;
             word-break: break-word;
+            box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
         }
         .tm-title {
             font-size: 0.78rem;
@@ -116,18 +117,21 @@ def _inject_tm_mobile_css() -> None:
         }
         .tm-val {
             font-size: 1.18rem;
-            font-weight: 800;
+            font-weight: 700;
+            font-family: "JetBrains Mono", ui-monospace, monospace;
+            font-variant-numeric: tabular-nums;
             line-height: 1.25;
             margin-bottom: 0.15rem;
         }
         .tm-sub {
             font-size: 0.76rem;
             opacity: 0.85;
-            line-height: 1.3;
+            line-height: 1.35;
         }
         .tm-box {
-            background: rgba(128, 128, 128, 0.06);
-            border-left: 4px solid #0ea5e9;
+            background: var(--qt-subtle, rgba(128, 128, 128, 0.05));
+            border: 1px solid var(--qt-line, rgba(128, 128, 128, 0.22));
+            border-left: 3px solid #0F5C6E;
             border-radius: 10px;
             padding: 0.8rem 0.95rem;
             margin-bottom: 0.65rem;

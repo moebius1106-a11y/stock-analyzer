@@ -18,6 +18,7 @@ import math
 import re
 from typing import Any, Callable
 
+import numpy as _np
 import pandas as pd
 import streamlit as st
 import yfinance as yf
@@ -305,39 +306,39 @@ def _next_tw_trading_day(now_tw: datetime) -> tuple[str, str, str]:
 
 
 def _inject_warroom_css() -> None:
-    """注入 V11.5 戰報中心專屬亮白科技／深空曜石雙主題卡片樣式."""
+    """注入 Quiet Precision Terminal 戰報中心雙主題卡片樣式."""
     dark = _is_dark_mode()
     if dark:
         c = {
-            "bg": "rgba(15, 23, 42, 0.86)",
-            "sub": "#111C33",
-            "bdr": "rgba(56, 189, 248, 0.28)",
-            "sbdr": "#1E293B",
-            "tp": "#F8FAFC",
+            "bg": "#151B23",
+            "sub": "#151B23",
+            "bdr": "#252F3D",
+            "sbdr": "#252F3D",
+            "tp": "#F0F3F6",
             "ts": "#CBD5E1",
-            "tm": "#94A3B8",
-            "acc": "#38BDF8",
-            "acc_bg": "rgba(56, 189, 248, 0.16)",
-            "up": "#FCA5A5",
-            "dn": "#6EE7B7",
-            "wn": "#FCD34D",
-            "sh": "0 4px 16px rgba(0,0,0,0.3)",
+            "tm": "#9AA5B4",
+            "acc": "#56B4C6",
+            "acc_bg": "rgba(86, 180, 198, 0.14)",
+            "up": "#F26B7E",
+            "dn": "#36C999",
+            "wn": "#E8A849",
+            "sh": "0 1px 2px rgba(0,0,0,0.28)",
         }
     else:
         c = {
-            "bg": "linear-gradient(135deg, #FFFFFF 0%, #F0F7FF 100%)",
+            "bg": "#FFFFFF",
             "sub": "#FFFFFF",
-            "bdr": "rgba(2, 132, 199, 0.28)",
-            "sbdr": "#E2E8F0",
-            "tp": "#0F172A",
-            "ts": "#334155",
-            "tm": "#64748B",
-            "acc": "#0284C7",
-            "acc_bg": "rgba(2, 132, 199, 0.10)",
-            "up": "#DC2626",
-            "dn": "#059669",
-            "wn": "#B45309",
-            "sh": "0 4px 16px rgba(15,23,42,0.055)",
+            "bdr": "#E2E5E9",
+            "sbdr": "#E2E5E9",
+            "tp": "#14171A",
+            "ts": "#525A65",
+            "tm": "#57606A",
+            "acc": "#0F5C6E",
+            "acc_bg": "#E5F1F4",
+            "up": "#C8233F",
+            "dn": "#037D58",
+            "wn": "#A15C07",
+            "sh": "0 1px 2px rgba(20,23,26,0.04)",
         }
 
     st.markdown(
@@ -346,8 +347,8 @@ def _inject_warroom_css() -> None:
         .wr-hero {{
             background: {c['bg']};
             border: 1px solid {c['bdr']};
-            border-radius: 14px;
-            padding: 12px 14px;
+            border-radius: 12px;
+            padding: 14px 16px;
             margin-bottom: 10px;
             box-shadow: {c['sh']};
         }}
@@ -359,29 +360,30 @@ def _inject_warroom_css() -> None:
             gap: 6px;
             margin-bottom: 6px;
         }}
-        .wr-title {{ font-size: 1.0rem; font-weight: 800; color: {c['tp']}; }}
+        .wr-title {{ font-size: 1.0rem; font-weight: 700; letter-spacing: -0.015em; color: {c['tp']}; }}
         .wr-badge {{
-            font-size: 0.72rem; font-weight: 800; color: {c['acc']};
+            font-size: 0.72rem; font-weight: 700; color: {c['acc']};
             background: {c['acc_bg']}; border: 1px solid {c['bdr']};
-            border-radius: 999px; padding: 2px 9px; white-space: nowrap;
+            border-radius: 6px; padding: 2px 8px; white-space: nowrap;
+            font-family: "JetBrains Mono", ui-monospace, monospace;
         }}
-        .wr-sub {{ font-size: 0.76rem; color: {c['ts']}; line-height: 1.48; }}
+        .wr-sub {{ font-size: 0.78rem; color: {c['ts']}; line-height: 1.5; }}
         .wr-kpi-grid {{
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 8px;
+            gap: 10px;
             margin-bottom: 10px;
         }}
         .wr-kpi {{
             background: {c['sub']};
             border: 1px solid {c['sbdr']};
-            border-radius: 12px;
-            padding: 9px 11px;
+            border-radius: 10px;
+            padding: 10px 12px;
             box-shadow: {c['sh']};
         }}
-        .wr-kpi-lbl {{ font-size: 0.72rem; color: {c['tm']}; font-weight: 600; }}
-        .wr-kpi-val {{ font-size: 1.02rem; font-weight: 800; color: {c['tp']}; margin-top: 2px; font-variant-numeric: tabular-nums; }}
-        .wr-kpi-sub {{ font-size: 0.72rem; color: {c['ts']}; margin-top: 2px; font-variant-numeric: tabular-nums; }}
+        .wr-kpi-lbl {{ font-size: 0.74rem; color: {c['tm']}; font-weight: 600; }}
+        .wr-kpi-val {{ font-size: 1.05rem; font-weight: 700; color: {c['tp']}; margin-top: 2px; font-family: "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }}
+        .wr-kpi-sub {{ font-size: 0.74rem; color: {c['ts']}; margin-top: 2px; font-family: "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }}
         .wr-part-hdr {{
             display: flex;
             justify-content: space-between;
@@ -391,11 +393,11 @@ def _inject_warroom_css() -> None:
             background: {c['sub']};
             border: 1px solid {c['bdr']};
             border-radius: 10px;
-            padding: 8px 11px;
+            padding: 9px 12px;
             margin: 10px 0 6px 0;
         }}
-        .wr-part-title {{ font-size: 0.85rem; font-weight: 800; color: {c['tp']}; }}
-        .wr-part-len {{ font-size: 0.73rem; font-weight: 700; color: {c['acc']}; font-variant-numeric: tabular-nums; }}
+        .wr-part-title {{ font-size: 0.86rem; font-weight: 700; color: {c['tp']}; }}
+        .wr-part-len {{ font-size: 0.74rem; font-weight: 600; color: {c['acc']}; font-family: "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }}
         @media (max-width: 400px) {{
             .wr-kpi-grid {{ grid-template-columns: 1fr; }}
         }}
@@ -521,13 +523,28 @@ def _build_wave_df_from_hist(hist: pd.DataFrame | None) -> pd.DataFrame | None:
     )
 
 
+def _col_f64(df: pd.DataFrame, col: str) -> _np.ndarray:
+    s = df[col]
+    if pd.api.types.is_numeric_dtype(s.dtype):
+        return s.to_numpy(dtype=float, copy=False)
+    return pd.to_numeric(s, errors="coerce").to_numpy(dtype=float, copy=False)
+
+
 def _dl_bars(df: pd.DataFrame, n: int = 270) -> dict[str, Any] | None:
     """R11.6：每日目標價與回檔數據用的精簡日 K（日期、開高低收）。"""
     if "Open" not in df.columns:
         return None
-    t = df[["Open", "High", "Low", "Close"]].apply(pd.to_numeric, errors="coerce").dropna().tail(n)
-    return {"date": [pd.Timestamp(i).date() for i in t.index],
-            **{k.lower(): t[k].astype(float).tolist() for k in t.columns}}
+    o, h, l, c = _col_f64(df, "Open"), _col_f64(df, "High"), _col_f64(df, "Low"), _col_f64(df, "Close")
+    m = _np.isfinite(o) & _np.isfinite(h) & _np.isfinite(l) & _np.isfinite(c)
+    if not m.all():
+        o, h, l, c = o[m], h[m], l[m], c[m]
+        idx_m = df.index[m]
+    else:
+        idx_m = df.index
+    if len(c) > n:
+        o, h, l, c, idx_m = o[-n:], h[-n:], l[-n:], c[-n:], idx_m[-n:]
+    dates = idx_m.date.tolist() if isinstance(idx_m, pd.DatetimeIndex) else [pd.Timestamp(i).date() for i in idx_m]
+    return {"date": dates, "open": o.tolist(), "high": h.tolist(), "low": l.tolist(), "close": c.tolist()}
 
 
 def _fetch_leader_deep_pack(yf_sym: str) -> dict[str, Any]:
@@ -643,14 +660,25 @@ def _fetch_watchlist_histories(specs) -> dict[str, pd.DataFrame]:
             if raw is None or raw.empty:
                 return found
             if isinstance(raw.columns, pd.MultiIndex):
-                lvl0 = set(raw.columns.get_level_values(0))
+                lvl0 = raw.columns.get_level_values(0)
+                lvl1 = raw.columns.get_level_values(1)
+                pos_map: dict[str, list[int]] = {}
+                for pos, s_col in enumerate(lvl0):
+                    pos_map.setdefault(s_col, []).append(pos)
                 for sym in chunk:
-                    if sym in lvl0:
-                        sub = repair_daily(raw[sym], sym).dropna(subset=["Close"])
+                    cols_pos = pos_map.get(sym)
+                    if cols_pos:
+                        sub = raw.iloc[:, cols_pos]
+                        sub.columns = lvl1[cols_pos]
+                        sub = repair_daily(sub, sym)
+                        if "Close" in sub.columns and sub["Close"].isna().any():
+                            sub = sub.dropna(subset=["Close"])
                         if not sub.empty:
                             found[sym] = sub
             elif len(chunk) == 1:
-                sub = repair_daily(raw, chunk[0]).dropna(subset=["Close"])
+                sub = repair_daily(raw, chunk[0])
+                if "Close" in sub.columns and sub["Close"].isna().any():
+                    sub = sub.dropna(subset=["Close"])
                 if not sub.empty:
                     found[chunk[0]] = sub
         except Exception:
@@ -709,6 +737,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None, hist_map=None)
     R4：hist_map 可由呼叫端先行（與海外報價同時）下載後傳入；未傳入時才在此下載。
     """
     from market_screener_v1110 import quarter_basis
+    from desk_ui import kbar as _kbar
     specs = list(specs) if specs is not None else list(FULL_WATCHLIST_67)
     if not specs:
         return []
@@ -748,38 +777,82 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None, hist_map=None)
             )
             continue
 
-        closes = pd.to_numeric(df["Close"], errors="coerce").dropna()
-        highs = pd.to_numeric(df["High"], errors="coerce").reindex(closes.index).fillna(closes)
-        lows = pd.to_numeric(df["Low"], errors="coerce").reindex(closes.index).fillna(closes)
-        vols = pd.to_numeric(df["Volume"], errors="coerce").reindex(closes.index).fillna(0.0)
+        c_raw = _col_f64(df, "Close")
+        m_c = _np.isfinite(c_raw)
+        if m_c.all():
+            idx_c = df.index
+            c_arr = c_raw
+            h_raw = _col_f64(df, "High")
+            l_raw = _col_f64(df, "Low")
+            v_raw = _col_f64(df, "Volume")
+            o_raw = _col_f64(df, "Open") if "Open" in df.columns else None
+        else:
+            idx_c = df.index[m_c]
+            c_arr = c_raw[m_c]
+            h_raw = _col_f64(df, "High")[m_c]
+            l_raw = _col_f64(df, "Low")[m_c]
+            v_raw = _col_f64(df, "Volume")[m_c]
+            o_raw = _col_f64(df, "Open")[m_c] if "Open" in df.columns else None
+
+        n_bars = len(c_arr)
+        if n_bars < 2:
+            rows_out.append(
+                {
+                    "code": code,
+                    "yf_sym": yf_sym,
+                    "name": name,
+                    "group": group_lbl,
+                    "type": asset_type,
+                    "ok": False,
+                    "restricted": False,
+                    "note": "★待核對",
+                }
+            )
+            continue
+
+        h_arr = h_raw if _np.isfinite(h_raw).all() else _np.where(_np.isfinite(h_raw), h_raw, c_arr)
+        l_arr = l_raw if _np.isfinite(l_raw).all() else _np.where(_np.isfinite(l_raw), l_raw, c_arr)
+        v_arr = v_raw if _np.isfinite(v_raw).all() else _np.where(_np.isfinite(v_raw), v_raw, 0.0)
+        is_dt_idx = isinstance(idx_c, pd.DatetimeIndex)
+        dates_c = idx_c.date.tolist() if is_dt_idx else [pd.Timestamp(i).date() for i in idx_c]
+
         kb_note = ""
-        if "Open" in df.columns:   # R11：K 棒白話一行（型態・結構事件・圖表型態）
+        if o_raw is not None:   # R11：K 棒白話一行（型態・結構事件・圖表型態）
             try:
-                from desk_ui import kbar as _kbar
-                opens = pd.to_numeric(df["Open"], errors="coerce").reindex(closes.index).fillna(closes)
-                tail = closes.index[-120:]
-                arr = [x.to_numpy(dtype=float)[-120:] for x in (opens, highs, lows, closes, vols)]  # 都已對齊收盤索引
-                dts = [f"{y % 100:02d}/{m:02d}/{d:02d}" for y, m, d in zip(tail.year, tail.month, tail.day)]
-                kb_note = _kbar.brief([dict(open=arr[0][k], high=arr[1][k], low=arr[2][k], close=arr[3][k],
-                                            volume=arr[4][k], date=dts[k]) for k in range(len(tail))])
+                o_arr = o_raw if _np.isfinite(o_raw).all() else _np.where(_np.isfinite(o_raw), o_raw, c_arr)
+                start = max(0, n_bars - 120)
+                o_l = o_arr[start:].tolist()
+                h_l = h_arr[start:].tolist()
+                l_l = l_arr[start:].tolist()
+                c_l = c_arr[start:].tolist()
+                v_l = v_arr[start:].tolist()
+                dts = [f"{d.year % 100:02d}/{d.month:02d}/{d.day:02d}" for d in dates_c[start:]]
+                kb_note = _kbar.brief([
+                    {"open": o_l[k], "high": h_l[k], "low": l_l[k], "close": c_l[k], "volume": v_l[k], "date": dts[k]}
+                    for k in range(len(dts))
+                ])
             except Exception:
                 kb_note = ""
 
-        c1 = float(closes.iloc[-1])
-        c0 = float(closes.iloc[-2])
+        c1 = float(c_arr[-1])
+        c0 = float(c_arr[-2])
         chg_pct = round(((c1 - c0) / c0) * 100.0, 2) if c0 > 0 else 0.0
 
-        ma5 = float(closes.tail(5).mean())
-        ma20 = float(closes.tail(20).mean()) if len(closes) >= 20 else ma5
+        ma5 = float(c_arr[-5:].mean())
+        ma20 = float(c_arr[-20:].mean()) if n_bars >= 20 else ma5
         above_ma20 = c1 >= ma20
 
-        v_lots = int(round(float(vols.iloc[-1]) / 1000.0))
-        v5 = float(vols.tail(5).mean())
-        v20 = float(vols.tail(20).mean()) if len(vols) >= 20 else v5
+        v_lots = int(round(float(v_arr[-1]) / 1000.0))
+        v5 = float(v_arr[-5:].mean())
+        v20 = float(v_arr[-20:].mean()) if n_bars >= 20 else v5
         v_ratio = (v5 / v20) if v20 > 0 else 1.0
 
-        tr = pd.concat([(highs - lows), (highs - closes.shift()).abs(), (lows - closes.shift()).abs()], axis=1).max(axis=1)
-        atr_pct = float(tr.tail(14).mean() / max(c1, 0.01) * 100.0) if len(tr) >= 5 else 2.8
+        hl = h_arr - l_arr
+        tr = hl.copy()
+        prev_c = c_arr[:-1]
+        tr[1:] = _np.maximum(hl[1:], _np.maximum(_np.abs(h_arr[1:] - prev_c), _np.abs(l_arr[1:] - prev_c)))
+        atr_mean = float(tr[-14:].mean()) if n_bars >= 5 else None
+        atr_pct = (atr_mean / max(c1, 0.01) * 100.0) if atr_mean is not None else 2.8
         atr_pct = max(1.0, min(atr_pct, 6.5))
 
         beta_mult = 1.85 if code == "00631L" else (1.25 if group_lbl in ("🏭台積電擴廠", "⚡AI科技供應鏈", "⭐重點星號", "⭐特殊星號觀察", "🔥解禁高波動焦點") else 0.95)
@@ -794,21 +867,45 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None, hist_map=None)
 
         tag = ma_tag(code, above_ma20, v_ratio, chg_pct)
 
-        atr_abs = float(tr.tail(14).mean()) if len(tr) >= 5 else c1 * 0.028
-        low20 = float(lows.tail(20).min())
-        v20_line = vols.rolling(20, min_periods=5).mean()
-        big = (vols.tail(10) >= 1.5 * v20_line.tail(10)) & (lows.tail(10) < c1)
-        vk_low = float(lows.tail(10)[big].max()) if bool(big.any()) else None
+        atr_abs = atr_mean if atr_mean is not None else c1 * 0.028
+        low20 = float(l_arr[-20:].min())
+        vk_low = None
+        t10_start = max(0, n_bars - 10)
+        for pos in range(t10_start, n_bars):
+            w_start = max(0, pos - 19)
+            w_len = pos - w_start + 1
+            if w_len >= 5 and v_arr[pos] >= 1.5 * float(v_arr[w_start:pos + 1].mean()) and l_arr[pos] < c1:
+                lv = float(l_arr[pos])
+                if vk_low is None or lv > vk_low:
+                    vk_low = lv
         try:
-            bar_date = pd.Timestamp(closes.index[-1]).strftime("%m/%d")
+            last_d = dates_c[-1]
+            bar_date = f"{last_d.month:02d}/{last_d.day:02d}"
         except Exception:
             bar_date = ""
+
+        if o_raw is None:
+            dl_bars = None
+        else:
+            m_dl = _np.isfinite(o_raw) & _np.isfinite(h_raw) & _np.isfinite(l_raw)
+            if m_dl.all():
+                dl_start = max(0, n_bars - 270)
+                dl_bars = {
+                    "date": dates_c[dl_start:],
+                    "open": o_raw[dl_start:].tolist(),
+                    "high": h_raw[dl_start:].tolist(),
+                    "low": l_raw[dl_start:].tolist(),
+                    "close": c_arr[dl_start:].tolist(),
+                }
+            else:
+                dl_bars = _dl_bars(df)
+
         rows_out.append(
             {
                 "code": code,
                 "yf_sym": yf_sym,
                 "bar_date": bar_date,
-                "quarter_basis": quarter_basis(closes.index, closes),
+                "quarter_basis": quarter_basis(dates_c, c_arr.tolist()),
                 "name": name,
                 "group": group_lbl,
                 "type": asset_type,
@@ -828,7 +925,7 @@ def _fetch_67_watchlist_metrics(lead_bias_pct: float, specs=None, hist_map=None)
                 "low20": round(low20, 2),
                 "vk_low": None if vk_low is None else round(vk_low, 2),
                 "kbar": kb_note,
-                "dl_bars": _dl_bars(df),
+                "dl_bars": dl_bars,
             }
         )
 

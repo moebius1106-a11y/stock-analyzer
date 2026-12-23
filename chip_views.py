@@ -60,8 +60,9 @@ def latest(today, kind):
 
 
 def mark_date(day, weekly=False, source=None, unit=None):
-    age = (cr.taipei_today() - day).days
-    if age < 0 or (age > 10 if weekly else is_date_stale(day.isoformat())[0]):
+    today = cr.taipei_today()
+    age = (today - day).days
+    if age < 0 or (age > 10 if weekly else is_date_stale(day.isoformat(), today=today)[0]):
         st.warning("這是歷史資料，時效待核對。")
     parts = [f"資料日期　{day.isoformat()}", f"距今 {age} 天"]
     if source:

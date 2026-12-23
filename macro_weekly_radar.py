@@ -108,47 +108,47 @@ def _safe_num(val: Any) -> float | None:
 
 
 def _inject_macro_radar_css() -> None:
-    """注入 V11.4 全球週報雷達專屬響應式樣式（支援預設極淨白科技 & 深空曜石雙主題）."""
+    """注入 Quiet Precision Terminal 全球週報雷達雙主題響應式樣式."""
     dark = _is_dark_mode()
     if dark:
         c = {
-            "card_bg": "rgba(15, 23, 42, 0.84)",
-            "card_bdr": "rgba(148, 163, 184, 0.20)",
-            "sub_bg": "#111C33",
-            "sub_bdr": "#1E293B",
-            "txt_p": "#F8FAFC",
+            "card_bg": "#151B23",
+            "card_bdr": "#252F3D",
+            "sub_bg": "#1B232E",
+            "sub_bdr": "#252F3D",
+            "txt_p": "#F0F3F6",
             "txt_s": "#CBD5E1",
-            "txt_m": "#94A3B8",
-            "acc": "#38BDF8",
-            "acc_bg": "rgba(56, 189, 248, 0.14)",
-            "acc_bdr": "rgba(56, 189, 248, 0.36)",
-            "up_txt": "#FCA5A5",
-            "up_bg": "rgba(239, 68, 68, 0.18)",
-            "dn_txt": "#6EE7B7",
-            "dn_bg": "rgba(16, 185, 129, 0.18)",
-            "wn_txt": "#FCD34D",
-            "wn_bg": "rgba(245, 158, 11, 0.18)",
-            "shadow": "0 4px 16px rgba(0, 0, 0, 0.28)",
+            "txt_m": "#9AA5B4",
+            "acc": "#56B4C6",
+            "acc_bg": "rgba(86, 180, 198, 0.14)",
+            "acc_bdr": "rgba(86, 180, 198, 0.34)",
+            "up_txt": "#F26B7E",
+            "up_bg": "rgba(242, 107, 126, 0.14)",
+            "dn_txt": "#36C999",
+            "dn_bg": "rgba(54, 201, 153, 0.13)",
+            "wn_txt": "#E8A849",
+            "wn_bg": "rgba(232, 168, 73, 0.14)",
+            "shadow": "0 1px 2px rgba(0, 0, 0, 0.25)",
         }
     else:
         c = {
             "card_bg": "#FFFFFF",
-            "card_bdr": "rgba(148, 163, 184, 0.30)",
-            "sub_bg": "#F8FAFC",
-            "sub_bdr": "#E2E8F0",
-            "txt_p": "#0F172A",
-            "txt_s": "#334155",
-            "txt_m": "#64748B",
-            "acc": "#0284C7",
-            "acc_bg": "rgba(2, 132, 199, 0.09)",
-            "acc_bdr": "rgba(2, 132, 199, 0.30)",
-            "up_txt": "#DC2626",
-            "up_bg": "rgba(220, 38, 38, 0.10)",
-            "dn_txt": "#059669",
-            "dn_bg": "rgba(5, 150, 105, 0.10)",
-            "wn_txt": "#B45309",
-            "wn_bg": "rgba(217, 119, 6, 0.11)",
-            "shadow": "0 4px 16px rgba(15, 23, 42, 0.05)",
+            "card_bdr": "#E2E5E9",
+            "sub_bg": "#F7F7F5",
+            "sub_bdr": "#E2E5E9",
+            "txt_p": "#14171A",
+            "txt_s": "#525A65",
+            "txt_m": "#57606A",
+            "acc": "#0F5C6E",
+            "acc_bg": "#E5F1F4",
+            "acc_bdr": "rgba(15, 92, 110, 0.28)",
+            "up_txt": "#C8233F",
+            "up_bg": "#FDF0F2",
+            "dn_txt": "#037D58",
+            "dn_bg": "#EAF7F2",
+            "wn_txt": "#A15C07",
+            "wn_bg": "#FEF8EC",
+            "shadow": "0 1px 2px rgba(20, 23, 26, 0.04)",
         }
 
     st.markdown(
@@ -157,9 +157,9 @@ def _inject_macro_radar_css() -> None:
         .mw-card {{
             background: {c['card_bg']};
             border: 1px solid {c['card_bdr']};
-            border-radius: 13px;
-            padding: 11px 13px;
-            margin-bottom: 9px;
+            border-radius: 12px;
+            padding: 12px 14px;
+            margin-bottom: 10px;
             color: {c['txt_s']};
             box-shadow: {c['shadow']};
         }}
@@ -168,24 +168,25 @@ def _inject_macro_radar_css() -> None:
             justify-content: space-between;
             align-items: center;
             gap: 8px;
-            font-size: 0.85rem;
-            font-weight: 800;
+            font-size: 0.86rem;
+            font-weight: 700;
+            letter-spacing: -0.015em;
             color: {c['txt_p']};
-            padding-bottom: 6px;
-            margin-bottom: 8px;
+            padding-bottom: 7px;
+            margin-bottom: 9px;
             border-bottom: 1px solid {c['sub_bdr']};
         }}
         .mw-pill {{
             font-size: 0.71rem;
             font-weight: 700;
             padding: 2px 8px;
-            border-radius: 999px;
+            border-radius: 5px;
             white-space: nowrap;
         }}
         .mw-pill-acc {{ background: {c['acc_bg']}; color: {c['acc']}; border: 1px solid {c['acc_bdr']}; }}
-        .mw-pill-up {{ background: {c['up_bg']}; color: {c['up_txt']}; border: 1px solid rgba(220,38,38,0.32); }}
-        .mw-pill-dn {{ background: {c['dn_bg']}; color: {c['dn_txt']}; border: 1px solid rgba(5,150,105,0.32); }}
-        .mw-pill-wn {{ background: {c['wn_bg']}; color: {c['wn_txt']}; border: 1px solid rgba(217,119,6,0.34); }}
+        .mw-pill-up {{ background: {c['up_bg']}; color: {c['up_txt']}; border: 1px solid rgba(200,35,63,0.28); }}
+        .mw-pill-dn {{ background: {c['dn_bg']}; color: {c['dn_txt']}; border: 1px solid rgba(3,125,88,0.28); }}
+        .mw-pill-wn {{ background: {c['wn_bg']}; color: {c['wn_txt']}; border: 1px solid rgba(161,92,7,0.30); }}
 
         .mw-grid-2 {{
             display: grid;
@@ -196,13 +197,13 @@ def _inject_macro_radar_css() -> None:
         .mw-box {{
             background: {c['sub_bg']};
             border: 1px solid {c['sub_bdr']};
-            border-radius: 10px;
-            padding: 8px 10px;
+            border-radius: 8px;
+            padding: 9px 11px;
             min-width: 0;
         }}
-        .mw-lbl {{ font-size: 0.72rem; color: {c['txt_m']}; font-weight: 600; }}
-        .mw-val {{ font-size: 1.04rem; font-weight: 800; color: {c['txt_p']}; margin-top: 2px; font-variant-numeric: tabular-nums; }}
-        .mw-sub {{ font-size: 0.72rem; color: {c['txt_s']}; margin-top: 2px; line-height: 1.38; font-variant-numeric: tabular-nums; }}
+        .mw-lbl {{ font-size: 0.73rem; color: {c['txt_m']}; font-weight: 600; }}
+        .mw-val {{ font-size: 1.05rem; font-weight: 700; color: {c['txt_p']}; margin-top: 2px; font-family: "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }}
+        .mw-sub {{ font-size: 0.73rem; color: {c['txt_s']}; margin-top: 2px; line-height: 1.4; font-family: "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }}
 
         .mw-ev-row {{
             background: {c['sub_bg']};

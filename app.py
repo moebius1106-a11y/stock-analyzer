@@ -151,12 +151,12 @@ st.markdown("""
         min-height: 100dvh;
         overscroll-behavior-y: contain;
         -webkit-text-size-adjust: 100%;
-        background-color: #F4F7FB !important;
-        color: #0F172A !important;
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Noto Sans TC", "Roboto", sans-serif;
+        background-color: #F7F7F5 !important;
+        color: #14171A !important;
+        font-family: "Plus Jakarta Sans", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
     }
     [data-testid="stHeader"] {
-        background-color: rgba(244, 247, 251, 0.88) !important;
+        background-color: rgba(247, 247, 245, 0.90) !important;
         backdrop-filter: blur(10px);
         -webkit-backdrop-filter: blur(10px);
     }
@@ -170,17 +170,18 @@ st.markdown("""
     }
     h1 {
         font-size: 1.32rem !important;
-        font-weight: 800 !important;
+        font-weight: 700 !important;
         line-height: 1.25 !important;
         margin-top: 0.1rem !important;
         margin-bottom: 0.35rem !important;
         padding: 0 !important;
-        letter-spacing: -0.015em !important;
-        color: #0F172A;
+        letter-spacing: -0.02em !important;
+        color: #14171A;
     }
     h2 {
         font-size: 1.12rem !important;
         font-weight: 700 !important;
+        letter-spacing: -0.015em !important;
         margin-top: 0.3rem !important;
         margin-bottom: 0.25rem !important;
     }
@@ -189,90 +190,88 @@ st.markdown("""
         font-weight: 700 !important;
     }
 
-    /* V11.3 極淨白科技頂欄（微冰藍金屬光澤） */
+    /* Quiet Precision Terminal — 晨光瓷白極淨頂欄 */
     .v113-topbar {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        background: linear-gradient(135deg, #FFFFFF 0%, #F0F7FF 100%);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
-        border: 1px solid rgba(2, 132, 199, 0.24);
-        border-radius: 14px;
-        padding: 9px 13px;
+        background: #FFFFFF;
+        border: 1px solid #E2E5E9;
+        border-radius: 12px;
+        padding: 9px 16px;
         margin-bottom: 7px;
-        box-shadow: 0 4px 16px rgba(15, 23, 42, 0.055), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+        box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
     }
     .v113-brand {
         display: flex;
         align-items: center;
-        gap: 7px;
+        gap: 8px;
         min-width: 0;
     }
     .v113-brand-title {
         font-size: 1.04rem;
-        font-weight: 800;
-        color: #0F172A;
-        letter-spacing: -0.01em;
+        font-weight: 700;
+        color: #14171A;
+        letter-spacing: -0.02em;
         white-space: nowrap;
     }
     .v113-ver-pill {
         font-size: 0.7rem;
-        font-weight: 800;
-        color: #0284C7;
-        background: rgba(2, 132, 199, 0.11);
-        border: 1px solid rgba(2, 132, 199, 0.36);
-        border-radius: 999px;
-        padding: 1px 8px;
+        font-weight: 600;
+        font-family: "JetBrains Mono", ui-monospace, monospace;
+        color: #525A65;
+        background: #F1F2EE;
+        border: 1px solid #E2E5E9;
+        border-radius: 4px;
+        padding: 1px 6px;
         white-space: nowrap;
-        box-shadow: 0 0 8px rgba(2, 132, 199, 0.14);
     }
     .v113-live-tag {
         display: flex;
         align-items: center;
         gap: 5px;
-        font-size: 0.7rem;
-        font-weight: 700;
-        color: #475569;
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: #525A65;
         white-space: nowrap;
     }
     .v113-pulse-dot {
         width: 7px;
         height: 7px;
         border-radius: 50%;
-        background: #0284C7;
-        animation: v113Pulse 2s infinite;
+        background: #0F5C6E;
+        animation: v113Pulse 2.4s infinite;
         flex-shrink: 0;
     }
     /* V11.7：行情未連線時改為靜止灰點，不再假裝 Live */
-    .v113-pulse-dot.v113-idle { background: #94A3B8 !important; animation: none !important; }
+    .v113-pulse-dot.v113-idle { background: #7C8592 !important; animation: none !important; }
     /* V11.7：尊重系統「減少動態效果」設定；鍵盤操作時保留清楚焦點框 */
     @media (prefers-reduced-motion: reduce) {
         *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
     }
     button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible,
     [role="tab"]:focus-visible, [role="radio"]:focus-visible {
-        outline: 2px solid #0284C7 !important;
+        outline: 2px solid #0F5C6E !important;
         outline-offset: 2px !important;
     }
 
-    /* 單行戰情脈動條（零捲動首屏重點・純白高對比） */
+    /* 單行戰情脈動條（零捲動首屏重點・Quiet Precision Daylight Porcelain） */
     .v113-ticker-pill {
         display: flex;
         align-items: center;
         justify-content: space-between;
         flex-wrap: wrap;
         gap: 4px 10px;
-        background: rgba(255, 255, 255, 0.92);
-        border: 1px solid rgba(148, 163, 184, 0.28);
-        border-radius: 11px;
-        padding: 6px 11px;
+        background: #FFFFFF;
+        border: 1px solid #E2E5E9;
+        border-radius: 10px;
+        padding: 6px 12px;
         margin-bottom: 8px;
         font-size: 0.76rem;
-        color: #334155;
+        color: #525A65;
         font-variant-numeric: tabular-nums;
-        box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+        box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
     }
     .v113-topbar {flex-wrap:wrap;gap:4px;height:auto;}
     .v113-topbar .v113-live-tag {font-size:.72rem;white-space:normal;}
@@ -394,7 +393,7 @@ st.markdown("""
         height: auto !important;
         font-size: 0.9rem !important;
         font-weight: 700 !important;
-        border-radius: 11px !important;
+        border-radius: 10px !important;
         margin: 0 !important;
         margin-bottom: 0.18rem !important;
         padding: 0.42rem 0.58rem !important;
@@ -411,7 +410,7 @@ st.markdown("""
         text-decoration: none !important;
         touch-action: manipulation;
         -webkit-tap-highlight-color: transparent;
-        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+        box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
     }
     div.stButton > button p,
     div[data-testid="stFormSubmitButton"] > button p,
@@ -438,17 +437,17 @@ st.markdown("""
         border-radius: 10px !important;
     }
 
-    /* Metric 卡片零省略號截斷（純白浮雕高質感） */
+    /* Metric 卡片零省略號截斷（Quiet Precision 純白浮雕） */
     div[data-testid="stMetric"] {
         background: #FFFFFF;
-        border: 1px solid rgba(148, 163, 184, 0.28);
+        border: 1px solid #E2E5E9;
         padding: 0.55rem 0.65rem !important;
         border-radius: 12px;
         margin-bottom: 0.25rem;
         min-width: 0 !important;
         overflow: visible !important;
         box-sizing: border-box !important;
-        box-shadow: 0 3px 12px rgba(15, 23, 42, 0.045);
+        box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
     }
     div[data-testid="stMetricLabel"],
     div[data-testid="stMetricLabel"] * {
@@ -464,6 +463,7 @@ st.markdown("""
     div[data-testid="stMetricValue"] * {
         font-size: 1.15rem !important;
         font-weight: 800 !important;
+        font-family: "JetBrains Mono", ui-monospace, monospace !important;
         white-space: normal !important;
         word-break: break-word !important;
         overflow: visible !important;
@@ -483,10 +483,10 @@ st.markdown("""
     }
 
     div[data-testid="stExpander"] {
-        border: 1px solid rgba(148, 163, 184, 0.28) !important;
-        border-radius: 13px !important;
+        border: 1px solid #E2E5E9 !important;
+        border-radius: 12px !important;
         background: #FFFFFF !important;
-        box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+        box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
     }
     .streamlit-expanderHeader {
         font-size: 0.94rem !important;
@@ -509,7 +509,7 @@ st.markdown("""
         text-rendering: optimizeLegibility !important;
     }
 
-    /* 行動自適應卡片網格（純白科技浮雕，雙平台陽光下極清晰） */
+    /* 行動自適應卡片網格（Quiet Precision 純白浮雕） */
     .m-card-grid {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -520,17 +520,17 @@ st.markdown("""
     }
     .m-stat-card {
         background: #FFFFFF;
-        border: 1px solid rgba(148, 163, 184, 0.28);
-        border-radius: 13px;
+        border: 1px solid #E2E5E9;
+        border-radius: 12px;
         padding: 0.64rem 0.74rem;
         min-width: 0;
         box-sizing: border-box;
-        box-shadow: 0 3px 12px rgba(15, 23, 42, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+        box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
     }
     .m-stat-wide { grid-column: 1 / -1; }
     .m-stat-lbl {
         font-size: 0.78rem;
-        color: #475569;
+        color: #525A65;
         font-weight: 600;
         line-height: 1.3;
         word-break: break-word;
@@ -538,9 +538,10 @@ st.markdown("""
     .m-stat-val {
         font-size: 1.15rem;
         font-weight: 800;
-        color: #0F172A;
+        color: #14171A;
         line-height: 1.28;
         margin-top: 0.2rem;
+        font-family: "JetBrains Mono", ui-monospace, monospace;
         font-variant-numeric: tabular-nums;
         word-break: break-word;
     }
@@ -553,16 +554,16 @@ st.markdown("""
         word-break: break-word;
     }
 
-    /* 大盤統計表：純白科技卡片＋左右防斷詞對齊 */
+    /* 大盤統計表：Quiet Precision 卡片＋左右防斷詞對齊 */
     .yahoo-stat-box {
         background: #FFFFFF;
-        border: 1px solid rgba(148, 163, 184, 0.28);
-        border-radius: 13px;
+        border: 1px solid #E2E5E9;
+        border-radius: 12px;
         padding: 0.65rem 0.85rem;
         font-size: 0.88rem;
         line-height: 1.5;
-        color: #0F172A;
-        box-shadow: 0 3px 14px rgba(15, 23, 42, 0.045);
+        color: #14171A;
+        box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
     }
     .yahoo-stat-row {
         display: flex;
@@ -570,59 +571,60 @@ st.markdown("""
         align-items: baseline;
         flex-wrap: wrap;
         gap: 0.25rem 0.6rem;
-        border-bottom: 1px dashed rgba(148, 163, 184, 0.28);
+        border-bottom: 1px dashed #E2E5E9;
         padding: 0.36rem 0;
     }
     .yahoo-stat-row:last-child { border-bottom: none; }
     .yahoo-stat-label {
         flex-shrink: 0;
         white-space: nowrap;
-        color: #475569;
+        color: #525A65;
         font-weight: 600;
     }
     .yahoo-stat-val {
         margin-left: auto;
         text-align: right;
+        font-family: "JetBrains Mono", ui-monospace, monospace;
         font-variant-numeric: tabular-nums;
         word-break: keep-all;
     }
 
-    .tw-up { color: #DC2626; font-weight: 700; }
-    .tw-down { color: #047857; font-weight: 700; }   /* R11.4：對比 5.5:1（原 3.8:1） */
-    .tw-flat { color: #64748B; font-weight: 700; }
+    .tw-up { color: #C8233F; font-weight: 700; }
+    .tw-down { color: #047857; font-weight: 700; }   /* R11.4：對比 5.5:1（台股紅漲綠跌） */
+    .tw-flat { color: #525A65; font-weight: 700; }
 
     .macro-alert-card {
-        background: linear-gradient(135deg, #FFF5F5, #F0F9FF);
-        border: 1px solid rgba(220, 38, 38, 0.34);
+        background: #FDF4F5;
+        border: 1px solid rgba(200, 35, 63, 0.28);
         border-radius: 12px;
         padding: 0.72rem 0.88rem;
         margin-bottom: 0.6rem;
         font-size: 0.88rem;
         line-height: 1.55;
-        color: #0F172A;
+        color: #14171A;
         word-break: break-word;
     }
 
     .inst-report-box {
-        background: #F0F9FF;
-        border: 1px solid rgba(2, 132, 199, 0.38);
-        border-radius: 11px;
+        background: #F4F9FA;
+        border: 1px solid rgba(15, 92, 110, 0.28);
+        border-radius: 12px;
         padding: 0.7rem 0.9rem;
         margin-bottom: 0.55rem;
         font-size: 0.9rem;
         line-height: 1.55;
-        color: #0F172A;
+        color: #14171A;
     }
 
     .daytrade-card {
-        background: linear-gradient(135deg, #FFFBEB, #FFF5F5);
-        border: 1px solid rgba(217, 119, 6, 0.42);
-        border-radius: 11px;
+        background: #FDF8EF;
+        border: 1px solid rgba(184, 107, 0, 0.32);
+        border-radius: 12px;
         padding: 0.65rem 0.85rem;
         margin-bottom: 0.55rem;
         font-size: 0.9rem;
         line-height: 1.55;
-        color: #0F172A;
+        color: #14171A;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -4728,35 +4730,35 @@ if "深空曜石" in curr_ui_theme:
     st.markdown("""
     <style>
         html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
-            background-color: #060913 !important;
-            color: #F1F5F9 !important;
+            background-color: #0E1217 !important;
+            color: #F0F3F6 !important;
         }
         [data-testid="stHeader"] {
-            background-color: rgba(6, 9, 19, 0.88) !important;
+            background-color: rgba(14, 18, 23, 0.90) !important;
         }
-        h1, h2, h3, p, li, label, .stCaption { color: #F1F5F9; }
+        h1, h2, h3, p, li, label, .stCaption { color: #F0F3F6; }
         .v113-topbar {
-            background: linear-gradient(135deg, rgba(15, 23, 42, 0.94), rgba(11, 17, 32, 0.9)) !important;
-            border-color: rgba(56, 189, 248, 0.28) !important;
+            background: #151B23 !important;
+            border-color: #252F3D !important;
         }
-        .v113-brand-title { color: #F8FAFC !important; }
-        .v113-ver-pill { color: #38BDF8 !important; background: rgba(56, 189, 248, 0.16) !important; border-color: rgba(56, 189, 248, 0.42) !important; }
-        .v113-live-tag { color: #94A3B8 !important; }
-        .v113-pulse-dot { background: #38BDF8 !important; }
-        .v113-ticker-pill { background: rgba(15, 23, 42, 0.82) !important; border-color: rgba(148, 163, 184, 0.2) !important; color: #CBD5E1 !important; }
-        div[data-testid="stExpander"] { background: rgba(15, 23, 42, 0.72) !important; border-color: rgba(148, 163, 184, 0.2) !important; }
+        .v113-brand-title { color: #F0F3F6 !important; }
+        .v113-ver-pill { color: #8CD6E4 !important; background: rgba(86, 180, 198, 0.14) !important; border-color: #252F3D !important; }
+        .v113-live-tag { color: #9AA5B4 !important; }
+        .v113-pulse-dot { background: #56B4C6 !important; }
+        .v113-ticker-pill { background: #151B23 !important; border-color: #252F3D !important; color: #9AA5B4 !important; }
+        div[data-testid="stExpander"] { background: #151B23 !important; border-color: #252F3D !important; }
         div[data-testid="stMetric"], .m-stat-card, .yahoo-stat-box {
-            background: rgba(15, 23, 42, 0.84) !important;
-            border-color: rgba(148, 163, 184, 0.2) !important;
-            color: #F1F5F9 !important;
+            background: #151B23 !important;
+            border-color: #252F3D !important;
+            color: #F0F3F6 !important;
         }
-        .m-stat-val { color: #F8FAFC !important; }
-        .m-stat-lbl, .yahoo-stat-label { color: #94A3B8 !important; }
-        .macro-alert-card { background: linear-gradient(135deg, rgba(255, 77, 79, 0.14), rgba(56, 189, 248, 0.08)) !important; color: #F1F5F9 !important; }
-        .inst-report-box { background: rgba(56, 189, 248, 0.10) !important; color: #F1F5F9 !important; }
-        .daytrade-card { background: linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(255, 77, 79, 0.08)) !important; color: #F1F5F9 !important; }
-        .tw-up { color: #FF4D4F !important; }
-        .tw-down { color: #00C087 !important; }
+        .m-stat-val { color: #F0F3F6 !important; }
+        .m-stat-lbl, .yahoo-stat-label { color: #9AA5B4 !important; }
+        .macro-alert-card { background: rgba(242, 107, 126, 0.12) !important; color: #F0F3F6 !important; }
+        .inst-report-box { background: rgba(86, 180, 198, 0.10) !important; color: #F0F3F6 !important; }
+        .daytrade-card { background: rgba(232, 168, 73, 0.12) !important; color: #F0F3F6 !important; }
+        .tw-up { color: #F26B7E !important; }
+        .tw-down { color: #36C999 !important; }
     </style>
     """, unsafe_allow_html=True)
 

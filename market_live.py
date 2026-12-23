@@ -824,12 +824,13 @@ def breadth_html(rows, idx, dark=False, state=None, show_tiles=True):
     fall = sum(r["chg_pct"] < 0 for r in active)
     total = len(active)
     flat = total - rise - fall
-    up, down, neutral = ("#FA858D","#54DAB2","#D0DBEA") if dark else ("#B32336","#007558","#4A5D77")
-    backdrop = "#142238" if dark else "#FFFFFF"
+    up, down, neutral = ("#F26B7E","#36C999","#9AA5B4") if dark else ("#C8233F","#037D58","#525A65")
+    backdrop = "#151B23" if dark else "#FFFFFF"
+    rule = "#252F3D" if dark else "#E2E5E9"
     tiles = []
     for i, r in enumerate(active):
         v = r["chg_pct"]
-        rgb, color = ("220,50,70",up) if v>0 else (("0,156,108",down) if v<0 else ("118,138,158",neutral))
+        rgb, color = ("200,35,63",up) if v>0 else (("3,125,88",down) if v<0 else ("118,138,158",neutral))
         alpha = .055 + min(.19,abs(v)*.02)
         pct_s = f"{v:+.2f}%"
         cls, delay = "", ""
@@ -847,13 +848,13 @@ def breadth_html(rows, idx, dark=False, state=None, show_tiles=True):
     faster = (f'　強於加權 {sum(r["chg_pct"] > idx["pct"] for r in active)} 檔'
               if idx and idx["usable"] else "")
     return f"""<style>
-.b98{{background:{backdrop};border:1px solid #839AB34D;border-radius:12px;padding:12px;color:{neutral};
-font-variant-numeric:tabular-nums;font-size:.84rem}}
+.b98{{background:{backdrop};border:1px solid {rule};border-radius:12px;padding:12px;color:{neutral};
+font-variant-numeric:tabular-nums;font-size:.84rem;box-shadow:0 1px 2px rgba(20,23,26,.04)}}
 .b98 .bar98{{display:flex;overflow:hidden;border-radius:4px;gap:1px;height:7px;margin:8px 0 13px}}
 .b98 .tiles98{{display:grid;gap:5px;grid-template-columns:repeat(auto-fit,minmax(min(122px,100%),1fr));}}
-.tiles98>div{{border-radius:7px;padding:8px;min-width:0}}
+.tiles98>div{{border-radius:8px;padding:8px;min-width:0}}
 .tiles98 :is(b,span,small){{display:block;line-height:1.5;overflow-wrap:anywhere}}
-.tiles98 b{{font-size:1.05rem}}.tiles98 :is(span,small){{color:{neutral};font-size:.73rem}}
+.tiles98 b{{font-size:1.05rem;font-family:"JetBrains Mono",ui-monospace,monospace}}.tiles98 :is(span,small){{color:{neutral};font-size:.73rem}}
 .b98 .bar98 i{{transition:flex-grow .6s cubic-bezier(.23,1,.32,1)}}
 .b98.s98{{margin-bottom:12px}}.b98.s98 .bar98{{margin-bottom:2px}}
 @media (prefers-reduced-motion:reduce){{.b98 .bar98 i{{transition:none}}}}

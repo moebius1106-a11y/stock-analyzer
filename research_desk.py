@@ -111,43 +111,47 @@ def _inject_research_desk_css() -> None:
             box-sizing: border-box;
         }
         .rd-card {
-            background: rgba(128, 128, 128, 0.08);
-            border: 1px solid rgba(128, 128, 128, 0.22);
-            border-radius: 12px;
-            padding: 0.75rem 0.85rem;
+            background: var(--qt-surface, rgba(128, 128, 128, 0.06));
+            border: 1px solid var(--qt-line, rgba(128, 128, 128, 0.22));
+            border-radius: 10px;
+            padding: 0.75rem 0.9rem;
             box-sizing: border-box;
             min-width: 0;
             word-break: break-word;
+            box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
         }
         .rd-card-title {
-            font-size: 0.80rem;
+            font-size: 0.78rem;
             opacity: 0.82;
             font-weight: 600;
             margin-bottom: 0.25rem;
             line-height: 1.25;
         }
         .rd-card-val {
-            font-size: 1.22rem;
-            font-weight: 800;
+            font-size: 1.2rem;
+            font-weight: 700;
+            font-family: "JetBrains Mono", ui-monospace, monospace;
+            font-variant-numeric: tabular-nums;
             line-height: 1.25;
             margin-bottom: 0.15rem;
         }
         .rd-card-sub {
-            font-size: 0.78rem;
+            font-size: 0.76rem;
             opacity: 0.85;
-            line-height: 1.3;
+            line-height: 1.35;
         }
         .rd-banner {
-            border-radius: 13px;
-            padding: 0.95rem 1.05rem;
+            border-radius: 12px;
+            padding: 0.95rem 1.1rem;
             margin-bottom: 0.8rem;
-            border: 1px solid rgba(128, 128, 128, 0.28);
+            border: 1px solid var(--qt-line, rgba(128, 128, 128, 0.24));
             line-height: 1.55;
             word-break: break-word;
         }
         .rd-paper {
-            background: rgba(128, 128, 128, 0.06);
-            border-left: 4px solid #3b82f6;
+            background: var(--qt-subtle, rgba(128, 128, 128, 0.05));
+            border: 1px solid var(--qt-line, rgba(128, 128, 128, 0.22));
+            border-left: 3px solid #0F5C6E;
             border-radius: 10px;
             padding: 0.85rem 1rem;
             margin-bottom: 0.65rem;
@@ -155,14 +159,14 @@ def _inject_research_desk_css() -> None:
             word-break: break-word;
         }
         .rd-paper-warn {
-            border-left-color: #ef4444;
+            border-left-color: #C4243D;
         }
         .rd-paper-gap {
-            border-left-color: #f59e0b;
+            border-left-color: #A15C07;
         }
-        .rd-up { color: #C8233F !important; font-weight: 700; }   /* R11.4 對比 ≥4.5 */
-        .rd-dn { color: #037D58 !important; font-weight: 700; }
-        .rd-flat { color: #5F7590 !important; font-weight: 700; }
+        .rd-up { color: #C4243D !important; font-weight: 700; }   /* R11.4 對比 ≥4.5 */
+        .rd-dn { color: #0C7A59 !important; font-weight: 700; }
+        .rd-flat { color: #525A65 !important; font-weight: 700; }
 
         /* 手機端 Tabs 橫向平滑捲動，避免換行擠壓 */
         div[data-testid="stTabs"] [role="tablist"] {

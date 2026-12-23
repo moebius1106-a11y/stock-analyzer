@@ -292,34 +292,34 @@ def _inject_sim_monitor_css() -> None:
     dark = _is_dark_mode()
     if dark:
         c = {
-            "bg": "rgba(15, 23, 42, 0.86)", "sub": "#111C33", "bdr": "rgba(56, 189, 248, 0.26)",
-            "sbdr": "#1E293B", "tp": "#F8FAFC", "ts": "#CBD5E1", "tm": "#94A3B8",
-            # V11.7：深色多空色改為 #F87171／#34D399（dataviz 驗證：紅綠色盲 ΔE 3.5→6.5，對比 ≥5.3:1，並以盈／虧文字輔助）
-            "acc": "#38BDF8", "up": "#F87171", "dn": "#34D399", "sh": "0 4px 16px rgba(0,0,0,0.28)",
+            "bg": "#151B23", "sub": "#151B23", "bdr": "#252F3D",
+            "sbdr": "#252F3D", "tp": "#F0F3F6", "ts": "#CBD5E1", "tm": "#9AA5B4",
+            # V11.7：深色多空色保留 #F87171／#34D399（dataviz 驗證：紅綠色盲 ΔE 3.5→6.5，對比 ≥5.3:1，並以盈／虧文字輔助）
+            "acc": "#56B4C6", "up": "#F87171", "dn": "#34D399", "sh": "0 1px 2px rgba(0,0,0,0.28)",
         }
     else:
         c = {
-            "bg": "linear-gradient(135deg, #FFFFFF 0%, #F0F7FF 100%)", "sub": "#FFFFFF",
-            "bdr": "rgba(2, 132, 199, 0.26)", "sbdr": "#E2E8F0", "tp": "#0F172A", "ts": "#334155",
-            "tm": "#64748B", "acc": "#0284C7", "up": "#DC2626", "dn": "#059669", "sh": "0 4px 14px rgba(15,23,42,0.05)",
+            "bg": "#FFFFFF", "sub": "#FFFFFF",
+            "bdr": "#E2E5E9", "sbdr": "#E2E5E9", "tp": "#14171A", "ts": "#525A65",
+            "tm": "#57606A", "acc": "#0F5C6E", "up": "#C8233F", "dn": "#037D58", "sh": "0 1px 2px rgba(20,23,26,0.04)",
         }
     st.markdown(
         f"""
         <style>
         .sm-hero {{
-            background: {c['bg']}; border: 1px solid {c['bdr']}; border-radius: 14px;
-            padding: 12px 14px; margin-bottom: 10px; box-shadow: {c['sh']};
+            background: {c['bg']}; border: 1px solid {c['bdr']}; border-radius: 12px;
+            padding: 14px 16px; margin-bottom: 10px; box-shadow: {c['sh']};
         }}
-        .sm-title {{ font-size: 0.98rem; font-weight: 800; color: {c['tp']}; }}
-        .sm-sub {{ font-size: 0.75rem; color: {c['ts']}; margin-top: 3px; line-height: 1.48; }}
-        .sm-grid {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }}
+        .sm-title {{ font-size: 0.98rem; font-weight: 700; letter-spacing: -0.015em; color: {c['tp']}; }}
+        .sm-sub {{ font-size: 0.78rem; color: {c['ts']}; margin-top: 3px; line-height: 1.5; }}
+        .sm-grid {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }}
         .sm-box {{
-            background: {c['sub']}; border: 1px solid {c['sbdr']}; border-radius: 12px;
-            padding: 9px 11px; box-shadow: {c['sh']};
+            background: {c['sub']}; border: 1px solid {c['sbdr']}; border-radius: 10px;
+            padding: 10px 12px; box-shadow: {c['sh']};
         }}
-        .sm-lbl {{ font-size: 0.72rem; color: {c['tm']}; font-weight: 600; }}
-        .sm-val {{ font-size: 1.02rem; font-weight: 800; color: {c['tp']}; margin-top: 2px; font-variant-numeric: tabular-nums; }}
-        .sm-meta {{ font-size: 0.72rem; color: {c['ts']}; margin-top: 2px; font-variant-numeric: tabular-nums; }}
+        .sm-lbl {{ font-size: 0.74rem; color: {c['tm']}; font-weight: 600; }}
+        .sm-val {{ font-size: 1.05rem; font-weight: 700; color: {c['tp']}; margin-top: 2px; font-family: "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }}
+        .sm-meta {{ font-size: 0.74rem; color: {c['ts']}; margin-top: 2px; font-family: "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }}
         .sm-up {{ color: {c['up']}; }}
         .sm-dn {{ color: {c['dn']}; }}
         @media (max-width: 400px) {{ .sm-grid {{ grid-template-columns: 1fr; }} }}

@@ -65,20 +65,20 @@ def movement(points, digits, unit, active):
 def quote_board(state, idx, fx, history, label=None, pct=None, identity=None, profit=None, dark=False):
     """One data snapshot drives the numbers, direction, time and small charts."""
     bg, ink, muted, rule, up, down, blue, gold = (
-        ("#101f31", "#eef6ff", "#b9cde4", "#354c66", "#ff9191", "#57dfb6", "#82c1ff", "#ffbc64")
-        if dark else ("#ffffff", "#12253f", "#455e78", "#d7e2ef", "#b41f39", "#00664d", "#1761bc", "#955205")
+        ("#151B23", "#F0F3F6", "#9AA5B4", "#252F3D", "#F26B7E", "#36C999", "#56B4C6", "#E8A849")
+        if dark else ("#FFFFFF", "#14171A", "#525A65", "#E2E5E9", "#C8233F", "#037D58", "#0F5C6E", "#A15C07")
     )
     css = f"""<style>
 .m98.lv{{container-type:inline-size;--lv-up:{up};--lv-down:{down};background:{bg};color:{ink};
-border:1px solid {rule};border-radius:16px;overflow:hidden;font-variant-numeric:tabular-nums}}
+border:1px solid {rule};border-radius:12px;overflow:hidden;box-shadow:0 1px 2px rgba(20,23,26,.04);font-variant-numeric:tabular-nums}}
 .lv .lv-title,.lv .lv-row{{display:flex;align-items:center;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}}
-.lv .lv-title{{background:{blue}0c;padding:10px 15px;border-bottom:1px solid {rule};font-size:.84rem}}
+.lv .lv-title{{background:{blue}0c;padding:10px 16px;border-bottom:1px solid {rule};font-size:.84rem}}
 .lv .lv-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,226px),1fr));gap:1px;background:{rule}}}
-.lv .lv-tile{{padding:13px 15px;background:{bg};min-width:0;overflow-wrap:anywhere}}
-.lv .lv-value{{font-size:clamp(1.28rem,4.5cqw,1.72rem);font-weight:740;line-height:1.35;letter-spacing:-.025em}}
+.lv .lv-tile{{padding:13px 16px;background:{bg};min-width:0;overflow-wrap:anywhere}}
+.lv .lv-value{{font-size:clamp(1.28rem,4.5cqw,1.72rem);font-weight:700;font-family:"JetBrains Mono",ui-monospace,monospace;line-height:1.35;letter-spacing:-.025em}}
 .lv .lv-sub,.lv .lv-move,.lv .lv-time{{color:{muted};font-size:.78rem;line-height:1.55}}
-.lv .lv-time{{font-size:.76rem}}.lv .lv-name{{font-size:.9rem;font-weight:650}}
-.lv .lv-tag{{font-size:.74rem;padding:2px 8px;border-radius:6px;background:{blue}10;color:{blue}}}
+.lv .lv-time{{font-size:.75rem;font-family:"JetBrains Mono",ui-monospace,monospace}}.lv .lv-name{{font-size:.9rem;font-weight:650}}
+.lv .lv-tag{{font-size:.72rem;font-weight:600;padding:2px 7px;border-radius:5px;background:{blue}14;color:{blue}}}
 .lv .lv-warn{{color:{gold};background:{gold}15}}.lv .rise{{color:{up}}}.lv .fall{{color:{down}}}
 .lv .lv-wait{{display:flex;align-items:center;justify-content:center;
 height:46px;color:{muted};font-size:.78rem;background:{blue}08;border-radius:6px;margin:5px 0}}
