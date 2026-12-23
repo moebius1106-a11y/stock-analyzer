@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 from datetime import date, timedelta
 
-REFRESH_REVISION = "11120-r128"
+REFRESH_REVISION = "11120-r129"
 # 2026/12/22 一次性回測的結論；公式或期間改變時必須重測，不可只改文字
 BACKTEST_NOTE = ("⚠️ 這套公式未通過回測：2017～2026 年 50 檔大型股，照它的部位進出，扣成本後三段期間都虧損，也都輸給買進持有。"
                  "分數只適合用來描述目前的技術面，「強力買進」「偏空」都不是買賣訊號；進出場請以個股頁的主結論與主防守價為準。")
@@ -273,8 +273,9 @@ RULES = {1: "均線未跌、股價向上穿越均線", 2: "均線上升中的假
          5: "均線未漲、股價向下跌破均線", 6: "均線下降中的假突破", 7: "跌破均線反彈不過再下跌", 8: "突破均線且正乖離過大"}
 
 
-# 量能確認：突破／跌破要放量，假跌破／假突破要縮量。外部站未公開門檻，此處為推估
-VOLUME_UP, VOLUME_DOWN = 1.2, 1.0
+# 量能確認：突破／跌破要放量，假跌破／假突破不能放量。外部站未公開門檻；
+# 2026/12/23 以 99 檔核對：規則 2 在 1.145 倍仍算縮量、1.264 倍不算，故兩邊同取 1.2 倍
+VOLUME_UP, VOLUME_DOWN = 1.2, 1.2
 
 
 def granville(closes: list[float], volumes: list[float], period: int, limit: float) -> dict | None:
@@ -314,9 +315,9 @@ def _pending_rules() -> dict:
 
 
 def entry_exit(series: dict) -> dict:
-    """進出場規則。「跌破關鍵均線」已逐檔核對；其餘三條的門檻外部站未揭露，依觸發案例推估。"""
+    """進出場規則。「跌破關鍵均線」已逐檔核對；其餘三條的門檻外部站未揭露，依觸發案例推估（2026/12/23 以 99 檔重新校正）。"""
     c, o, h, v = (series[k] for k in ("close", "open", "high", "volume"))
-    if len(c) < 61 or not _finite(*c[-2:], o[-1], v[-1], *h[-60:], series["sma20"][-1], series["sma20"][-2], series["sma60"][-1]) \
+    if len(c) < 61 or not _finite(*c[-2:], o[-1], v[-1], *h[-60:], series["low"][-1], series["sma20"][-1], series["sma20"][-2], series["sma60"][-1]) \
             or min(c[-2], o[-1]) <= 0:
         return _pending_rules()        # 日線不足或缺值：全部待核對，不用部分資料判斷
     a, a1, b = series["sma20"][-1], series["sma20"][-2], series["sma60"][-1]
@@ -324,14 +325,15 @@ def entry_exit(series: dict) -> dict:
     top = max(h[-21:-1])
     ch = (c[-1] / c[-2] - 1) * 100
     e1 = c[-2] <= a1 and c[-1] > a and vr >= 1.5
-    near = 0.92 * top <= c[-2] < top or (c[-1] > a and abs(min(series["low"][-1], c[-2]) / a - 1) <= 0.03)
-    e2 = a > b and c[-1] > c[-2] and near
+    # 2026/12/23 以 99 檔核對：當日最低價要回到前波（前 20 日）高點以下，收盤仍在月線之上；整天都在前高之上不算回檔
+    e2 = a > b and c[-1] > c[-2] and c[-1] > a and series["low"][-1] <= top
     x1 = c[-1] < a and c[-2] < a1
-    x2 = vr >= 2 and ch < 1 and h[-1] < max(h[-60:]) or vr >= 1.5 and (c[-1] / o[-1] - 1) * 100 <= -5
+    # 爆量不漲：同日核對，+0.28% 觸發、+0.53% 不觸發，取 0.5%；「未創新高」比的是收盤價與前 20 日最高價
+    x2 = vr >= 2 and ch < 0.5 and c[-1] < top or vr >= 1.5 and (c[-1] / o[-1] - 1) * 100 <= -5
     pend = {"triggered": False, "note": "★待核對"}
     return {"entry": [{"name": "均線突破＋爆量", "triggered": e1, "note": f"當日由下往上突破月線，且量達 20 日均量 1.5 倍（目前 {vr:.2f} 倍）"},
-                      {"name": "回檔支撐反彈", "triggered": e2, "note": "月線在季線之上，回檔到月線或前波高點附近後，當日收高"},
+                      {"name": "回檔支撐反彈", "triggered": e2, "note": "月線在季線之上，當日最低價回到前波高點以下，收盤守住月線且收高"},
                       {"name": "法人籌碼連續買超", **pend}, {"name": "營收年增成長", **pend}],
             "exit": [{"name": "跌破關鍵均線", "triggered": x1, "note": "連續 2 個交易日收盤低於月線"},
-                     {"name": "爆量不漲或長黑K", "triggered": x2, "note": f"量達 2 倍但漲幅不到 1%，或放量長黑（目前 {vr:.2f} 倍、{ch:+.2f}%）"},
+                     {"name": "爆量不漲或長黑K", "triggered": x2, "note": f"量達 2 倍、漲幅不到 0.5% 且收盤未過前高，或放量長黑（目前 {vr:.2f} 倍、{ch:+.2f}%）"},
                      {"name": "營收年增衰退", **pend}], "summary": ""}

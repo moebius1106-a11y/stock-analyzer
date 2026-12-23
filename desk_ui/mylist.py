@@ -14,7 +14,7 @@ import streamlit as st
 
 from desk_ui import policy
 
-REFRESH_REVISION = "11120-r128"
+REFRESH_REVISION = "11120-r129"
 KEY = "mqd_watch_codes"
 APP = "stock-analyzer"
 MAX_CODES = 200

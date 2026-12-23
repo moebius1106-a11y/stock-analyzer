@@ -82,7 +82,7 @@ _policy = _load_policy()
 RESTRICTED_CODES = set(_policy.PERMANENT_BAN)
 ISOLATED_CODES = set(_policy.BLOCKED_CODES)
 
-REFRESH_REVISION = "11120-r128"
+REFRESH_REVISION = "11120-r129"
 
 
 # ============================================================================
@@ -1373,7 +1373,7 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
                         badge = " :blue-badge[量能確認]" if k in g["volume_ok"] else ""
                         st.markdown(f"{mark} **{name}**（已觸發）{badge}" if k in hits else f"⚪ {name}")
                         st.caption(g["notes"][k])
-            st.caption(f"「量能確認」：規則 1、5 需量達 20 日均量 {xs.VOLUME_UP} 倍；規則 2、6 需低於均量。外部站沒有公開門檻，此為本站推估，不影響是否觸發。")
+            st.caption(f"「量能確認」：規則 1、5 需量達 20 日均量 {xs.VOLUME_UP} 倍；規則 2、6 需低於 {xs.VOLUME_DOWN} 倍。外部站沒有公開門檻，此為本站推估，不影響是否觸發。")
 
     # K 線與技術圖表
     st.markdown("#### 📈 K 線與技術圖表")
