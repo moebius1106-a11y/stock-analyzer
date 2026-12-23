@@ -20,7 +20,7 @@ INDEX = MIS + "getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0"
 TREND = MIS + "getChartOhlcStatis.jsp?ex=tse&ch=t00.tw&it=t"
 YAHOO = "https://{}/v8/finance/chart/TWD=X?range=1d&interval=5m"
 FX_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
-REFRESH_REVISION = "11120-r125b"
+REFRESH_REVISION = "11120-r126"
 mis_sessions = local()
 MIS_HOST = "mis.twse.com.tw"
 

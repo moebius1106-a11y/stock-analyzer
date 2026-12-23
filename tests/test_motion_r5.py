@@ -193,4 +193,4 @@ def test_release_revision_includes_motion_module():
     import mobile_chip_hub
     app = (ROOT / "app.py").read_text(encoding="utf8")
     assert '"desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report"' in app
-    assert {m.REFRESH_REVISION for m in (lm, market_live, mobile_chip_hub, daily_warroom_report)} == {"11120-r125b"}
+    assert {m.REFRESH_REVISION for m in (lm, market_live, mobile_chip_hub, daily_warroom_report)} == {"11120-r126"}
