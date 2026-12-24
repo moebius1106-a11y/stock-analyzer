@@ -983,8 +983,12 @@ def fetch_live_macro_rss(query_str: str = "台股 OR 美股 OR CPI OR 聯準會 
 
 def render_news_hub_widget(show_pin_btn: bool = False, key_prefix: str = "hub"):
     """
-    全頻道即時外電情報站 UI 渲染器 (支援彭博、LINE TODAY、路透、國內權威財經切換、關鍵字搜尋與即時手動刷新)
+    全頻道即時外電情報站 UI 渲染器 (R13.6 視覺動態化：3 秒脈動總覽、快速篩選膠囊、白話連動卡片與一鍵置頂)
     """
+    from desk_ui import news_hub as _nh
+
+    _dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+
     c_sel, c_refresh = st.columns([3.0, 1.0])
     with c_sel:
         channel_names = list(GLOBAL_NEWS_CHANNELS.keys())
@@ -1011,17 +1015,57 @@ def render_news_hub_widget(show_pin_btn: bool = False, key_prefix: str = "hub"):
     active_query = custom_q.strip() if custom_q.strip() else GLOBAL_NEWS_CHANNELS[selected_ch]
     articles = fetch_categorized_news(active_query, max_items=12)
 
+    # 3 秒外電脈動總覽（情緒拔河條＋熱門主題分布條）
+    st.markdown(
+        _nh.news_pulse_html(articles, channel_label=selected_ch.split(" ", 1)[-1], dark=_dark),
+        unsafe_allow_html=True,
+    )
+
     if articles:
-        st.caption(f"📡 目前檢索來源：`{active_query}` ｜ 共取得 {len(articles)} 則最新即時外電")
-        for idx_a, a_item in enumerate(articles):
-            with st.container():
-                st.markdown(f"• **[{a_item['title']}]({a_item['link']})**")
-                c_inf1, c_inf2 = st.columns([3.0, 1.0])
-                with c_inf1:
-                    st.caption(f"📢 來源：`{a_item['source']}` ｜ 發布：`{a_item['pub_date']}`")
-                with c_inf2:
+        filter_opts = ["全部", "2 小時內即時", "偏多焦點", "警戒留意"]
+        if hasattr(st, "segmented_control"):
+            picked_filter = st.segmented_control(
+                "外電快篩",
+                options=filter_opts,
+                default="全部",
+                key=f"{key_prefix}_news_filter",
+                label_visibility="collapsed",
+            ) or "全部"
+        else:
+            picked_filter = st.radio(
+                "外電快篩",
+                options=filter_opts,
+                horizontal=True,
+                key=f"{key_prefix}_news_filter",
+                label_visibility="collapsed",
+            )
+
+        filtered = []
+        for a_item in articles:
+            info = _nh.classify_article(a_item)
+            if picked_filter == "2 小時內即時" and not info["is_hot"]:
+                continue
+            if picked_filter == "偏多焦點" and info["tone"] != "bull":
+                continue
+            if picked_filter == "警戒留意" and info["tone"] != "risk":
+                continue
+            filtered.append(a_item)
+
+        st.caption(f"📡 檢索來源：`{active_query}` ｜ 顯示 {len(filtered)} / {len(articles)} 則即時外電")
+        if not filtered:
+            st.info(f"目前「{picked_filter}」條件下沒有符合新聞，請點「全部」檢視完整清單。")
+            return
+
+        # 2 欄卡片流（手機自動折疊為單欄）
+        for row_start in range(0, len(filtered), 2):
+            pair = filtered[row_start:row_start + 2]
+            cols = st.columns(len(pair))
+            for col_i, a_item in enumerate(pair):
+                idx_a = row_start + col_i
+                with cols[col_i]:
+                    st.markdown(_nh.news_card_html(a_item, idx_a, dark=_dark), unsafe_allow_html=True)
                     if show_pin_btn:
-                        if st.button("📌 置頂", key=f"{key_prefix}_pin_{idx_a}", use_container_width=True, help="鎖定此新聞為首頁頂部戰情焦點"):
+                        if st.button("📌 置頂到首頁戰情", key=f"{key_prefix}_pin_{idx_a}", use_container_width=True, help="鎖定此新聞為首頁頂部戰情焦點"):
                             pin_val = st.session_state.get("brief_admin_pass_in", "")
                             res = save_market_briefing(
                                 f"🔥 外電快訊：{a_item['title'][:28]}...",
@@ -1037,7 +1081,6 @@ def render_news_hub_widget(show_pin_btn: bool = False, key_prefix: str = "hub"):
                                 st.success(msg)
                                 time.sleep(0.5)
                                 st.rerun()
-                st.write("---")
     else:
         st.info("⚪ 目前暫無該關鍵字或頻道之即時外電，請稍候再試或點擊「🔄 刷新外電」。")
 
@@ -4497,13 +4540,18 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
         else:
             st.info("★待核對：無足夠歷史日線可供波浪拆解。")
 
-    with st.expander("📈 【近 60 日均線 (5/20/60MA) 波段走勢圖】", expanded=False):
+    with st.expander("📈 【近 60 日均線 (5/20/60MA) 互動動態走勢圖】", expanded=False):
         valid_cols = ['Close']
         for c in ['MA5', 'MA20', 'MA60']:
             if c in df_asset.columns and df_asset[c].notna().sum() > 5:
                 valid_cols.append(c)
-        chart_data = df_asset[valid_cols].dropna().tail(60)
-        st.line_chart(chart_data)
+        from desk_ui import news_hub as _nh_chart
+        _dark_chart = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+        _fig_ma = _nh_chart.plotly_ma_chart_fig(df_asset, valid_cols, dark=_dark_chart)
+        if _fig_ma is not None:
+            st.plotly_chart(_fig_ma, width="stretch", key=f"dyn_ma_{stable_key_suffix}")
+        else:
+            st.line_chart(df_asset[valid_cols].dropna().tail(60))
 
 # ----------------- 全域頂層初始化與數據載入 (順序嚴格位於定義後) -----------------
 import market_live as market98
@@ -6089,9 +6137,38 @@ with _primary_workspace:
 
     # ================= 模式 7：📢 戰情訊息導入 ＆ 法說會與即時外電 =================
     elif st.session_state.main_mode == "events":
-        st.subheader("📢 關鍵市場戰情導入 ＆ 即時外電／法說會速查")
+        from desk_ui import news_hub as _nh_ev
+        _dark_ev = "深空曜石" in str(user_memory.get("ui_theme", ""))
 
-        with st.expander("✍️ 【導入／更新置頂關鍵市場戰情分析訊息】", expanded=True):
+        st.subheader("📢 即時外電情報站 ＆ 台股龍頭法說會速覽")
+        st.caption("3 秒掌握全頻道外電情緒與焦點主題；支援一鍵快篩「2 小時內即時 / 偏多焦點 / 警戒留意」與鎖定置頂")
+        render_news_hub_widget(show_pin_btn=True, key_prefix="events_m7")
+
+        st.write("---")
+        st.markdown("### 🗓️ 台股指標龍頭・法說會常態時程與看點")
+        st.markdown(_nh_ev.earnings_timeline_html(EARNINGS_CALLS, dark=_dark_ev), unsafe_allow_html=True)
+
+        st.write("---")
+        st.markdown("### 🔍 個股最新重大訊息速查")
+        col_n_input, col_n_btn = st.columns([2.4, 1.6])
+        with col_n_input:
+            news_ticker = st.text_input("輸入查詢標的代碼", value="2330.TW", label_visibility="collapsed", key="news_search_input")
+        with col_n_btn:
+            news_clicked = st.button("📰 查個股新聞", type="primary", use_container_width=True, key="fetch_news_btn")
+
+        if news_clicked:
+            clean_news_t = resolve_tw_ticker(news_ticker)
+            with st.spinner("連線即時新聞庫檢索中…"):
+                news_items = fetch_stock_news(clean_news_t)
+                if news_items:
+                    st.success(f"{get_stock_display_label(clean_news_t)} 最新重大訊息（共 {len(news_items)} 則）：")
+                    for idx_sn, item in enumerate(news_items):
+                        st.markdown(_nh_ev.news_card_html(item, idx_sn, dark=_dark_ev), unsafe_allow_html=True)
+                else:
+                    st.warning("暫查無該標的之即時重大訊息。")
+
+        st.write("---")
+        with st.expander("✍️ 【管理員：導入／更新置頂關鍵市場戰情分析訊息】", expanded=False):
             st.caption("系統現已預設**全自動同步最新即時外電戰情**；若您需要發布特定分析，可填寫下方欄位後點擊發布，系統將以手動戰情優先置頂。")
             b_title_in = st.text_input("戰情標題", value=current_briefing["title"], key="brief_title_in")
             b_content_in = st.text_area("戰情詳細分析內容", value=current_briefing["content"], height=140, key="brief_content_in")
@@ -6157,44 +6234,11 @@ with _primary_workspace:
                     st.success("已重設為全自動同步外電模式！")
                     st.rerun()
 
-        st.write("---")
-
-        st.markdown("### 🌐 全頻道即時外電情報匯流中心 (含彭博 / LINE TODAY / 路透社)")
-        st.caption("整合全球八大外電情報頻道，支援一鍵手動鎖定置頂焦點至首頁戰情廣播卡片")
-        render_news_hub_widget(show_pin_btn=True, key_prefix="events_m7")
-
-        st.markdown("### 🔍 個股最新重大訊息速查")
-        col_n_input, col_n_btn = st.columns([2.4, 1.6])
-        with col_n_input:
-            news_ticker = st.text_input("輸入查詢標的代碼", value="2330.TW", label_visibility="collapsed", key="news_search_input")
-        with col_n_btn:
-            news_clicked = st.button("📰 查個股新聞", type="primary", use_container_width=True, key="fetch_news_btn")
-
-        if news_clicked:
-            clean_news_t = resolve_tw_ticker(news_ticker)
-            with st.spinner("連線即時新聞庫檢索中…"):
-                news_items = fetch_stock_news(clean_news_t)
-                if news_items:
-                    st.success(f"{get_stock_display_label(clean_news_t)} 最新重大訊息：")
-                    for item in news_items:
-                        with st.container():
-                            st.markdown(f"**[{item['title']}]({item['link']})**")
-                            st.caption(f"{item['publisher']} ｜ {item['time']}")
-                            st.write("---")
-                else:
-                    st.warning("暫查無該標的之即時重大訊息。")
-
-        st.write("---")
-        st.markdown("### 🗓️ 台股指標龍頭・法說會常態時程")
-        for call in EARNINGS_CALLS:
-            with st.container():
-                st.markdown(f"**{call['公司']}** ｜ {call['重要性']}")
-                st.info(f"📅 期間：{call['期間']}")
-                st.caption(f"🎯 核心看點：{call['重點觀測']}")
-                st.write("---")
-
     # ================= 模式 8：💱 全球外匯大盤 =================
     elif st.session_state.main_mode == "forex":
+        from desk_ui import news_hub as _nh_fx
+        _dark_fx = "深空曜石" in str(user_memory.get("ui_theme", ""))
+
         st.subheader("💱 全球外匯與熱錢資金即時儀表板")
         st.caption("美元兌台幣採用標示來源的參考價，與銀行牌告可能不同。")
 
@@ -6211,30 +6255,34 @@ with _primary_workspace:
         st.caption(f"• 美元結構：{fx_info['dxy_trend']}")
         st.caption(f"• 日圓平倉風險：{fx_info['jpy_risk']}")
 
-        # 🌟 VIX 252 日歷史百分位恐慌溫度計
+        # 🌟 VIX 動態半圓儀表 ＋ 252 日歷史百分位溫度計
         st.write("---")
-        st.markdown("### ⚠️ VIX 恐慌指數 ＆ 252 日歷史百分位儀表板")
+        st.markdown("### ⚠️ VIX 恐慌指數 ＆ 252 日歷史百分位動態儀表板")
         vix_info = fetch_vix_percentile()
         if vix_info["has_data"]:
-            v_c1, v_c2, v_c3 = st.columns(3)
             from desk_ui.us_market import close_note
             vix_day, vix_late = close_note(vix_info.get("date"), datetime.now(timezone.utc))
+            st.markdown(_nh_fx.vix_visual_panel_html(vix_info, vix_day, vix_late, dark=_dark_fx), unsafe_allow_html=True)
+            v_c1, v_c2, v_c3 = st.columns(3)
             v_c1.metric("VIX 恐慌指數（收盤）", f"{vix_info['vix_price']:.2f}", vix_info["status"])
             v_c2.metric("252 日歷史百分位 (Percentile)", f"{vix_info['vix_pct']:.1f}%", "極端恐慌區" if vix_info['vix_pct'] > 80 else ("偏高警戒" if vix_info['vix_pct'] > 60 else "常態平穩"))
             v_c3.metric("20日均價 (MA20)", f"{vix_info['vix_ma20']:.2f}")
-            st.caption(f"VIX 為 {vix_day}。" + ("資料源還沒有最近一場的收盤價，以上數值★待核對。" if vix_late else ""))
             st.caption("📌 **VIX 百分位解讀**：若百分位高於 80%，代表市場波動極度劇烈、避險情緒高漲；若低於 30%，通常代表市場流動性佳、風險偏好穩定。")
         else:
-            st.info("💡 目前暫時無法取得 ^VIX 歷史行情數據。")
+            st.markdown(_nh_fx.vix_visual_panel_html(vix_info, dark=_dark_fx), unsafe_allow_html=True)
 
         st.write("---")
-        st.markdown("### 📈 美元兌新台幣走勢與月線 (20MA)")
+        st.markdown("### 📈 美元兌新台幣互動走勢與月線 (20MA)")
         df_usdtwd = fetch_and_calc("USDTWD=X")
         if df_usdtwd is None:
             df_usdtwd = fetch_and_calc("TWD=X")
 
         if df_usdtwd is not None:
-            st.line_chart(df_usdtwd[['Close', 'MA20']].dropna().tail(60))
+            _fig_fx = _nh_fx.plotly_ma_chart_fig(df_usdtwd, ["Close", "MA20"], title="USD/TWD 近 60 日動態走勢（紅線＝收盤・虛線＝月線 MA20）", dark=_dark_fx)
+            if _fig_fx is not None:
+                st.plotly_chart(_fig_fx, width="stretch", key="dyn_usdtwd_ma20")
+            else:
+                st.line_chart(df_usdtwd[['Close', 'MA20']].dropna().tail(60))
         else:
             st.write("★待核對：這一輪沒有取得可用的美元兌台幣日線（來源 Yahoo），稍後重新整理再試。")
 
