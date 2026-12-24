@@ -50,3 +50,5 @@
 [data-testid="stTextAreaRootElement"] { background: var(--qt-subtle); color: var(--qt-ink); border-color: var(--qt-line-strong); }
 [data-testid="stCaptionContainer"] code { background: var(--qt-subtle); color: var(--qt-accent-ink); }
 [data-testid="stNumberInput"] button { color: var(--qt-ink-2); }
+/* 指標卡的漲跌標籤預設是淺底 */
+[data-testid="stMetric"] [data-testid="stMetricDelta"] { background: var(--qt-hover); }

@@ -64,7 +64,8 @@ def test_text_contrast(t, ink):
 
 def test_floating_layers_are_covered():
     css = (UI / "tokens_dark.css").read_text(encoding="utf8")
-    for sel in ('[data-testid="stDialog"] [role="dialog"]', '[data-testid="stPopoverBody"]', '[data-testid="stPopoverButton"]', '[role="listbox"]'):
+    for sel in ('[data-testid="stDialog"] [role="dialog"]', '[data-testid="stPopoverBody"]', '[data-testid="stPopoverButton"]', '[role="listbox"]',
+                '[data-testid="stMetricDelta"]'):
         assert sel in css
 
 
