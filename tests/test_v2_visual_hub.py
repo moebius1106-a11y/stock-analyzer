@@ -12,12 +12,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_visual_hub_html_components_light_and_dark():
+    from desk_ui import external_score as xs
+
     ind = {
-        "ma": {"score": 2, "value": "多頭"},
-        "rsi": {"score": 1, "value": "62"},
-        "kd": {"score": -1, "value": "死叉"},
-        "obv": {"score": 0, "value": "平"},
+        "sma": {"score": -1, "value": "2,147.25 / 2,280.25"},
+        "macd": {"score": 1, "value": "-36.56（訊號 -23.12）"},
+        "rsi": {"score": 0, "value": "47.4"},
+        "obv": {"score": 2, "value": "近 5 日 +17.9%（-198,312 張）"},
     }
+    cats = {"趨勢類": -0.33, "動能類": 0.33, "波動與風險類": 0.0, "成交量與資金類": 0.5}
     rules = [
         {"name": "突破月線", "triggered": True, "badge": "量能確認", "note": "站上 20MA"},
         {"name": "低檔背離", "triggered": False, "note": "尚未觸發"},
@@ -31,10 +34,16 @@ def test_visual_hub_html_components_light_and_dark():
         sc_na = vh.stock_scorecard_html(label="測試", score=None, close=100, stop_loss=None, target_price=None, no_stop=True, dark=dark)
         assert "★待核對" in sc_na
 
-        ip = vh.indicator_score_panel_html(45.0, 40.0, ind, paused=False, dark=dark)
+        ip = vh.indicator_score_panel_html(7.0, 3.3, ind, overnight_score=21.8, paused=False, dark=dark)
         assert "偏多指標 <b>2</b>" in ip and "偏空指標 <b>1</b>" in ip
-        ib = vh.indicators_bar_html(ind, {"ma": "均線", "rsi": "RSI", "kd": "KD", "obv": "OBV"}, dark=dark)
+        assert "+7.0" in ip and "53.5" not in ip and "美股隔夜" in ip and "方向不明，先觀望" in ip
+
+        cw = vh.category_weights_html(cats, xs.CATEGORIES, dark=dark)
+        assert "趨勢類" in cw and "動能類" in cw and "波動與風險類" in cw and "成交量與資金類" in cw and "貢獻" in cw
+
+        ib = vh.indicators_bar_html(ind, {"sma": "均線", "macd": "MACD", "rsi": "RSI", "obv": "OBV"}, dark=dark)
         assert "均線" in ib and "cl-meter-fill" in ib
+        assert "2,147.25 / 2,280.25" in ib and "-36.56" in ib and "近 5 日 +17.9%" in ib and "（訊" not in ib
         rr = vh.risk_ruler_html(100.0, 92.0, 94.0, 116.0, dark=dark)
         assert "固定停利 (+16%)" in rr and "固定停損 (-8%)" in rr
         rc = vh.rule_cards_html(rules, kind="entry", dark=dark)

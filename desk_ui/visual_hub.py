@@ -66,21 +66,29 @@ def _num(v: Any) -> float | None:
         return None
 
 
-def _layout(fig, *, title: str = "", height: int = 280, dark: bool = False, x_suffix: str = "", y_suffix: str = ""):
+def _layout(fig, *, title: str = "", height: int = 280, dark: bool = False, x_suffix: str = "", y_suffix: str = "", has_legend: bool = False):
     p = _pal(dark)
+    top_pad = 58 if (title and has_legend) else (44 if title else 16)
     fig.update_layout(
-        title=dict(text=title, font=dict(size=14, color=p["ink"])) if title else None,
+        title=dict(text=title, font=dict(size=13.5, color=p["ink"]), x=0.0, xanchor="left", y=0.98, yanchor="top") if title else None,
         height=height,
-        margin=dict(l=10, r=16, t=38 if title else 14, b=14),
+        margin=dict(l=12, r=28, t=top_pad, b=16),
         paper_bgcolor=p["bg"],
         plot_bgcolor=p["bg"],
         font=dict(color=p["ink"], family="JetBrains Mono, monospace", size=12),
         hovermode="closest",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-        xaxis=dict(showgrid=False, linecolor=p["grid"], ticksuffix=x_suffix),
-        yaxis=dict(showgrid=True, gridcolor=p["grid"], ticksuffix=y_suffix),
+        legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0),
+        xaxis=dict(showgrid=False, linecolor=p["grid"], ticksuffix=x_suffix, automargin=True),
+        yaxis=dict(showgrid=True, gridcolor=p["grid"], ticksuffix=y_suffix, automargin=True),
     )
     return fig
+
+
+def _pad_range(vals: list[float], *, min_pad: float = 1.5) -> list[float]:
+    lo = min(min(vals, default=0.0), 0.0)
+    hi = max(max(vals, default=0.0), 0.0)
+    span = max(hi - lo, min_pad)
+    return [lo - span * 0.26, hi + span * 0.30]
 
 
 # ============================================================================
@@ -195,30 +203,39 @@ def indicator_score_panel_html(
     tech_score: float,
     ind: dict[str, dict[str, Any]],
     *,
+    overnight_score: float | None = None,
     paused: bool = False,
     dark: bool = False,
 ) -> str:
-    """十大指標總分半圓儀表（-100～+100）＋ 偏多／中立／偏空指標拔河條。"""
+    """十大指標總分半圓儀表（-100～+100 直接顯示帶正負號原值）＋ 白話行動指引 ＋ 偏多／中立／偏空拔河條。"""
     from desk_ui.clarity import speedometer_svg
 
     dk = " cl-dark" if dark else ""
     p = _pal(dark)
-    norm_val = max(0.0, min(100.0, (float(final_score) + 100.0) / 2.0))
-    svg = speedometer_svg(norm_val, 0.0, 100.0, label="方向分數", dark=dark)
+    svg = speedometer_svg(float(final_score), -100.0, 100.0, label="方向分數", dark=dark)
 
     up_cnt = sum(1 for v in ind.values() if (v.get("score") or 0) > 0)
     dn_cnt = sum(1 for v in ind.values() if (v.get("score") or 0) < 0)
     neu_cnt = max(0, len(ind) - up_cnt - dn_cnt)
     tot = max(1, len(ind))
 
-    status_pill = (
-        '<span class="nh-tone-pill nh-tone-neu">暫停判讀（★待核對）</span>'
-        if paused
-        else (
-            '<span class="nh-tone-pill nh-tone-bull">指標多方佔優</span>'
-            if up_cnt > dn_cnt
-            else ('<span class="nh-tone-pill nh-tone-risk">指標空方佔優</span>' if dn_cnt > up_cnt else '<span class="nh-tone-pill nh-tone-warn">多空拉鋸</span>')
-        )
+    if paused:
+        status_pill = '<span class="nh-tone-pill nh-tone-neu">暫停判讀（★待核對）</span>'
+        plain_call = "目前資料時效或風險濾網待核對，僅供結構檢視，不建議據以進出。"
+    elif final_score >= 35:
+        status_pill = '<span class="nh-tone-pill nh-tone-bull">偏多架構（仍核對主防守價）</span>'
+        plain_call = "技術指標整體偏多，但公式未通過歷史回測；實際進場仍以個股頁主結論與主防守價為準。"
+    elif final_score <= -35:
+        status_pill = '<span class="nh-tone-pill nh-tone-risk">偏空警戒（不追價・不做空）</span>'
+        plain_call = "指標多數偏空，建議先觀望並嚴守現金防禦，不建議買進亦不做空。"
+    else:
+        status_pill = '<span class="nh-tone-pill nh-tone-warn">⚪ 方向不明，先觀望</span>'
+        plain_call = "目前多空指標力道拉鋸，缺乏明確單邊共識，先觀望即可、不必急於動作。"
+
+    formula_line = (
+        f"公式拆解：個股技術 <b>{tech_score:+.1f}</b> × 80% ＋ 美股隔夜 <b>{overnight_score:+.1f}</b> × 20% ＝ <b>{final_score:+.1f}</b>"
+        if overnight_score is not None
+        else f"純個股技術面得分 <b>{tech_score:+.1f}</b>（範圍 -100 ～ +100）"
     )
 
     return (
@@ -230,7 +247,8 @@ def indicator_score_panel_html(
         f'<span class="nh-p-title">🔬 十大指標多空拔河　<b style="font-family:\'JetBrains Mono\',monospace">{final_score:+.1f}</b></span>'
         f'{status_pill}'
         f'</div>'
-        f'<div class="nh-p-summary">純技術面得分 <b>{tech_score:+.1f}</b>（範圍 -100 ～ +100，分數愈高偏多共識愈強；此公式未通過回測，僅供視覺拆解）。</div>'
+        f'<div class="nh-p-summary">{escape(plain_call)}</div>'
+        f'<div class="nh-p-foot" style="margin:0 0 8px">{formula_line}</div>'
         f'<div class="nh-tug-labels">'
         f'<span style="color:{p["up"]}">▲ 偏多指標 <b>{up_cnt}</b> 項</span>'
         f'<span>⚪ 中立 <b>{neu_cnt}</b> 項</span>'
@@ -242,6 +260,35 @@ def indicator_score_panel_html(
         f'<i style="width:{dn_cnt/tot*100:.1f}%;background:{p["dn"]}"></i>'
         f'</div></div></div></section>'
     )
+
+
+def category_weights_html(
+    cats: dict[str, float],
+    categories: tuple[tuple[str, float, tuple[str, ...]], ...],
+    *,
+    dark: bool = False,
+) -> str:
+    """四大類加權小計視覺卡（趨勢 35%・動能 25%・波動 20%・量能 20%）— 外部站未顯示之進階拆解。"""
+    if not cats:
+        return ""
+    dk = " cl-dark" if dark else ""
+    p = _pal(dark)
+    cards = []
+    for name, weight, _ in categories:
+        val = float(cats.get(name, 0.0))
+        contrib = val * weight * 50.0
+        col = p["up"] if val > 0.05 else (p["dn"] if val < -0.05 else p["slate"])
+        tone = "nh-tone-bull" if val > 0.05 else ("nh-tone-risk" if val < -0.05 else "nh-tone-neu")
+        w_pct = max(8.0, min(100.0, abs(val) / 2.0 * 100.0)) if abs(val) > 0.01 else 10.0
+        cards.append(
+            f'<article class="md-def-card cl-enter{dk}">'
+            f'<div class="md-def-top"><span class="md-def-lbl">{escape(name)}（權重 {int(weight*100)}%）</span>'
+            f'<span class="nh-tone-pill {tone}">貢獻 {contrib:+.1f} 分</span></div>'
+            f'<div class="md-def-val" style="font-size:16px;color:{col}">類均分 {val:+.2f}</div>'
+            f'<div class="cl-meter-track" style="margin-top:6px"><div class="cl-meter-fill" style="width:{w_pct:.0f}%;background:{col}"></div></div>'
+            f'</article>'
+        )
+    return f'<div class="nh-ec-grid" style="grid-template-columns:repeat(auto-fit,minmax(195px,1fr));margin:6px 0 10px">{"".join(cards)}</div>'
 
 
 def plotly_10_indicators_fig(ind: dict[str, dict[str, Any]], names: dict[str, str], *, dark: bool = False):
@@ -264,14 +311,15 @@ def plotly_10_indicators_fig(ind: dict[str, dict[str, Any]], names: dict[str, st
             x=scores,
             orientation="h",
             marker_color=cols,
-            text=[f"{s:+.0f} ({v})" for s, v in zip(scores, vals)],
+            text=[f"{s:+.0f} ({v.split('（')[0].strip()})" for s, v in zip(scores, vals)],
             textposition="outside",
+            cliponaxis=False,
             hovertemplate="%{y}<br>分數: %{x:+.0f}<extra></extra>",
         )
     )
     fig.add_vline(x=0, line_width=1, line_color=p["grid"])
-    _layout(fig, title="十大技術指標單項評分對照（-2 偏空 ～ +2 偏多）", height=320, dark=dark)
-    fig.update_layout(showlegend=False, xaxis=dict(range=[-2.7, 2.7], showgrid=True, gridcolor=p["grid"]), yaxis=dict(showgrid=False))
+    _layout(fig, title="十大技術指標單項評分對照（-2 偏空 ～ +2 偏多）", height=340, dark=dark)
+    fig.update_layout(showlegend=False, xaxis=dict(range=[-3.2, 3.2], showgrid=True, gridcolor=p["grid"], automargin=True), yaxis=dict(showgrid=False, automargin=True))
     return fig
 
 
@@ -297,35 +345,48 @@ def plotly_risk_ruler_fig(close_now: float, stop_8: float, atr_stop: float | Non
             marker_color=[r[2] for r in rows],
             text=[f"{r[1]:,.2f} ({(r[1]/close_now - 1)*100:+.1f}%)" for r in rows],
             textposition="outside",
+            cliponaxis=False,
             hovertemplate="%{y}: %{x:,.2f}<extra></extra>",
         )
     )
     lo = min(r[1] for r in rows) * 0.94
-    hi = max(r[1] for r in rows) * 1.09
-    _layout(fig, title="停損與停利價位視覺對照尺（相對現價%）", height=220, dark=dark)
-    fig.update_layout(showlegend=False, xaxis=dict(range=[lo, hi], showgrid=True, gridcolor=p["grid"]), yaxis=dict(showgrid=False))
+    hi = max(r[1] for r in rows) * 1.12
+    _layout(fig, title="停損與停利價位視覺對照尺（相對現價%）", height=230, dark=dark)
+    fig.update_layout(showlegend=False, xaxis=dict(range=[lo, hi], showgrid=True, gridcolor=p["grid"], automargin=True), yaxis=dict(showgrid=False, automargin=True))
     return fig
 
 
+def _clean_ind_val(raw_val: str) -> str:
+    """保留指標核心主數值（截去括號附註但絕不從數字中間切斷）。"""
+    s = str(raw_val or "").strip()
+    if "（" in s:
+        s = s.split("（", 1)[0].strip()
+    return s
+
+
 def indicators_bar_html(ind: dict[str, dict[str, Any]], names: dict[str, str], *, dark: bool = False) -> str:
-    """十大技術指標多空分數（-2～+2）動態視覺長條圖（純 CSS/HTML，免額外 Plotly 實例且載入 0ms）。"""
+    """十大技術指標多空分數（-2～+2）動態視覺長條圖（完整呈現主數值、絕不截字斷行）。"""
     if not ind:
         return ""
     dk = " cl-dark" if dark else ""
     p = _pal(dark)
-    items = [(names.get(k, k), float(v.get("score") or 0), str(v.get("value") or "")) for k, v in ind.items()]
+    items = [(names.get(k, k), float(v.get("score") or 0), _clean_ind_val(str(v.get("value") or ""))) for k, v in ind.items()]
     items.sort(key=lambda x: x[1], reverse=True)
     rows = []
     for lbl, sc, val in items:
         col = p["up"] if sc > 0 else (p["dn"] if sc < 0 else p["slate"])
-        w = max(8.0, min(100.0, abs(sc) / 2.0 * 100.0)) if sc != 0 else 10.0
+        pill_cls = "nh-tone-bull" if sc > 0 else ("nh-tone-risk" if sc < 0 else "nh-tone-neu")
+        w = max(12.0, min(100.0, abs(sc) / 2.0 * 100.0)) if sc != 0 else 10.0
         tag = f"{sc:+.0f}" if sc != 0 else "0"
+        short_lbl = lbl.split("(")[0].strip()
         rows.append(
-            f'<div class="nh-t-row" style="grid-template-columns:8.2em 1fr 7.8em">'
-            f'<span class="nh-t-name">{escape(lbl)}</span>'
-            f'<div class="cl-meter-track"><div class="cl-meter-fill" style="width:{w:.0f}%;background:{col}"></div></div>'
-            f'<span class="nh-t-cnt" style="color:{col}">{tag} · {escape(val[:10])}</span>'
-            f'</div>'
+            f'<div style="display:grid;grid-template-columns:minmax(108px,11em) 1fr auto;align-items:center;gap:10px;margin:7px 0;font-size:12.5px">'
+            f'<span class="nh-t-name" style="overflow:hidden;text-overflow:ellipsis">{escape(short_lbl)}</span>'
+            f'<div class="cl-meter-track" style="height:7px"><div class="cl-meter-fill" style="width:{w:.0f}%;background:{col}"></div></div>'
+            f'<span style="display:inline-flex;align-items:center;gap:7px;white-space:nowrap;font-family:\'JetBrains Mono\',monospace;font-variant-numeric:tabular-nums">'
+            f'<span style="color:{p["mut"]};font-size:12px">{escape(val)}</span>'
+            f'<span class="nh-tone-pill {pill_cls}" style="min-width:2.6em;justify-content:center">{tag}</span>'
+            f'</span></div>'
         )
     return (
         f'<div class="md-def-card cl-enter{dk}" style="margin:6px 0 12px">'
@@ -353,10 +414,10 @@ def risk_ruler_html(close_now: float, stop_8: float, atr_stop: float | None, tp_
         w = max(12.0, min(100.0, (px - lo) / span * 100.0))
         gap = (px / close_now - 1.0) * 100.0
         rows.append(
-            f'<div class="nh-t-row" style="grid-template-columns:8.5em 1fr 8.8em">'
+            f'<div style="display:grid;grid-template-columns:minmax(108px,9.5em) 1fr auto;align-items:center;gap:10px;margin:7px 0;font-size:12.5px">'
             f'<span class="nh-t-name">{escape(lbl)}</span>'
             f'<div class="cl-meter-track" style="height:8px"><div class="cl-meter-fill" style="width:{w:.1f}%;background:{col}"></div></div>'
-            f'<span class="nh-t-cnt" style="color:{col}">{px:,.2f} ({gap:+.1f}%)</span>'
+            f'<span class="nh-t-cnt" style="color:{col};white-space:nowrap">{px:,.2f} ({gap:+.1f}%)</span>'
             f'</div>'
         )
     return (
@@ -452,12 +513,17 @@ def plotly_screener_foreign_top_fig(df: pd.DataFrame, *, dark: bool = False):
             marker_color=[p["up"] if v >= 0 else p["dn"] for v in vals],
             text=[f"{v:+,.0f}張" for v in vals],
             textposition="outside",
+            cliponaxis=False,
             hovertemplate="%{y}<br>外資近 5 日: %{x:+,.0f} 張<extra></extra>",
         )
     )
     fig.add_vline(x=0, line_width=1, line_color=p["grid"])
-    _layout(fig, title="篩選標的：外資近 5 日淨買超排行（張）", height=320, dark=dark)
-    fig.update_layout(showlegend=False, xaxis=dict(showgrid=True, gridcolor=p["grid"]), yaxis=dict(showgrid=False))
+    _layout(fig, title="篩選標的：外資近 5 日淨買超排行（張）", height=325, dark=dark)
+    fig.update_layout(
+        showlegend=False,
+        xaxis=dict(range=_pad_range(vals, min_pad=100.0), showgrid=True, gridcolor=p["grid"], automargin=True),
+        yaxis=dict(showgrid=False, automargin=True),
+    )
     return fig
 
 
@@ -507,7 +573,7 @@ def plotly_dcf_heatmap_fig(sens_rows: list[dict[str, Any]], current_price: float
         )
     )
     _layout(fig, title="DCF 3×3 合理價敏感度熱力圖（紅＝相對現價空間大・綠＝保守）", height=250, dark=dark)
-    fig.update_layout(yaxis=dict(autorange="reversed", showgrid=False), xaxis=dict(showgrid=False))
+    fig.update_layout(yaxis=dict(autorange="reversed", showgrid=False, automargin=True), xaxis=dict(showgrid=False, automargin=True))
     return fig
 
 
@@ -531,12 +597,17 @@ def plotly_dcf_upside_fig(items: list[dict[str, Any]], *, dark: bool = False):
             marker_color=[p["up"] if v >= 0 else p["dn"] for v in vals],
             text=[f"{v:+.1f}%" for v in vals],
             textposition="outside",
+            cliponaxis=False,
             hovertemplate="%{y}<br>DCF 潛在空間: %{x:+.1f}%<extra></extra>",
         )
     )
     fig.add_vline(x=0, line_width=1, line_color=p["grid"])
-    _layout(fig, title="DCF 估值折溢價空間 Top 12 排行（%）", height=320, dark=dark, x_suffix="%")
-    fig.update_layout(showlegend=False, xaxis=dict(showgrid=True, gridcolor=p["grid"], ticksuffix="%"), yaxis=dict(showgrid=False))
+    _layout(fig, title="DCF 估值折溢價空間 Top 12 排行（%）", height=325, dark=dark, x_suffix="%")
+    fig.update_layout(
+        showlegend=False,
+        xaxis=dict(range=_pad_range(vals, min_pad=5.0), showgrid=True, gridcolor=p["grid"], ticksuffix="%", automargin=True),
+        yaxis=dict(showgrid=False, automargin=True),
+    )
     return fig
 
 
@@ -559,11 +630,16 @@ def plotly_canslim_top_fig(leaders: list[dict[str, Any]], *, dark: bool = False)
             marker_color=cols,
             text=[f"{s:.0f}分 {'Stage2' if r.get('is_stage2') else ''}" for s, r in zip(scores, top)],
             textposition="outside",
+            cliponaxis=False,
             hovertemplate="%{y}<br>CANSLIM: %{x:.0f} 分<extra></extra>",
         )
     )
-    _layout(fig, title="CANSLIM 動能總分 Top 15（紅柱＝Stage 2 多頭排列）", height=360, dark=dark)
-    fig.update_layout(showlegend=False, xaxis=dict(range=[0, 115], showgrid=True, gridcolor=p["grid"]), yaxis=dict(showgrid=False))
+    _layout(fig, title="CANSLIM 動能總分 Top 15（紅柱＝Stage 2 多頭排列）", height=365, dark=dark)
+    fig.update_layout(
+        showlegend=False,
+        xaxis=dict(range=[0, max(126.0, max(scores, default=100.0) * 1.28)], showgrid=True, gridcolor=p["grid"], automargin=True),
+        yaxis=dict(showgrid=False, automargin=True),
+    )
     return fig
 
 
@@ -576,20 +652,26 @@ def plotly_macro_regime_ratios_fig(ratios: dict[str, Any], *, dark: bool = False
         return None
     pairs.sort(key=lambda x: x[1])
     p = _pal(dark)
+    vals = [x[1] for x in pairs]
     fig = go.Figure(
         go.Bar(
             y=[x[0] for x in pairs],
-            x=[x[1] for x in pairs],
+            x=vals,
             orientation="h",
-            marker_color=[p["up"] if x[1] >= 0 else p["dn"] for x in pairs],
-            text=[f"{x[1]:+.2f}%" for x in pairs],
+            marker_color=[p["up"] if v >= 0 else p["dn"] for v in vals],
+            text=[f"{v:+.2f}%" for v in vals],
             textposition="outside",
+            cliponaxis=False,
             hovertemplate="%{y}: %{x:+.2f}%<extra></extra>",
         )
     )
     fig.add_vline(x=0, line_width=1, line_color=p["grid"])
-    _layout(fig, title="跨資產宏觀體制：6 大 ETF 強弱比（20 日變動%）", height=260, dark=dark, x_suffix="%")
-    fig.update_layout(showlegend=False, xaxis=dict(showgrid=True, gridcolor=p["grid"], ticksuffix="%"), yaxis=dict(showgrid=False))
+    _layout(fig, title="跨資產宏觀體制：6 大 ETF 強弱比（20 日變動%）", height=265, dark=dark, x_suffix="%")
+    fig.update_layout(
+        showlegend=False,
+        xaxis=dict(range=_pad_range(vals, min_pad=1.0), showgrid=True, gridcolor=p["grid"], ticksuffix="%", automargin=True),
+        yaxis=dict(showgrid=False, automargin=True),
+    )
     return fig
 
 
@@ -647,19 +729,26 @@ def plotly_atr_buffer_fig(atr_rows: list[dict[str, Any]], *, dark: bool = False)
         return None
     p = _pal(dark)
     ordered = sorted(atr_rows, key=lambda r: float(r["ATR 波動佔比(%)"]))
+    vals = [float(r["ATR 波動佔比(%)"]) for r in ordered]
+    hi_x = max(vals, default=3.0) * 1.65
     fig = go.Figure(
         go.Bar(
             y=[r["標的代碼"] for r in ordered],
-            x=[float(r["ATR 波動佔比(%)"]) for r in ordered],
+            x=vals,
             orientation="h",
-            marker_color=[p["up"] if float(r["ATR 波動佔比(%)"]) >= 3.5 else p["teal"] for r in ordered],
-            text=[f"{float(r['ATR 波動佔比(%)']):.2f}% (下緣 {r['建議防插針警示下緣']})" for r in ordered],
+            marker_color=[p["up"] if v >= 3.5 else p["teal"] for v in vals],
+            text=[f"{v:.2f}% (下緣 {r['建議防插針警示下緣']})" for v, r in zip(vals, ordered)],
             textposition="outside",
+            cliponaxis=False,
             hovertemplate="%{y}<br>日均震幅 ATR%: %{x:.2f}%<extra></extra>",
         )
     )
-    _layout(fig, title="核心股 14 日 ATR 波動強度對比（%・愈長波動愈劇烈）", height=240, dark=dark, x_suffix="%")
-    fig.update_layout(showlegend=False, xaxis=dict(showgrid=True, gridcolor=p["grid"], ticksuffix="%"), yaxis=dict(showgrid=False))
+    _layout(fig, title="核心股 14 日 ATR 波動強度對比（%・愈長波動愈劇烈）", height=245, dark=dark, x_suffix="%")
+    fig.update_layout(
+        showlegend=False,
+        xaxis=dict(range=[0, hi_x], showgrid=True, gridcolor=p["grid"], ticksuffix="%", automargin=True),
+        yaxis=dict(showgrid=False, automargin=True),
+    )
     return fig
 
 
@@ -675,11 +764,14 @@ def plotly_is_oos_backtest_fig(bt_lab: dict[str, Any], *, dark: bool = False):
     rets = [float(bt_lab[k]["cum_ret_pct"]) for k in keys]
     mdds = [-abs(float(bt_lab[k]["max_drawdown_pct"])) for k in keys]
     fig = go.Figure()
-    fig.add_trace(go.Bar(x=stages, y=rets, name="累積淨報酬 (%)", marker_color=p["up"], text=[f"{v:+.1f}%" for v in rets], textposition="outside"))
-    fig.add_trace(go.Bar(x=stages, y=mdds, name="最大回撤 MDD (%)", marker_color=p["dn"], text=[f"{v:.1f}%" for v in mdds], textposition="outside"))
+    fig.add_trace(go.Bar(x=stages, y=rets, name="累積淨報酬 (%)", marker_color=p["up"], text=[f"{v:+.1f}%" for v in rets], textposition="outside", cliponaxis=False))
+    fig.add_trace(go.Bar(x=stages, y=mdds, name="最大回撤 MDD (%)", marker_color=p["dn"], text=[f"{v:.1f}%" for v in mdds], textposition="outside", cliponaxis=False))
     fig.add_hline(y=0, line_width=1, line_color=p["grid"])
-    _layout(fig, title="IS vs OOS 報酬與最大回撤穩健度對比（%）", height=260, dark=dark, y_suffix="%")
-    fig.update_layout(barmode="group")
+    _layout(fig, title="IS vs OOS 報酬與最大回撤穩健度對比（%）", height=280, dark=dark, y_suffix="%", has_legend=True)
+    fig.update_layout(
+        barmode="group",
+        yaxis=dict(range=_pad_range(rets + mdds, min_pad=5.0), showgrid=True, gridcolor=p["grid"], ticksuffix="%", automargin=True),
+    )
     return fig
 
 
@@ -740,8 +832,10 @@ def plotly_exit_ladder_fig(plan: dict[str, Any], *, dark: bool = False):
     if _num(plan.get("main_stop")):
         levels.append(("★ 全站主防守價", float(plan["main_stop"]), p["up"]))
     levels.sort(key=lambda x: x[1])
-    lo = min(x[1] for x in levels) * 0.96
-    hi = max(x[1] for x in levels) * 1.05
+    min_v = min(x[1] for x in levels)
+    max_v = max(x[1] for x in levels)
+    lo = min_v * 0.96
+    hi = max_v + max((max_v - lo) * 0.42, max_v * 0.06)
     fig = go.Figure(
         go.Bar(
             y=[x[0] for x in levels],
@@ -750,11 +844,16 @@ def plotly_exit_ladder_fig(plan: dict[str, Any], *, dark: bool = False):
             marker_color=[x[2] for x in levels],
             text=[f"{x[1]:,.2f} ({(x[1]/px - 1)*100:+.1f}%)" for x in levels],
             textposition="outside",
+            cliponaxis=False,
             hovertemplate="%{y}: %{x:,.2f}<extra></extra>",
         )
     )
-    _layout(fig, title=f"{plan['symbol']} 三階出場與防守價位視覺尺", height=260, dark=dark)
-    fig.update_layout(showlegend=False, xaxis=dict(range=[lo, hi], showgrid=True, gridcolor=p["grid"]), yaxis=dict(showgrid=False))
+    _layout(fig, title=f"{plan['symbol']} 三階出場與防守價位視覺尺", height=265, dark=dark)
+    fig.update_layout(
+        showlegend=False,
+        xaxis=dict(range=[lo, hi], showgrid=True, gridcolor=p["grid"], automargin=True),
+        yaxis=dict(showgrid=False, automargin=True),
+    )
     return fig
 
 
@@ -777,10 +876,10 @@ def plotly_vol_compare_fig(vol20: float | None, vol60: float | None, target_vol:
     xs.append("目標波動上限")
     ys.append(target_vol)
     cs.append(p["warn"])
-    fig = go.Figure(go.Bar(x=xs, y=ys, marker_color=cs, text=[f"{v:.1f}%" for v in ys], textposition="outside"))
+    fig = go.Figure(go.Bar(x=xs, y=ys, marker_color=cs, text=[f"{v:.1f}%" for v in ys], textposition="outside", cliponaxis=False))
     fig.add_hline(y=target_vol, line_dash="dash", line_color=p["warn"])
-    _layout(fig, title="個股實現波動率 vs 目標波動上限（%）", height=240, dark=dark, y_suffix="%")
-    fig.update_layout(showlegend=False)
+    _layout(fig, title="個股實現波動率 vs 目標波動上限（%）", height=245, dark=dark, y_suffix="%")
+    fig.update_layout(showlegend=False, yaxis=dict(range=[0, max(ys, default=10.0) * 1.25], showgrid=True, gridcolor=p["grid"], ticksuffix="%", automargin=True))
     return fig
 
 
@@ -808,10 +907,15 @@ def plotly_dividend_rank_fig(div_df: pd.DataFrame, *, dark: bool = False):
             marker_color=p["teal"],
             text=[f"{v:.0f}分" for v in sub["_sc"]],
             textposition="outside",
+            cliponaxis=False,
         )
     )
-    _layout(fig, title="高息防禦領息榜 Top 12 評分對比", height=320, dark=dark)
-    fig.update_layout(showlegend=False, xaxis=dict(range=[0, 110], showgrid=True, gridcolor=p["grid"]), yaxis=dict(showgrid=False))
+    _layout(fig, title="高息防禦領息榜 Top 12 評分對比", height=325, dark=dark)
+    fig.update_layout(
+        showlegend=False,
+        xaxis=dict(range=[0, 118], showgrid=True, gridcolor=p["grid"], automargin=True),
+        yaxis=dict(showgrid=False, automargin=True),
+    )
     return fig
 
 
@@ -868,18 +972,25 @@ def plotly_stress_impact_fig(stress_res: dict[str, Any], *, dark: bool = False):
         return None
     rows.sort(key=lambda x: x[1])
     p = _pal(dark)
+    vals = [r[1] for r in rows]
+    min_loss = min(vals, default=-1000.0)
     fig = go.Figure(
         go.Bar(
             y=[r[0] for r in rows],
-            x=[r[1] for r in rows],
+            x=vals,
             orientation="h",
             marker_color=p["dn"],
             text=[f"NT${r[1]:,.0f}" for r in rows],
             textposition="outside",
+            cliponaxis=False,
         )
     )
-    _layout(fig, title="大盤 -20% 壓力測試：各持股預估衝擊（Beta 加權）", height=270, dark=dark)
-    fig.update_layout(showlegend=False, xaxis=dict(showgrid=True, gridcolor=p["grid"]), yaxis=dict(showgrid=False))
+    _layout(fig, title="大盤 -20% 壓力測試：各持股預估衝擊（Beta 加權）", height=275, dark=dark)
+    fig.update_layout(
+        showlegend=False,
+        xaxis=dict(range=[min_loss * 1.42, max(0.0, abs(min_loss) * 0.06)], showgrid=True, gridcolor=p["grid"], automargin=True),
+        yaxis=dict(showgrid=False, automargin=True),
+    )
     return fig
 
 
@@ -900,7 +1011,7 @@ def plotly_journal_pnl_fig(journal_df: pd.DataFrame, *, dark: bool = False):
     fig.add_trace(go.Bar(x=labels, y=vals, name="單筆淨損益", marker_color=[p["up"] if v >= 0 else p["dn"] for v in vals]))
     fig.add_trace(go.Scatter(x=labels, y=cum, name="累計損益", mode="lines+markers", line=dict(color=p["teal"], width=2.4)))
     fig.add_hline(y=0, line_width=1, line_color=p["grid"])
-    _layout(fig, title="交易日誌復盤：逐筆損益與累計曲線（NT$）", height=270, dark=dark)
+    _layout(fig, title="交易日誌復盤：逐筆損益與累計曲線（NT$）", height=285, dark=dark, has_legend=True)
     return fig
 
 
@@ -931,8 +1042,8 @@ def plotly_next_day_bell_fig(mu: float, sigma: float, ci68: tuple[float, float],
     fig.add_vline(x=0, line_width=1.2, line_color=p["ink"])
     fig.add_vline(x=mu_p, line_width=1.8, line_dash="dash", line_color=p["teal"], annotation_text=f"預期 μ {mu_p:+.2f}%")
     fig.add_vrect(x0=ci68[0] * 100.0, x1=ci68[1] * 100.0, fillcolor=p["teal_fill"], line_width=0)
-    _layout(fig, title="下一個交易日漲跌幅機率分布（陰影＝68% 信心區間）", height=240, dark=dark, x_suffix="%")
-    fig.update_layout(yaxis=dict(showticklabels=False, showgrid=False), xaxis=dict(showgrid=True, gridcolor=p["grid"], ticksuffix="%"))
+    _layout(fig, title="下一個交易日漲跌幅機率分布（陰影＝68% 信心區間）", height=255, dark=dark, x_suffix="%", has_legend=True)
+    fig.update_layout(yaxis=dict(showticklabels=False, showgrid=False), xaxis=dict(showgrid=True, gridcolor=p["grid"], ticksuffix="%", automargin=True))
     return fig
 
 
@@ -959,7 +1070,7 @@ def plotly_sim_equity_fig(df_rounds: pd.DataFrame, pnl_col: str, *, dark: bool =
     fig.add_trace(go.Bar(x=x_lbl, y=vals, name="單局淨損益", marker_color=[p["up"] if v >= 0 else p["dn"] for v in vals], opacity=0.65))
     fig.add_trace(go.Scatter(x=x_lbl, y=cum, name="累計淨損益", mode="lines+markers", line=dict(color=p["teal"], width=2.5)))
     fig.add_hline(y=0, line_width=1, line_color=p["grid"])
-    _layout(fig, title="模擬盤累計損益曲線（最近 40 局・NT$）", height=260, dark=dark)
+    _layout(fig, title="模擬盤累計損益曲線（最近 40 局・NT$）", height=275, dark=dark, has_legend=True)
     return fig
 
 
@@ -984,5 +1095,5 @@ def plotly_volume_profile_fig(frame: pd.DataFrame, *, dark: bool = False):
         )
     )
     _layout(fig, title="分價量分布圖（紅柱＝最大量能密集價 POC）", height=320, dark=dark)
-    fig.update_layout(showlegend=False, xaxis=dict(showgrid=True, gridcolor=p["grid"]), yaxis=dict(showgrid=False, title="成交價"))
+    fig.update_layout(showlegend=False, xaxis=dict(showgrid=True, gridcolor=p["grid"], automargin=True), yaxis=dict(showgrid=False, title="成交價", automargin=True))
     return fig

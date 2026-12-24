@@ -123,7 +123,7 @@ def speedometer_svg(value: float | None, lo: float, hi: float, *, label: str = "
     ok = value is not None and math.isfinite(value) and hi > lo
     t = 0.0 if not ok else max(0.0, min(1.0, (float(value) - lo) / (hi - lo)))
     deg = -90.0 + 180.0 * t
-    val_txt = f"{float(value):.1f}" if ok else "★待核對"
+    val_txt = (f"{float(value):+.1f}" if lo < 0 else f"{float(value):.1f}") if ok else "★待核對"
     needle = (
         f'<g class="cl-needle" style="--cl-deg:{deg:.1f}deg;transform:rotate({deg:.1f}deg);transform-origin:70px 66px">'
         f'<line x1="70" y1="66" x2="70" y2="22" stroke="{ink}" stroke-width="3" stroke-linecap="round"/></g>'

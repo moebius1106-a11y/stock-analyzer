@@ -312,21 +312,29 @@ def data_health_cards_html(checks: list[dict[str, Any]], *, dark: bool = False) 
 # 互動式 Plotly 圖表群（亮暗雙主題・台股紅漲綠跌・十字線 Hover）
 # ============================================================================
 
-def _base_layout(fig, *, title: str, height: int, dark: bool, y_suffix: str = "", x_suffix: str = ""):
+def _base_layout(fig, *, title: str, height: int, dark: bool, y_suffix: str = "", x_suffix: str = "", has_legend: bool = True):
     p = _pal(dark)
+    top_pad = 60 if (title and has_legend) else (44 if title else 16)
     fig.update_layout(
-        title=dict(text=title, font=dict(size=14, color=p["ink"])) if title else None,
+        title=dict(text=title, font=dict(size=13.5, color=p["ink"]), x=0.0, xanchor="left", y=0.98, yanchor="top") if title else None,
         height=height,
-        margin=dict(l=10, r=16, t=38 if title else 14, b=12),
+        margin=dict(l=12, r=28, t=top_pad, b=16),
         paper_bgcolor=p["bg"],
         plot_bgcolor=p["bg"],
         font=dict(color=p["ink"], family="JetBrains Mono, monospace", size=12),
         hovermode="x unified",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-        xaxis=dict(showgrid=False, linecolor=p["grid"], ticksuffix=x_suffix),
-        yaxis=dict(showgrid=True, gridcolor=p["grid"], ticksuffix=y_suffix),
+        legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0),
+        xaxis=dict(showgrid=False, linecolor=p["grid"], ticksuffix=x_suffix, automargin=True),
+        yaxis=dict(showgrid=True, gridcolor=p["grid"], ticksuffix=y_suffix, automargin=True),
     )
     return fig
+
+
+def _padded_range(vals: list[float], *, min_pad: float = 1.2) -> list[float]:
+    lo = min(min(vals, default=0.0), 0.0)
+    hi = max(max(vals, default=0.0), 0.0)
+    span = max(hi - lo, min_pad)
+    return [lo - span * 0.28, hi + span * 0.30]
 
 
 def plotly_spx_5d_shock_fig(dates: list[str], rets: list[float], *, dark: bool = False):
@@ -345,12 +353,13 @@ def plotly_spx_5d_shock_fig(dates: list[str], rets: list[float], *, dark: bool =
             marker_line_width=0,
             text=[f"{v:+.2f}%" for v in rets],
             textposition="outside",
+            cliponaxis=False,
             hovertemplate="日期 %{x}<br>單日漲跌 %{y:+.2f}%<extra></extra>",
         )
     )
     fig.add_hline(y=0, line_width=1, line_color=p["grid"])
-    _base_layout(fig, title="S&P 500 近 5 日單日漲跌分布（紅漲綠跌）", height=250, dark=dark, y_suffix="%")
-    fig.update_layout(showlegend=False)
+    _base_layout(fig, title="S&P 500 近 5 日單日漲跌分布（紅漲綠跌）", height=265, dark=dark, y_suffix="%", has_legend=False)
+    fig.update_layout(showlegend=False, yaxis=dict(range=_padded_range(rets, min_pad=0.6), showgrid=True, gridcolor=p["grid"], ticksuffix="%", automargin=True))
     return fig
 
 
@@ -366,6 +375,7 @@ def plotly_global_9assets_fig(bench_rows: list[dict[str, Any]], *, dark: bool = 
     names = [r["name"] for r in valid]
     wk = [float(r["week_pct"]) for r in valid]
     day = [float(r["day_pct"]) if _clean_num(r.get("day_pct")) is not None else 0.0 for r in valid]
+    x_rng = _padded_range(wk + day, min_pad=2.0)
 
     fig = go.Figure()
     fig.add_trace(
@@ -375,8 +385,9 @@ def plotly_global_9assets_fig(bench_rows: list[dict[str, Any]], *, dark: bool = 
             name="近 5 日%",
             orientation="h",
             marker_color=[p["up"] if v >= 0 else p["dn"] for v in wk],
-            text=[f"{v:+.2f}%" for v in wk],
+            text=[f"{v:+.1f}%" for v in wk],
             textposition="outside",
+            cliponaxis=False,
             hovertemplate="%{y}<br>近 5 日: %{x:+.2f}%<extra></extra>",
         )
     )
@@ -384,15 +395,19 @@ def plotly_global_9assets_fig(bench_rows: list[dict[str, Any]], *, dark: bool = 
         go.Scatter(
             y=names,
             x=day,
-            name="單日%",
+            name="最新單日%",
             mode="markers",
-            marker=dict(size=9, color=p["teal"], line=dict(width=1.5, color=p["bg"])),
+            marker=dict(size=8, color=p["teal"], line=dict(width=1.5, color=p["bg"])),
             hovertemplate="%{y}<br>最新單日: %{x:+.2f}%<extra></extra>",
         )
     )
     fig.add_vline(x=0, line_width=1, line_color=p["grid"])
-    _base_layout(fig, title="全球跨市場 9 大資產即時動能（柱＝近 5 日% · 點＝最新單日%）", height=320, dark=dark, x_suffix="%")
-    fig.update_layout(hovermode="y unified", xaxis=dict(showgrid=True, gridcolor=p["grid"], ticksuffix="%"), yaxis=dict(showgrid=False))
+    _base_layout(fig, title="全球 9 大資產即時動能（柱＝近 5 日% · 點＝單日%）", height=350, dark=dark, x_suffix="%", has_legend=True)
+    fig.update_layout(
+        hovermode="y unified",
+        xaxis=dict(range=x_rng, showgrid=True, gridcolor=p["grid"], ticksuffix="%", automargin=True),
+        yaxis=dict(showgrid=False, automargin=True),
+    )
     return fig
 
 
@@ -410,7 +425,7 @@ def plotly_yield_curve_fig(ydf: pd.DataFrame, *, source_label: str = "FRED", dar
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=x_vals, y=sub["10Y美債"], name="10Y 美債殖利率", mode="lines", line=dict(color=p["up"], width=2.4), hovertemplate="10Y: %{y:.2f}%<extra></extra>"))
     fig.add_trace(go.Scatter(x=x_vals, y=sub["2Y美債"], name="2Y 美債殖利率", mode="lines", line=dict(color=p["teal"], width=2.0, dash="dash"), hovertemplate="2Y: %{y:.2f}%<extra></extra>"))
-    _base_layout(fig, title=f"美國 10Y vs 2Y 公債殖利率走勢（{source_label}）", height=270, dark=dark, y_suffix="%")
+    _base_layout(fig, title=f"美國 10Y vs 2Y 公債殖利率走勢（{source_label}）", height=285, dark=dark, y_suffix="%", has_legend=True)
     return fig
 
 
@@ -442,7 +457,8 @@ def plotly_yield_spread_fig(ydf: pd.DataFrame, *, dark: bool = False):
         )
     )
     fig.add_hline(y=0, line_width=1.4, line_dash="dot", line_color=p["warn"], annotation_text="0% 倒掛分界線")
-    _base_layout(fig, title="10Y - 2Y 殖利率利差（負值＝倒掛警戒）", height=220, dark=dark, y_suffix="%")
+    _base_layout(fig, title="10Y - 2Y 殖利率利差（負值＝倒掛警戒）", height=235, dark=dark, y_suffix="%", has_legend=False)
+    fig.update_layout(showlegend=False)
     return fig
 
 
@@ -465,12 +481,18 @@ def plotly_sector_rotation_fig(sec_df: pd.DataFrame, metric_col: str = "20日%",
             marker_color=[p["up"] if v >= 0 else p["dn"] for v in vals],
             text=[f"{v:+.2f}%" for v in vals],
             textposition="outside",
+            cliponaxis=False,
             hovertemplate="%{y}<br>" + metric_col + ": %{x:+.2f}%<extra></extra>",
         )
     )
     fig.add_vline(x=0, line_width=1, line_color=p["grid"])
-    _base_layout(fig, title=f"美股 11 大類股強弱輪動（{metric_col}・紅強綠弱）", height=340, dark=dark, x_suffix="%")
-    fig.update_layout(showlegend=False, hovermode="y", xaxis=dict(showgrid=True, gridcolor=p["grid"], ticksuffix="%"), yaxis=dict(showgrid=False))
+    _base_layout(fig, title=f"美股 11 大類股強弱輪動（{metric_col}・紅強綠弱）", height=360, dark=dark, x_suffix="%", has_legend=False)
+    fig.update_layout(
+        showlegend=False,
+        hovermode="y",
+        xaxis=dict(range=_padded_range(vals, min_pad=1.5), showgrid=True, gridcolor=p["grid"], ticksuffix="%", automargin=True),
+        yaxis=dict(showgrid=False, automargin=True),
+    )
     return fig
 
 
@@ -506,7 +528,7 @@ def plotly_stock_relative_fig(rel_df: pd.DataFrame, symbol: str, bench_name: str
         )
     )
     fig.add_hline(y=0, line_width=1, line_color=p["grid"])
-    _base_layout(fig, title=f"近 60 日累積報酬對比（{symbol} vs {bench_name}）", height=280, dark=dark, y_suffix="%")
+    _base_layout(fig, title=f"近 60 日累積報酬對比（{symbol} vs {bench_name}）", height=295, dark=dark, y_suffix="%", has_legend=True)
     return fig
 
 
@@ -525,12 +547,16 @@ def plotly_dual_currency_bar_fig(stock_pnl_twd: float, fx_pnl_twd: float, total_
             marker_color=cols,
             text=[f"NT${v:+,.0f}" for v in vals],
             textposition="outside",
+            cliponaxis=False,
             hovertemplate="%{x}<br>NT$%{y:+,.0f}<extra></extra>",
         )
     )
     fig.add_hline(y=0, line_width=1, line_color=p["grid"])
-    _base_layout(fig, title="雙幣損益拆解：股票賺賠 vs 匯率影響", height=250, dark=dark)
-    fig.update_layout(showlegend=False)
+    _base_layout(fig, title="雙幣損益拆解：股票賺賠 vs 匯率影響", height=260, dark=dark, has_legend=False)
+    fig.update_layout(
+        showlegend=False,
+        yaxis=dict(range=_padded_range(vals, min_pad=1000.0), showgrid=True, gridcolor=p["grid"], automargin=True),
+    )
     return fig
 
 
@@ -553,12 +579,18 @@ def plotly_adr_premium_fig(adr_rows: list[dict[str, Any]], *, dark: bool = False
             marker_color=[p["up"] if v >= 0 else p["dn"] for v in vals],
             text=[f"{v:+.2f}%" for v in vals],
             textposition="outside",
+            cliponaxis=False,
             hovertemplate="%{y}<br>ADR 折溢價: %{x:+.2f}%<extra></extra>",
         )
     )
     fig.add_vline(x=0, line_width=1, line_color=p["grid"])
-    _base_layout(fig, title="四大台股 ADR 即時折溢價（正數＝ADR 溢價・負數＝折價）", height=230, dark=dark, x_suffix="%")
-    fig.update_layout(showlegend=False, hovermode="y", xaxis=dict(showgrid=True, gridcolor=p["grid"], ticksuffix="%"), yaxis=dict(showgrid=False))
+    _base_layout(fig, title="四大台股 ADR 即時折溢價（正數＝ADR 溢價・負數＝折價）", height=235, dark=dark, x_suffix="%", has_legend=False)
+    fig.update_layout(
+        showlegend=False,
+        hovermode="y",
+        xaxis=dict(range=_padded_range(vals, min_pad=2.0), showgrid=True, gridcolor=p["grid"], ticksuffix="%", automargin=True),
+        yaxis=dict(showgrid=False, automargin=True),
+    )
     return fig
 
 
@@ -573,6 +605,6 @@ def plotly_tax_savings_fig(div_gross: float, *, years: int = 10, dark: bool = Fa
     fig = go.Figure()
     fig.add_trace(go.Bar(x=[f"第{y}年" for y in yrs], y=ie_cum, name="愛爾蘭 UCITS (扣15%)", marker_color=p["teal"], hovertemplate="累計實領: $%{y:,.0f}<extra></extra>"))
     fig.add_trace(go.Bar(x=[f"第{y}年" for y in yrs], y=us_cum, name="美國註冊 ETF (扣30%)", marker_color=p["mut"], hovertemplate="累計實領: $%{y:,.0f}<extra></extra>"))
-    _base_layout(fig, title=f"10 年累計稅後股利對比（10 年共省 ${(div_gross * 0.15 * years):,.0f} USD）", height=240, dark=dark)
+    _base_layout(fig, title=f"10 年累計稅後股利對比（10 年共省 ${(div_gross * 0.15 * years):,.0f} USD）", height=255, dark=dark, has_legend=True)
     fig.update_layout(barmode="group")
     return fig

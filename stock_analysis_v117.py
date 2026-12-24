@@ -1294,14 +1294,22 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
            else f"- **公式判斷**：{dec['badge']}，公式部位為標準部位的 `{dec['suggested_pos_pct']}%`（未通過回測，不建議照著進出）。")
     )
 
-    # 十大技術指標摘要（視覺儀表 ＋ 動態分數條 ＋ 明細表）
+    # 十大技術指標摘要（視覺儀表 ＋ 四大類權重拆解 ＋ 動態分數條 ＋ 明細表）
     st.markdown("#### 📊 十大技術指標摘要")
     try:
         from desk_ui import visual_hub as _vh
         st.markdown(
-            _vh.indicator_score_panel_html(dec["final_score"], tech_score, ind, paused=paused, dark=dark),
+            _vh.indicator_score_panel_html(
+                dec["final_score"],
+                tech_score,
+                ind,
+                overnight_score=overnight_score if use_overnight else None,
+                paused=paused,
+                dark=dark,
+            ),
             unsafe_allow_html=True,
         )
+        st.markdown(_vh.category_weights_html(cats, xs.CATEGORIES, dark=dark), unsafe_allow_html=True)
         st.markdown(_vh.indicators_bar_html(ind, xs.NAMES, dark=dark), unsafe_allow_html=True)
     except Exception:
         pass
