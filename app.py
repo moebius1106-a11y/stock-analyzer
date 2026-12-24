@@ -3973,6 +3973,28 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             toggle_favorite_stock(m_key, ticker_raw)
             st.rerun()
 
+    try:
+        from desk_ui import visual_hub as _vh
+        _sc_dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+        _ma20_val = (res.get("ma_status") or {}).get("ma20_val") if has_ma20_flag else None
+        st.markdown(
+            _vh.stock_scorecard_html(
+                label=disp_header or str(ticker_raw or ""),
+                score=res.get("total_score"),
+                close=close,
+                stop_loss=None if (no_stop or is_spot_fallback) else raw_stop,
+                target_price=target_1,
+                currency=currency_sym,
+                ma20=_ma20_val,
+                is_downtrend=is_downtrend,
+                no_stop=no_stop or is_spot_fallback,
+                dark=_sc_dark,
+            ),
+            unsafe_allow_html=True,
+        )
+    except Exception:
+        pass
+
     c1, c2 = st.columns(2)
     c1.metric("綜合決策總分", f"{res['total_score']} / 100")
     c2.metric("最新點位/現價", f"{close:.2f} {currency_sym}")

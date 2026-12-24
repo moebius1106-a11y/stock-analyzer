@@ -751,6 +751,20 @@ def render_ai_research_hub_mode(
             )
             for al in stress_res["risk_alerts"]:
                 st.write(f"• {al}")
+            try:
+                from desk_ui import visual_hub as _vh
+                _ai_dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+                _pc1, _pc2 = st.columns(2)
+                with _pc1:
+                    _fig_dn = _vh.plotly_portfolio_donut_fig(stress_res, dark=_ai_dark)
+                    if _fig_dn is not None:
+                        st.plotly_chart(_fig_dn, width="stretch", config={"displayModeBar": False})
+                with _pc2:
+                    _fig_st = _vh.plotly_stress_impact_fig(stress_res, dark=_ai_dark)
+                    if _fig_st is not None:
+                        st.plotly_chart(_fig_st, width="stretch", config={"displayModeBar": False})
+            except Exception:
+                pass
             st.caption(f"📌 模型限制說明：{st_20['model_limitation']}")
 
             if st.button("🤖 呼叫【投資組合風險管理師】進行再平衡與隱藏關聯審計", type="primary", use_container_width=True, key="btn_hub_port_ai"):
@@ -806,6 +820,14 @@ def render_ai_research_hub_mode(
             jc2.metric("交易勝率", f"{j_stats['win_rate_pct']}%")
             jc3.metric("賺賠比 (Payoff)", f"{j_stats['payoff_ratio']:.2f}")
             jc4.metric("違規交易損益", f"{int(j_stats['rule_break_pnl']):,} 元", f"違規 {j_stats['rule_break_count']} 筆")
+            try:
+                from desk_ui import visual_hub as _vh
+                _ai_dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+                _fig_jn = _vh.plotly_journal_pnl_fig(edited_journal, dark=_ai_dark)
+                if _fig_jn is not None:
+                    st.plotly_chart(_fig_jn, width="stretch", config={"displayModeBar": False})
+            except Exception:
+                pass
             st.caption(j_stats["sample_warning"])
 
             if st.button("🤖 呼叫【交易日誌分析師】找出重複錯誤與 3 條紀律規則", type="primary", use_container_width=True, key="btn_hub_journal_ai"):

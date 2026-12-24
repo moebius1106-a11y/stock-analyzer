@@ -1204,6 +1204,14 @@ def render_quant_enhancer_hub_mode() -> None:
             up_pct = dcf_out.get("upside_downside_pct") or 0.0
             m4.metric("折溢價空間", f"{up_pct:+.2f}%", "潛在低估" if up_pct > 10 else ("合理評價" if up_pct >= -10 else "溢價偏高"))
             st.markdown("##### 📐 WACC × 終端成長率 3×3 合理價敏感度矩陣")
+            try:
+                from desk_ui import visual_hub as _vh
+                _q_dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+                _fig_hm = _vh.plotly_dcf_heatmap_fig(dcf_out["sensitivity_rows"], dcf_out.get("current_price"), dark=_q_dark)
+                if _fig_hm is not None:
+                    st.plotly_chart(_fig_hm, width="stretch", config={"displayModeBar": False})
+            except Exception:
+                pass
             st.dataframe(pd.DataFrame(dcf_out["sensitivity_rows"]), use_container_width=True, hide_index=True)
             st.caption(f"📌 {dcf_out['note']}")
         else:
@@ -1267,6 +1275,15 @@ def render_quant_enhancer_hub_mode() -> None:
                     or kw in str(r.get("group", "")).upper()
                 ]
 
+            try:
+                from desk_ui import visual_hub as _vh
+                _q_dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+                _fig_dcf12 = _vh.plotly_dcf_upside_fig(rows_58, dark=_q_dark)
+                if _fig_dcf12 is not None:
+                    st.plotly_chart(_fig_dcf12, width="stretch", config={"displayModeBar": False})
+            except Exception:
+                pass
+
             disp_df = pd.DataFrame([
                 {
                     "代碼": r.get("code"),
@@ -1326,6 +1343,14 @@ def render_quant_enhancer_hub_mode() -> None:
             st.info("目前盤勢震盪下，暫無同時滿足「Stage 2 多頭 + 收縮比 <= 0.85 + 距高點 10% 內」之嚴格標的；請參考下方最接近收斂之觀察排序。")
 
         st.markdown("##### 🚀 2. CANSLIM 動能與成長全池排行榜（0～100 分）")
+        try:
+            from desk_ui import visual_hub as _vh
+            _q_dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+            _fig_can = _vh.plotly_canslim_top_fig(scan_out["canslim_top_leaders"], dark=_q_dark)
+            if _fig_can is not None:
+                st.plotly_chart(_fig_can, width="stretch", config={"displayModeBar": False})
+        except Exception:
+            pass
         can_df = pd.DataFrame([
             {
                 "排名": idx + 1,
@@ -1355,6 +1380,14 @@ def render_quant_enhancer_hub_mode() -> None:
         st.info(f"🧭 **當前全球跨資產宏觀體制**：**{macro_res['regime']}**\n\n💡 **策略應對指引**：{macro_res['playbook']}")
 
         ratios = macro_res["ratios_20d_chg_pct"]
+        try:
+            from desk_ui import visual_hub as _vh
+            _q_dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+            _fig_mr = _vh.plotly_macro_regime_ratios_fig(ratios, dark=_q_dark)
+            if _fig_mr is not None:
+                st.plotly_chart(_fig_mr, width="stretch", config={"displayModeBar": False})
+        except Exception:
+            pass
         mc1, mc2, mc3 = st.columns(3)
         mc1.metric("市場廣度 (RSP/SPY 20d)", f"{ratios['RSP_vs_SPY_市場廣度']:+.2f}%" if ratios["RSP_vs_SPY_市場廣度"] is not None else "--")
         mc2.metric("信用偏好 (HYG/LQD 20d)", f"{ratios['HYG_vs_LQD_信用風險偏好']:+.2f}%" if ratios["HYG_vs_LQD_信用風險偏好"] is not None else "--")
@@ -1368,35 +1401,26 @@ def render_quant_enhancer_hub_mode() -> None:
         st.write("---")
         st.markdown("#### 🌪️ 2. FinRL 市場亂流指數（Turbulence Index）")
         tc1, tc2 = st.columns(2)
+        _q_dark_t = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
         with tc1:
-            st.markdown("**🇹🇼 台股大盤亂流監控**")
-            if turb_tw.get("has_data"):
-                st.metric(
-                    f"{turb_tw['ticker']} 亂流分數",
-                    f"{turb_tw['turbulence_score']:.2f}",
-                    turb_tw["regime_label"],
-                )
-                st.caption(
-                    f"近 5 日年化波動率：**{turb_tw['annualized_vol_5d_pct']:.1f}%** ｜ "
-                    f"近 60 日基準波動率：**{turb_tw['annualized_vol_60d_pct']:.1f}%**"
-                )
-            else:
-                st.write(turb_tw.get("status", "★待核對"))
+            try:
+                from desk_ui import visual_hub as _vh
+                st.markdown(_vh.turbulence_gauge_html("🇹🇼 台股大盤亂流監控 (^TWII)", turb_tw, dark=_q_dark_t), unsafe_allow_html=True)
+            except Exception:
+                if turb_tw.get("has_data"):
+                    st.metric(f"{turb_tw['ticker']} 亂流分數", f"{turb_tw['turbulence_score']:.2f}", turb_tw["regime_label"])
+                else:
+                    st.write(turb_tw.get("status", "★待核對"))
 
         with tc2:
-            st.markdown("**🇺🇸 美股標普 (SPY) 亂流監控**")
-            if turb_us.get("has_data"):
-                st.metric(
-                    "SPY 亂流分數",
-                    f"{turb_us['turbulence_score']:.2f}",
-                    turb_us["regime_label"],
-                )
-                st.caption(
-                    f"近 5 日年化波動率：**{turb_us['annualized_vol_5d_pct']:.1f}%** ｜ "
-                    f"近 60 日基準波動率：**{turb_us['annualized_vol_60d_pct']:.1f}%**"
-                )
-            else:
-                st.write(turb_us.get("status", "★待核對"))
+            try:
+                from desk_ui import visual_hub as _vh
+                st.markdown(_vh.turbulence_gauge_html("🇺🇸 美股標普亂流監控 (SPY)", turb_us, dark=_q_dark_t), unsafe_allow_html=True)
+            except Exception:
+                if turb_us.get("has_data"):
+                    st.metric("SPY 亂流分數", f"{turb_us['turbulence_score']:.2f}", turb_us["regime_label"])
+                else:
+                    st.write(turb_us.get("status", "★待核對"))
 
     # --------------------------------------------------------------------------
     # Tab 4: 回撤熔斷閘門 (Circuit Breaker) & ATR 防插針緩衝 / 部位計算
@@ -1418,6 +1442,12 @@ def render_quant_enhancer_hub_mode() -> None:
             "monthly_pnl_pct": in_monthly,
             "consecutive_losses": in_losses,
         })
+        try:
+            from desk_ui import visual_hub as _vh
+            _q_dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+            st.markdown(_vh.circuit_breaker_bars_html(in_daily, in_weekly, in_monthly, dark=_q_dark), unsafe_allow_html=True)
+        except Exception:
+            pass
 
         btn_cb1, btn_cb2 = st.columns(2)
         if btn_cb1.button("💾 儲存並套用目前風控狀態", type="primary", use_container_width=True, key="btn_save_cb"):
@@ -1461,6 +1491,14 @@ def render_quant_enhancer_hub_mode() -> None:
                     "建議防插針警示下緣": r_a["suggested_alert_floor"],
                 })
         if atr_rows:
+            try:
+                from desk_ui import visual_hub as _vh
+                _q_dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+                _fig_atr = _vh.plotly_atr_buffer_fig(atr_rows, dark=_q_dark)
+                if _fig_atr is not None:
+                    st.plotly_chart(_fig_atr, width="stretch", config={"displayModeBar": False})
+            except Exception:
+                pass
             st.dataframe(pd.DataFrame(atr_rows), use_container_width=True, hide_index=True)
 
         with st.expander("🧮 【選用工具】Fixed Fractional 單筆固定風險股數／零股試算器", expanded=False):
@@ -1512,6 +1550,15 @@ def render_quant_enhancer_hub_mode() -> None:
                 k1.metric("總交易次數", f"{bt_lab['trade_count']} 筆", "⚠️ 樣本偏少 (<30筆)" if bt_lab["trade_count"] < 30 else "✅ 樣本充足")
                 k2.metric("完整波段勝率", f"{bt_lab['win_rate_pct']:.1f}%", f"Wilson 95% CI [{ci_l:.1f}%, {ci_h:.1f}%]")
                 k3.metric("全期間 Calmar / Sortino", f"{bt_lab['full_period']['calmar']:.2f}", f"Sortino {bt_lab['full_period']['sortino']:.2f}")
+
+                try:
+                    from desk_ui import visual_hub as _vh
+                    _q_dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+                    _fig_bt = _vh.plotly_is_oos_backtest_fig(bt_lab, dark=_q_dark)
+                    if _fig_bt is not None:
+                        st.plotly_chart(_fig_bt, width="stretch", config={"displayModeBar": False})
+                except Exception:
+                    pass
 
                 comp_df = pd.DataFrame([
                     {

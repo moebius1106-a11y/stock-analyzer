@@ -895,6 +895,20 @@ def render_twse_market_screener_mode(
         }
         for r in matched
     ])
+    try:
+        from desk_ui import visual_hub as _vh
+        _scr_dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+        _sc1, _sc2 = st.columns([1.25, 1.0])
+        with _sc1:
+            _fig_q = _vh.plotly_screener_quadrant_fig(df, dark=_scr_dark)
+            if _fig_q is not None:
+                st.plotly_chart(_fig_q, width="stretch", config={"displayModeBar": False})
+        with _sc2:
+            _fig_f = _vh.plotly_screener_foreign_top_fig(df, dark=_scr_dark)
+            if _fig_f is not None:
+                st.plotly_chart(_fig_f, width="stretch", config={"displayModeBar": False})
+    except Exception:
+        pass
     st.dataframe(df, hide_index=True, use_container_width=True)
 
     d1, d2 = st.columns([2, 1])

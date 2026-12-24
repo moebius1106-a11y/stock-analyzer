@@ -664,6 +664,14 @@ def render_sim_monitor_panel_mode() -> None:
                 )
             else:
                 st.caption("尚無已平倉局數，勝率 ★待核對。")
+            try:
+                from desk_ui import visual_hub as _vh
+                _sm_dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+                _fig_eq = _vh.plotly_sim_equity_fig(df_rounds, pnl_col, dark=_sm_dark)
+                if _fig_eq is not None:
+                    st.plotly_chart(_fig_eq, width="stretch", config={"displayModeBar": False})
+            except Exception:
+                pass
 
         st.dataframe(df_rounds.tail(20), use_container_width=True, hide_index=True)
         st.download_button(

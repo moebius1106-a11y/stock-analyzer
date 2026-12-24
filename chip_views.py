@@ -309,7 +309,16 @@ def broker_panel(code):
             .nlargest(30, "成交股數")
             .sort_values("成交價")
         )
-        st.bar_chart(frame.set_index("成交價")["成交股數"], color="#168883")
+        try:
+            from desk_ui import visual_hub as _vh
+            _cv_dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+            _fig_vp = _vh.plotly_volume_profile_fig(frame, dark=_cv_dark)
+            if _fig_vp is not None:
+                st.plotly_chart(_fig_vp, width="stretch", config={"displayModeBar": False})
+            else:
+                st.bar_chart(frame.set_index("成交價")["成交股數"], color="#168883")
+        except Exception:
+            st.bar_chart(frame.set_index("成交價")["成交股數"], color="#168883")
         table(rep["distribution"], f"prices_{code}_{days}d.csv")
     elif rep["balanced"]:
         st.info(

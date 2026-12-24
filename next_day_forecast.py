@@ -621,11 +621,19 @@ def next_day_forecast_fragment(us_data: list[dict] | None = None, tw_base_index:
         unsafe_allow_html=True,
     )
 
-    # 視覺化機率條與特徵拆解
+    # 視覺化機率條與常態鐘形機率分布圖
     st.progress(
         max(0.0, min(1.0, p_up)),
         text=f"📈 收漲 {p_up*100:.1f}% ｜ 📉 下跌 {p_down*100:.1f}%（90%：{ci90[0]*100:+.2f}%～{ci90[1]*100:+.2f}%）",
     )
+    try:
+        from desk_ui import visual_hub as _vh
+        _nd_dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
+        _fig_bell = _vh.plotly_next_day_bell_fig(mu, sigma, ci68, dark=_nd_dark)
+        if _fig_bell is not None:
+            st.plotly_chart(_fig_bell, width="stretch", config={"displayModeBar": False})
+    except Exception:
+        pass
 
     meta = bundle.get("metadata", {})
     next_sec = 600 - int(time.time() % 600)

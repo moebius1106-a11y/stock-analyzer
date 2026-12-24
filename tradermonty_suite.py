@@ -472,17 +472,17 @@ def render_tradermonty_suite_hub_mode() -> None:
 
     # ==================== Tab 1: Exposure Coach + Top Risk + Discipline Gate ====================
     with tabs[0]:
+        _tm_dark = "深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
         with st.spinner("正在計算台美股出貨日、跟進日與市場做頭風險分數..."):
             exp = compute_exposure_and_top_risk()
 
+        try:
+            from desk_ui import visual_hub as _vh
+            st.markdown(_vh.top_risk_gauge_html(exp, dark=_tm_dark), unsafe_allow_html=True)
+        except Exception:
+            pass
         st.markdown(
             f"""
-            <div class="tm-box">
-                <b>🚦 曝險總教練定調：{exp['light']} — {exp['posture']}</b><br>
-                • <b>建議防禦現金水位</b>：{exp['cash_band']}（已扣 T+2 交割款）<br>
-                • <b>台股跟進日狀態（FTD）</b>：{exp['tw_ftd']}<br>
-                <span style="font-size:0.75rem; opacity:0.75;">更新：{exp['updated_at']} ｜ 風險分數為啟發式指標，非事件發生機率</span>
-            </div>
             <div class="tm-grid">
                 <div class="tm-card">
                     <div class="tm-title">啟發式做頭風險分</div>
@@ -518,11 +518,17 @@ def render_tradermonty_suite_hub_mode() -> None:
         g5 = st.checkbox("5. 保留防禦現金已達標（常態 25%～40%，紅燈 35%～40%）", value=True, key="tm_g5")
         g6 = st.checkbox("6. 已先寫好「論點推翻條件」與主防守價", value=False, key="tm_g6")
 
-        passed = all([g1, g2, g3, g4, g5, g6])
+        _gates = [g1, g2, g3, g4, g5, g6]
+        try:
+            from desk_ui import visual_hub as _vh
+            st.markdown(_vh.discipline_progress_html(sum(1 for g in _gates if g), 6, dark=_tm_dark), unsafe_allow_html=True)
+        except Exception:
+            pass
+        passed = all(_gates)
         if passed:
             st.success("✅ **通過 6 項紀律閘門**（僅供量化研究檢核，請依單筆零股規格理性執行）。")
         else:
-            _miss = "、".join(f"第 {i} 項" for i, g in enumerate([g1, g2, g3, g4, g5, g6], 1) if not g)
+            _miss = "、".join(f"第 {i} 項" for i, g in enumerate(_gates, 1) if not g)
             st.error(f"🚫 **紀律閘門攔截**：{_miss}尚未勾選確認，建議先暫緩操作、保持觀望與現金防禦！")
 
     # ==================== Tab 2: Exit Manager ====================
@@ -587,6 +593,18 @@ def render_tradermonty_suite_hub_mode() -> None:
                         <div class="tm-sub">20MA {plan['ma20']:,.1f} / 60MA {plan['ma60']:,.1f}</div>
                     </div>
                 </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            try:
+                from desk_ui import visual_hub as _vh
+                _fig_ex = _vh.plotly_exit_ladder_fig(plan, dark=_tm_dark)
+                if _fig_ex is not None:
+                    st.plotly_chart(_fig_ex, width="stretch", config={"displayModeBar": False})
+            except Exception:
+                pass
+            st.markdown(
+                f"""
                 <div class="tm-box tm-box-green">
                     <b>📋 現股波段三階分批保護參考（純分析・非投資建議）</b><br>
                     • <b>第 1 階（高檔獲利保護）</b>：乖離過大或爆量留長上影線時，可評估先減碼部分鎖定現金。<br>
@@ -631,6 +649,13 @@ def render_tradermonty_suite_hub_mode() -> None:
                 """,
                 unsafe_allow_html=True,
             )
+            try:
+                from desk_ui import visual_hub as _vh
+                _fig_vol = _vh.plotly_vol_compare_fig(v20, v60, float(target_vol), dark=_tm_dark)
+                if _fig_vol is not None:
+                    st.plotly_chart(_fig_vol, width="stretch", config={"displayModeBar": False})
+            except Exception:
+                pass
             st.info("💡 **波動率控管原理**：波動率愈高（例如 2x 槓桿 ETF 或高波動妖股），單一標的權重上限應自動等比例縮小，才能避免單一標的重創整體防禦水位。")
 
     # ==================== Tab 4: VCP 5m Intraday Entry Check ====================
@@ -677,5 +702,12 @@ def render_tradermonty_suite_hub_mode() -> None:
         st.caption("動盪盤勢中篩選具殖利率護城河與低波動之現股／原型 ETF 防禦標的（0～100 分，表格可左右滑動）")
         with st.spinner("正在平行掃描高息防禦股殖利率、月線與波動度..."):
             div_df = compute_dividend_defense_ranking()
+        try:
+            from desk_ui import visual_hub as _vh
+            _fig_div = _vh.plotly_dividend_rank_fig(div_df, dark=_tm_dark)
+            if _fig_div is not None:
+                st.plotly_chart(_fig_div, width="stretch", config={"displayModeBar": False})
+        except Exception:
+            pass
         st.dataframe(div_df, use_container_width=True, hide_index=True)
         st.caption("📌 註：殖利率係依 Yahoo Finance 最新公開配息推算，實際配息金額仍以公司／投信公告為準；本排行純粹量化研究參考，非投資建議。")

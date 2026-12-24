@@ -1294,8 +1294,17 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
            else f"- **公式判斷**：{dec['badge']}，公式部位為標準部位的 `{dec['suggested_pos_pct']}%`（未通過回測，不建議照著進出）。")
     )
 
-    # 十大技術指標摘要
+    # 十大技術指標摘要（視覺儀表 ＋ 動態分數條 ＋ 明細表）
     st.markdown("#### 📊 十大技術指標摘要")
+    try:
+        from desk_ui import visual_hub as _vh
+        st.markdown(
+            _vh.indicator_score_panel_html(dec["final_score"], tech_score, ind, paused=paused, dark=dark),
+            unsafe_allow_html=True,
+        )
+        st.markdown(_vh.indicators_bar_html(ind, xs.NAMES, dark=dark), unsafe_allow_html=True)
+    except Exception:
+        pass
     if pd is not None:
         group = {k: name for name, _, keys in xs.CATEGORIES for k in keys}
         st.dataframe(pd.DataFrame([{
@@ -1326,22 +1335,32 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
         return
 
     timing = enrich_timing_with_public_data(dict(xs.entry_exit(series), otc=str(sym_used).endswith(".TWO")), code)
-    # 進出場時機建議
+    # 進出場時機建議（視覺膠囊卡）
     st.markdown("#### 🎯 進出場時機建議（價量技術面）")
     st.caption(timing["summary"])
     st.caption("除「跌破關鍵均線」外，價量規則的門檻外部站沒有公開，本頁依實際觸發案例推估，偶爾可能與外部站不同；"
                "法人買賣超以證交所最新日報為準，外部站可能慢一天。")
-    ec1, ec2 = st.columns(2)
-    with ec1:
-        st.markdown("**進場時機（4 項規則）**")
-        for r in timing["entry"]:
-            st.markdown(f"{':red[▲]' if r['triggered'] else '⚪'} **{r['name']}**{'（已觸發）' if r['triggered'] else ''} — {r['note']}")
-    with ec2:
-        st.markdown("**出場時機（3 項規則）**")
-        for r in timing["exit"]:
-            st.markdown(f"{':green[▼]' if r['triggered'] else '⚪'} **{r['name']}**{'（已觸發）' if r['triggered'] else ''} — {r['note']}")
+    try:
+        from desk_ui import visual_hub as _vh
+        ec1, ec2 = st.columns(2)
+        with ec1:
+            st.markdown("**進場時機（4 項規則）**")
+            st.markdown(_vh.rule_cards_html(timing["entry"], kind="entry", dark=dark), unsafe_allow_html=True)
+        with ec2:
+            st.markdown("**出場時機（3 項規則）**")
+            st.markdown(_vh.rule_cards_html(timing["exit"], kind="exit", dark=dark), unsafe_allow_html=True)
+    except Exception:
+        ec1, ec2 = st.columns(2)
+        with ec1:
+            st.markdown("**進場時機（4 項規則）**")
+            for r in timing["entry"]:
+                st.markdown(f"{':red[▲]' if r['triggered'] else '⚪'} **{r['name']}**{'（已觸發）' if r['triggered'] else ''} — {r['note']}")
+        with ec2:
+            st.markdown("**出場時機（3 項規則）**")
+            for r in timing["exit"]:
+                st.markdown(f"{':green[▼]' if r['triggered'] else '⚪'} **{r['name']}**{'（已觸發）' if r['triggered'] else ''} — {r['note']}")
 
-    # 風險管理停損停利試算
+    # 風險管理停損停利試算（附視覺價位對照尺）
     st.markdown("#### 🛡️ 風險管理建議（停損停利試算）")
     st.caption("以下是本模組的停損停利試算線（固定 8%、2×ATR），用來比較不同停損方法；"
                "實際停損以「即時 › 個股」與「台股診斷」最上方主結論的主防守價為準（全站同一個數字）。")
@@ -1357,8 +1376,13 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
     rc[3].metric("移動停損規則", "高點回落 10%")
     rc[4].metric("建議部位金額", "暫停（★待核對）" if stale else f"約 {rp['suggested_amount']:,} 元",
                       delta=None if stale else "公式值・未通過回測", delta_color="off", delta_arrow="off")
+    try:
+        from desk_ui import visual_hub as _vh
+        st.markdown(_vh.risk_ruler_html(close_now, rp["fixed_stop_8"], rp.get("atr_stop_2x"), rp["fixed_tp_16"], dark=dark), unsafe_allow_html=True)
+    except Exception:
+        pass
 
-    # 葛蘭碧八大法則（3 分頁）
+    # 葛蘭碧八大法則（3 分頁・動態規則視覺卡）
     st.markdown("#### 📐 葛蘭碧八大法則（月線／季線／年線）")
     gt1, gt2, gt3 = st.tabs(["月線（20日均線 ±8%）", "季線（60日均線 ±12%）", "年線（200日均線 ±20%）"])
     for tab, (mk, bp) in zip((gt1, gt2, gt3), (("sma20", 8.0), ("sma60", 12.0), ("sma200", 20.0))):
@@ -1376,15 +1400,32 @@ def render_stock_analysis_v117_mode(stock_names: dict[str, str] | None = None) -
             st.caption(f"收盤 {close_now:,.2f}、均線 {g['ma']:,.2f}（乖離 {g['bias']:+.2f}%），均線近 5 日"
                        f"{'上升' if g['slope'] > 0 else '下降' if g['slope'] < 0 else '持平'}，"
                        + (f"量為 20 日均量 {g['vol_ratio']:.2f} 倍" if g["vol_ratio"] is not None else "量能 ★待核對"))
-            gb1, gb2 = st.columns(2)
-            for col, title, mark, ks in ((gb1, "買進訊號（規則 1–4）", ":red[▲]", range(1, 5)), (gb2, "賣出訊號（規則 5–8）", ":green[▼]", range(5, 9))):
-                with col:
-                    st.markdown(f"**{title}**")
-                    for k in ks:
-                        name = f"規則{k}｜{xs.RULES[k]}"
-                        badge = " :blue-badge[量能確認]" if k in g["volume_ok"] else ""
-                        st.markdown(f"{mark} **{name}**（已觸發）{badge}" if k in hits else f"⚪ {name}")
-                        st.caption(g["notes"][k])
+            try:
+                from desk_ui import visual_hub as _vh
+                gb1, gb2 = st.columns(2)
+                for col, title, kind_k, ks in ((gb1, "買進訊號（規則 1–4）", "entry", range(1, 5)), (gb2, "賣出訊號（規則 5–8）", "exit", range(5, 9))):
+                    with col:
+                        st.markdown(f"**{title}**")
+                        card_items = [
+                            {
+                                "name": f"規則{k}｜{xs.RULES[k]}",
+                                "triggered": k in hits,
+                                "badge": "量能確認" if k in g["volume_ok"] else "",
+                                "note": g["notes"][k],
+                            }
+                            for k in ks
+                        ]
+                        st.markdown(_vh.rule_cards_html(card_items, kind=kind_k, dark=dark), unsafe_allow_html=True)
+            except Exception:
+                gb1, gb2 = st.columns(2)
+                for col, title, mark, ks in ((gb1, "買進訊號（規則 1–4）", ":red[▲]", range(1, 5)), (gb2, "賣出訊號（規則 5–8）", ":green[▼]", range(5, 9))):
+                    with col:
+                        st.markdown(f"**{title}**")
+                        for k in ks:
+                            name = f"規則{k}｜{xs.RULES[k]}"
+                            badge = " :blue-badge[量能確認]" if k in g["volume_ok"] else ""
+                            st.markdown(f"{mark} **{name}**（已觸發）{badge}" if k in hits else f"⚪ {name}")
+                            st.caption(g["notes"][k])
             st.caption(f"「量能確認」：規則 1、5 需量達 20 日均量 {xs.VOLUME_UP} 倍；規則 2、6 需低於 {xs.VOLUME_DOWN} 倍。外部站沒有公開門檻，此為本站推估，不影響是否觸發。")
 
     # K 線與技術圖表
