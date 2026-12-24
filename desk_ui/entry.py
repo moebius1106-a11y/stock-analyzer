@@ -15,7 +15,7 @@ from html import escape
 import numpy as np
 import pandas as pd
 
-REFRESH_REVISION = "11120-r136"
+REFRESH_REVISION = "11120-r137"
 
 OK, WARN, BAD, INFO, NA = "ok", "warn", "bad", "info", "na"
 
@@ -317,7 +317,7 @@ STATE_WORD = {OK: "符合", WARN: "留意", BAD: "不符合", INFO: "參考", NA
 
 def _pal(dark):
     if dark:
-        return {"ink": "#F0F3F6", "sub": "#9AA5B4", "mut": "#6C7888", "rule": "#252F3D", "card": "#151B23",
+        return {"ink": "#F0F3F6", "sub": "#9AA5B4", "mut": "#8E99A8", "rule": "#252F3D", "card": "#151B23",
                     "up": "#F26B7E", "dn": "#36C999", "warn": "#E8A849", "acc": "#56B4C6"}
     return {"ink": "#14171A", "sub": "#525A65", "mut": "#57606A", "rule": "#E2E5E9", "card": "#FFFFFF",
                 "up": "#C8233F", "dn": "#037D58", "warn": "#A15C07", "acc": "#0F5C6E"}

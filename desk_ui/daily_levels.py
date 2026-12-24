@@ -23,7 +23,7 @@ import math
 from datetime import date, datetime, time, timedelta
 from html import escape
 
-REFRESH_REVISION = "11120-r136"
+REFRESH_REVISION = "11120-r137"
 
 import numpy as np
 import pandas as pd
@@ -512,7 +512,7 @@ def html(res: dict, *, dark: bool = False, main_stop: float | None = None) -> st
     """個股頁／診斷頁的「每日目標價與回檔數據」卡片。紅色＝上檔、綠色＝下檔（台股慣例）。"""
     if not res:
         return '<div style="padding:8px 12px;border:1px dashed #8FA3BA;border-radius:8px">每日目標價與回檔數據：★待核對（日線不足）</div>'
-    up, dn, mute = ("#FF7C83", "#42DCA0", "#8FA3BA") if dark else ("#C8233F", "#037D58", "#5F7590")
+    up, dn, mute = ("#FF7C83", "#42DCA0", "#8FA3BA") if dark else ("#C8233F", "#037D58", "#56697F")
     lv, r = res["levels"], res["rates"]
     d = res.get("day")
     past = ""

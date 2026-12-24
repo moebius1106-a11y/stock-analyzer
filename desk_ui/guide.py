@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from html import escape
 
-REFRESH_REVISION = "11120-r136"
+REFRESH_REVISION = "11120-r137"
 
 # 每一步：標題、何時看、新手看什麼、怎麼讀、老手加看、在哪裡、前往的頁面
 STEPS = [
@@ -83,7 +83,7 @@ MODE_STEP = {
 
 def _pal(dark):
     if dark:
-        return {"ink": "#EEF6FF", "sub": "#9AA5B4", "mut": "#6C7888", "rule": "#252F3D", "card": "#151B23",
+        return {"ink": "#EEF6FF", "sub": "#9AA5B4", "mut": "#8E99A8", "rule": "#252F3D", "card": "#151B23",
                     "acc": "#56B4C6", "acc_soft": "rgba(86,180,198,.14)", "up": "#F26B7E", "dn": "#36C999",
                     "warn": "#E8A849", "ghost": "rgba(154,165,180,.20)"}
     return {"ink": "#10233D", "sub": "#525A65", "mut": "#57606A", "rule": "#E2E5E9", "card": "#FFFFFF",
@@ -124,7 +124,7 @@ def stepper_html(mode, *, novice=True, dark=False):
         "font-variant-numeric:tabular-nums}"
         f".sop-bar li.sp-done i{{border-color:{p['acc']};color:{p['acc']}}}"
         f".sop-bar li.sp-now{{color:{p['ink']};font-weight:700}}"
-        f".sop-bar li.sp-now i{{background:{p['acc']};border-color:{p['acc']};color:#fff;"
+        f".sop-bar li.sp-now i{{background:{p['acc']};border-color:{p['acc']};color:{'#0E1217' if dark else '#fff'};"
         f"box-shadow:0 0 0 4px {p['acc_soft']}}}"
         f".sop-tip,.sop-bar .sp-tip{{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;margin-top:6px;"
         f"padding:8px 12px;border-radius:10px;background:{p['acc_soft']};font-size:.86rem;line-height:1.5}}"

@@ -1,0 +1,52 @@
+/* R13.4：兩個深色主題共用的色票。接在 tokens.css 之後載入，只改變數；卡片與展開區塊跟著變深。 */
+:root {
+  --qt-bg: #0E1217;
+  --qt-surface: #151B23;
+  --qt-subtle: #1B232E;
+  --qt-hover: #222C39;
+  --qt-ink: #F0F3F6;
+  --qt-ink-2: #9AA5B4;
+  --qt-ink-3: #8E99A8;
+  --qt-line: #252F3D;
+  --qt-line-strong: #3A4657;
+  --qt-accent: #56B4C6;
+  --qt-accent-soft: #15303A;
+  --qt-accent-ink: #8CD6E4;
+  --qt-up: #F26B7E;
+  --qt-up-soft: #33202A;
+  --qt-dn: #36C999;
+  --qt-dn-soft: #15302C;
+  --qt-warn: #E8A849;
+  --qt-warn-soft: #30291F;
+}
+
+/* 視窗、彈出說明與下拉選單掛在頁面外層，Streamlit 預設是白底，要另外指定 */
+[data-testid="stDialog"] [role="dialog"],
+[data-testid="stPopoverBody"],
+[data-testid="stPopoverButton"],
+[data-baseweb="popover"] ul,
+[role="listbox"] {
+  background: var(--qt-surface);
+  color: var(--qt-ink);
+  border-color: var(--qt-line);
+}
+[data-testid="stDialog"] [role="dialog"] button[aria-label="Close"],
+[data-baseweb="popover"] [role="option"],
+[role="listbox"] [role="option"] { color: var(--qt-ink); }
+[data-baseweb="popover"] [role="option"][aria-selected="true"],
+[data-baseweb="popover"] [role="option"]:hover,
+[role="listbox"] [role="option"][aria-selected="true"],
+[role="listbox"] [role="option"]:hover { background: var(--qt-hover); }
+
+/* 已展開的標題列、行內程式碼、下拉選單與多行輸入框 */
+[data-testid="stExpander"] details summary,
+[data-testid="stExpander"] details[open] > summary { background: var(--qt-surface); color: var(--qt-ink); }
+[data-testid="stExpander"] details summary:hover { background: var(--qt-hover); }
+[data-testid="stMarkdownContainer"] :not(pre) > code { background: var(--qt-subtle); color: var(--qt-accent-ink); }
+[data-testid="stSelectbox"] input,
+[data-testid="stTextArea"] textarea { background: var(--qt-subtle); color: var(--qt-ink); -webkit-text-fill-color: var(--qt-ink); caret-color: var(--qt-accent); }
+[data-testid="stSelectbox"] div:has(> input),
+[data-testid="stSelectbox"] div:has(> input) button,
+[data-testid="stTextAreaRootElement"] { background: var(--qt-subtle); color: var(--qt-ink); border-color: var(--qt-line-strong); }
+[data-testid="stCaptionContainer"] code { background: var(--qt-subtle); color: var(--qt-accent-ink); }
+[data-testid="stNumberInput"] button { color: var(--qt-ink-2); }

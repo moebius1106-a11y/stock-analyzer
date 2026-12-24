@@ -40,7 +40,7 @@ def _align_release():
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
                      "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r136":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r137":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -3998,7 +3998,7 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
                     f"<span style='position:relative; z-index:2; margin-right:8px; opacity:0.78;'>{bv_str}張</span>"
                     f"<b style='position:relative; z-index:2; color:#e53935; font-size:0.96rem;'>{bp_str}</b>"
                     f"</div>"
-                    f"<div style='width:36px; text-align:center; font-size:0.75rem; color:#888; font-weight:700;'>{i+1}</div>"
+                    f"<div style='width:36px; text-align:center; font-size:0.75rem; color:var(--qt-ink-2); font-weight:700;'>{i+1}</div>"
                     f"<div style='flex:1; display:flex; align-items:center; justify-content:flex-start; position:relative; background:rgba(67,160,71,0.06); border-radius:0 4px 4px 0; height:100%; padding-left:8px; overflow:hidden;'>"
                     f"<div style='position:absolute; left:0; top:0; bottom:0; width:{a_bar_pct:.1f}%; background:rgba(67,160,71,0.22); z-index:1;'></div>"
                     f"<b style='position:relative; z-index:2; color:#43a047; font-size:0.96rem;'>{ap_str}</b>"
@@ -4046,23 +4046,23 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
                 st.markdown(f"""
                 <div style="background: rgba(128, 128, 128, 0.05); border: 1px solid rgba(128, 128, 128, 0.2); border-radius: 10px; padding: 0.6rem 0.8rem; margin-bottom: 0.6rem; font-size: 0.92rem;">
                     <div style="display:flex; justify-content:space-between; align-items:center; padding: 0.25rem 0; border-bottom: 1px dashed rgba(128,128,128,0.2);">
-                        <span>🚨 <b>最高阻力 (AH)</b> <span style="font-size:0.78rem; color:#888;">極限超買警戒</span></span>
+                        <span>🚨 <b>最高阻力 (AH)</b> <span style="font-size:0.78rem; color:var(--qt-ink-2);">極限超買警戒</span></span>
                         <b class="tw-up" style="font-size:1.05rem;">{cdp_info['AH']:,.2f}</b>
                     </div>
                     <div style="display:flex; justify-content:space-between; align-items:center; padding: 0.25rem 0; border-bottom: 1px dashed rgba(128,128,128,0.2);">
-                        <span>🎯 <b>次高阻力 (NH)</b> <span style="font-size:0.78rem; color:#888;">第一停利目標</span></span>
+                        <span>🎯 <b>次高阻力 (NH)</b> <span style="font-size:0.78rem; color:var(--qt-ink-2);">第一停利目標</span></span>
                         <b class="tw-up" style="font-size:1.05rem;">{cdp_info['NH']:,.2f}</b>
                     </div>
                     <div style="display:flex; justify-content:space-between; align-items:center; padding: 0.35rem 0; background: rgba(26,115,232,0.08); border-radius: 6px; margin: 0.2rem 0; padding-left: 0.4rem; padding-right: 0.4rem;">
-                        <span>⚖️ <b>多空平衡 (CDP)</b> <span style="font-size:0.78rem; color:#1a73e8;">強弱分水嶺軸心</span></span>
-                        <b style="font-size:1.15rem; color:#1a73e8;">{cdp_info['CDP']:,.2f}</b>
+                        <span>⚖️ <b>多空平衡 (CDP)</b> <span style="font-size:0.78rem; color:var(--qt-accent);">強弱分水嶺軸心</span></span>
+                        <b style="font-size:1.15rem; color:var(--qt-accent);">{cdp_info['CDP']:,.2f}</b>
                     </div>
                     <div style="display:flex; justify-content:space-between; align-items:center; padding: 0.25rem 0; border-bottom: 1px dashed rgba(128,128,128,0.2);">
-                        <span>🛡️ <b>次低支撐 (NL)</b> <span style="font-size:0.78rem; color:#888;">短線拉回承接</span></span>
+                        <span>🛡️ <b>次低支撐 (NL)</b> <span style="font-size:0.78rem; color:var(--qt-ink-2);">短線拉回承接</span></span>
                         <b class="tw-down" style="font-size:1.05rem;">{cdp_info['NL']:,.2f}</b>
                     </div>
                     <div style="display:flex; justify-content:space-between; align-items:center; padding: 0.25rem 0;">
-                        <span>❄️ <b>最低支撐 (AL)</b> <span style="font-size:0.78rem; color:#888;">超跌極限防守</span></span>
+                        <span>❄️ <b>最低支撐 (AL)</b> <span style="font-size:0.78rem; color:var(--qt-ink-2);">超跌極限防守</span></span>
                         <b class="tw-down" style="font-size:1.05rem;">{cdp_info['AL']:,.2f}</b>
                     </div>
                 </div>
@@ -5049,7 +5049,7 @@ with st.expander("全球市場　美股夜盤與次日預測", expanded=False, k
             f"""
             <div class="macro-alert-card">
                 <div style="margin-bottom:0.28rem;">
-                    <b style="color:#FF4D4F; font-size:0.95rem;">{_brief_title_safe}</b>
+                    <b style="color:var(--qt-up); font-size:0.95rem;">{_brief_title_safe}</b>
                 </div>
                 <div style="font-size:0.86rem; opacity:0.95;">{_brief_html_body}</div>
                 <div style="font-size:0.74rem; opacity:0.72; margin-top:0.35rem; text-align:right;">

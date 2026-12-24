@@ -110,7 +110,7 @@ def inject_mobile_v11_css() -> None:
             "sub_border": "#252F3D",
             "txt_pri": "#F0F3F6",
             "txt_sec": "#CBD5E1",
-            "txt_mut": "#6C7888",
+            "txt_mut": "#8E99A8",
             "track_bg": "#252F3D",
             "accent": "#56B4C6",
             "accent_soft": "rgba(86, 180, 198, 0.14)",
@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r136"
+REFRESH_REVISION = "11120-r137"
 
 
 def _refresh_ticks_if_due(
