@@ -18,7 +18,7 @@ import pandas as pd
 
 from desk_ui import classic, policy
 
-REFRESH_REVISION = "11120-r139"
+REFRESH_REVISION = "11120-r140"
 SCHEMA = 1
 TAIPEI = timezone(timedelta(hours=8))
 LIVE_START = "2026-12-25"      # 每日模擬帳戶的起算日；固定不動，之後只往前累積
@@ -104,6 +104,27 @@ def fill_latest(frames: dict, now: datetime, day_fn=official_day) -> tuple[dict,
     return out, sorted(filled)
 
 
+def continuous(df):
+    """上市櫃單日漲跌上限 10%。超過 11% 代表當時還在興櫃、剛掛牌，或減資分割沒還原；
+    只採用最後一次異常之後的日線，不修改價格。回傳（日線或 None, 異常日或 None）。"""
+    prev = df.Close.shift(1)
+    jump = ((df.Close / prev - 1).abs() > 0.11) | ((df.Open / prev - 1).abs() > 0.11)
+    if not jump.any():
+        return df, None
+    day = df.index[jump][-1]
+    rest = df[df.index >= day]
+    return (rest if len(rest) >= classic.MIN_BARS else None), day.date().isoformat()
+
+
+def top_winners(trades: list, names: dict) -> dict:
+    """最大 3 筆獲利占全部淨利的比重：太集中代表成績靠少數幾檔。"""
+    total = sum(t["pnl"] for t in trades)
+    best = sorted(trades, key=lambda t: -t["pnl"])[:3]
+    best = [t for t in best if t["pnl"] > 0]
+    return dict(share=_r(sum(t["pnl"] for t in best) / total * 100, 0) if total > 0 and best else None,
+                rows=[f'{t["code"]} {names[t["code"]][0]} {t["pct"] * 100:+.0f}%' for t in best])
+
+
 def closed_only(df, now: datetime):
     """盤中與收盤後一小時內，當天那根不算收盤資料。"""
     t = now.astimezone(TAIPEI)
@@ -184,6 +205,13 @@ def build(frames: dict, control: dict, now: datetime, wanted: list[tuple] | None
     wanted = wanted or universe()
     names = {c: (name, group, etf) for c, _, name, group, etf in wanted}
     frames = {c: g for c, f in frames.items() if c in names and f is not None and len(g := closed_only(f, now)) >= classic.MIN_BARS}
+    trimmed = {}
+    for c in list(frames):
+        frames[c], day = continuous(frames[c])
+        if day:
+            trimmed[c] = day
+        if frames[c] is None:
+            del frames[c]
     if len(frames) < max(1, len(wanted) * 0.6) or BENCH not in frames:
         raise RuntimeError(f"資料不足：{len(frames)}/{len(wanted)}，不發布結果")
     last = classic.calendar(frames)[-1]
@@ -205,7 +233,7 @@ def build(frames: dict, control: dict, now: datetime, wanted: list[tuple] | None
         for m, x in starts:
             q = r if m == 24 else classic.simulate(frames, key, start=x, meta=names)
             by_start.append(dict(start=classic.iso(x), ret=_r(classic.curve_stats(q["equity"], q["capital"])["ret"]), bench=_r(b_starts[m]),
-                                 trades=len(q["trades"]), stop=next((classic.iso(h["day"]) for h in q["halts"] if "緊急停止" in h["label"]), None)))
+                                 trades=len(q["trades"]), best=top_winners(q["trades"], names), stop=next((classic.iso(h["day"]) for h in q["halts"] if "緊急停止" in h["label"]), None)))
         now_eq = float(v["equity"].iloc[-1]) if len(v["equity"]) else v["capital"]
         strategies[key] = dict(
             name=info["name"], stats=_stats(s), segments=_segs(seg), trades={k: (_r(x) if isinstance(x, float) else x) for k, x in t.items()},
@@ -221,7 +249,8 @@ def build(frames: dict, control: dict, now: datetime, wanted: list[tuple] | None
         window=[classic.iso(start), classic.iso(last)], live_start=LIVE_START, capital=classic.CAPITAL,
         limits=classic.LIMITS, costs=dict(fee=classic.FEE, slip=classic.SLIP, tax=classic.TAX, tax_etf=classic.TAX_ETF),
         coverage=dict(wanted=len(wanted), used=len(frames), missing=[f"{c} {names[c][0]}" for c in names if c not in frames],
-                      behind=[f"{c} {names[c][0]}" for c in behind]),
+                      behind=[f"{c} {names[c][0]}" for c in behind],
+                      trimmed=[f"{c} {names[c][0]}（{day} 起）" for c, day in trimmed.items() if c in frames and day > classic.iso(start)]),
         control=dict(stopped=bool(control["events"]) and control["events"][-1]["action"] == "stop", events=control["events"][-10:],
                      broken=bool(control.get("broken"))),
         bench=dict(name="元大台灣50（0050）買進持有", stats=_stats(b_stat), segments=_segs(b_seg), curve=_curve(bench, 3)),

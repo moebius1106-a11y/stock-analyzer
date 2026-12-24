@@ -13,7 +13,7 @@ import streamlit as st
 
 from . import classic, policy
 
-REFRESH_REVISION = "11120-r139"
+REFRESH_REVISION = "11120-r140"
 BASE = "https://raw.githubusercontent.com/moebius1106-a11y/stock-analyzer/strategy-data/"
 ACTIONS = "https://github.com/moebius1106-a11y/stock-analyzer/actions/workflows/classic_strategies.yml"
 MAX_BYTES = 3_000_000
@@ -197,6 +197,11 @@ def _tab_backtest(d, dark):
         rows = [[s["name"]] + [f'{pct(x["ret"])}' + (f'（{x["stop"][2:]} 停）' if x["stop"] else "") for x in s["starts"]] for s in d["strategies"].values()]
         rows.append(["0050 買進持有"] + [pct(x["bench"]) for x in first])
         st.markdown(table(["策略"] + [f'{x["start"]} 起' for x in first], rows), unsafe_allow_html=True)
+        st.markdown("##### 獲利是不是只靠少數幾筆")
+        rows = [[s["name"], x["start"] + " 起", pct(x["ret"]), "—" if x["best"]["share"] is None else f'{x["best"]["share"]:.0f}%', "、".join(x["best"]["rows"]) or "—"]
+                for s in d["strategies"].values() for x in s["starts"][:2] if x.get("best")]
+        st.markdown(table(["策略", "起始日", "報酬", "最大 3 筆占淨利", "最大 3 筆"], rows), unsafe_allow_html=True)
+        st.caption("占比很高代表成績靠少數幾檔大漲；沒押中那幾檔，結果會完全不同。占比超過 100% 表示其餘交易合計是虧損。")
     k = names[st.selectbox("看哪個策略的最近 20 筆交易與熔斷紀錄", list(names), key="classic_trades")]
     s = d["strategies"][k]
     st.markdown(table(["股票", "進場日", "進場價", "出場日", "出場價", "淨報酬", "損益（元）", "原因", "持有天數"],
@@ -261,7 +266,8 @@ def _tab_rules(d):
     st.markdown("##### 這個回測的限制\n\n- **清單是現在挑的**：這批股票多半是近年表現好的，回測結果會偏樂觀。已下市股票不在內。\n"
                 "- 日線看不出盤中先碰到停損還是目標；同一天都碰到時，一律當成先停損。\n- 2 年只涵蓋一段行情，換一種市況結果可能不同。過去績效不代表未來。"
                 + (f"\n- 本次使用 {cov['used']}／{cov['wanted']} 檔。" + (f"{NA}（抓不到日線）：{'、'.join(cov['missing'])}。" if cov["missing"] else "")
-                   + (f"最新一天缺資料：{'、'.join(cov['behind'])}。" if cov["behind"] else "") if cov else ""))
+                   + (f"最新一天缺資料：{'、'.join(cov['behind'])}。" if cov["behind"] else "")
+                   + (f"\n- 單日變動超過 11% 視為價格不連續（興櫃時期、剛掛牌或未還原），只採用之後的日線：{'、'.join(cov['trimmed'])}。" if cov.get("trimmed") else "") if cov else ""))
 
 
 def render(dark: bool | None = None) -> None:

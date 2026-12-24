@@ -2,7 +2,7 @@ import math
 from datetime import datetime, timedelta, timezone
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
-REFRESH_REVISION = "11120-r139"
+REFRESH_REVISION = "11120-r140"
 VOLUME_CONFIRM_RATIO = 1.15  # 量比達此值才算量增
 
 

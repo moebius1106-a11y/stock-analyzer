@@ -308,3 +308,19 @@ def test_fill_latest_only_when_prices_connect():
     assert days == ["2026-12-24"] and out["a"].Close.iloc[-1] == 102 and len(out["a"]) == 81
     assert len(out["b"]) == len(out["c"]) == 80 and out["d"] is None
     assert len(f) == 80
+
+
+def test_price_breaks_are_cut_not_repaired():
+    f = C.prepare(bars(_flat(80) + _flat(70, 130.0)))
+    g, day = J.continuous(f)
+    assert day == f.index[80].date().isoformat() and len(g) == 70 and g.Close.iloc[0] == 130
+    assert J.continuous(C.prepare(bars(_flat(80) + _flat(20, 130.0))))[0] is None      # 剩太少就不用
+    ok = C.prepare(bars(_flat(80) + _flat(5, 110.0)))
+    assert J.continuous(ok) == (ok, None) or J.continuous(ok)[1] is None
+
+
+def test_top_winners():
+    t = [dict(code="a", pnl=p, pct=p / 100) for p in (90, 30, -20, 10, -10)]
+    b = J.top_winners(t, {"a": ("甲", "", False)})
+    assert b["share"] == 130 and b["rows"][0] == "a 甲 +90%"
+    assert J.top_winners([dict(code="a", pnl=-1, pct=-.1)], {"a": ("甲",)}) == dict(share=None, rows=[])
