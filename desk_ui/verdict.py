@@ -95,23 +95,26 @@ def banner_html(v, name, code, *, dark=False, stamp=""):
     px = v.get("price") or 0
     dist = f'距現價 {(v["stop"] / px - 1):.2%}' if v.get("stop") and px else "尚無低於現價防守依據"
     when = f"　·　{escape(stamp)}" if stamp else ""
+    from desk_ui.clarity import buffer_meter_html
+    buf_html = buffer_meter_html(px, v.get("stop"), dark=dark)
     return (
-        f'<section aria-label="主結論 {escape(str(code))}" style="background:{card};color:{ink};'
-        f'border:1px solid {line};border-left:4px solid {color};border-radius:12px;padding:14px 18px;'
+        f'<section class="cl-enter" aria-label="主結論 {escape(str(code))}" style="background:{card};color:{ink};'
+        f'border:1px solid {line};border-radius:14px;padding:16px 20px;'
         f'margin:4px 0 12px;box-shadow:0 1px 2px rgba(20,23,26,.04);'
-        f'display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between">'
+        f'display:flex;flex-wrap:wrap;gap:14px 22px;align-items:center;justify-content:space-between">'
         f'<div style="flex:1 1 320px;min-width:0">'
-        f'<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px;color:{sub};margin-bottom:4px">'
-        f'<span style="background:{badge_bg};color:{color};font-weight:700;padding:2px 8px;border-radius:4px">{escape(word)}</span>'
+        f'<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12.5px;color:{sub};margin-bottom:6px">'
+        f'<span style="background:{badge_bg};color:{color};font-weight:700;padding:3px 10px;border-radius:999px">{escape(word)}</span>'
         f'<span>主結論（全站以此為準）　{escape(str(name))} <b style="font-family:\'JetBrains Mono\',ui-monospace,monospace">{escape(str(code))}</b>{when}</span></div>'
-        f'<div style="font-size:18px;font-weight:700;letter-spacing:-.015em;color:{ink};line-height:1.35">{escape(v["title"])}</div>'
-        f'<div style="font-size:12.5px;color:{sub};margin-top:4px;line-height:1.55;max-width:66ch">{escape(v["reason"])}'
+        f'<div style="font-size:20px;font-weight:800;letter-spacing:-.015em;color:{ink};line-height:1.35">{escape(v["title"])}</div>'
+        f'<div style="font-size:13.5px;color:{sub};margin-top:5px;line-height:1.6;max-width:66ch">{escape(v["reason"])}'
         f' 其他區塊（波浪、費波、ATR 試算）的價位都是參考線，與這裡衝突時以這裡為準。條件檢核，不是買賣建議。</div></div>'
-        f'<div style="flex:0 0 auto;min-width:154px;padding:10px 14px;border-radius:8px;background:{tint};'
+        f'<div style="flex:0 0 auto;min-width:186px;padding:12px 16px;border-radius:11px;background:{tint};'
         f'border:1px solid {line};text-align:right">'
-        f'<div style="font-size:11.5px;color:{sub};font-weight:600">主防守價</div>'
-        f'<div style="font-size:24px;font-weight:700;line-height:1.2;margin-top:2px;color:{ink};'
+        f'<div style="font-size:12px;color:{sub};font-weight:700">主防守價（跌破才減碼）</div>'
+        f'<div style="font-size:26px;font-weight:800;line-height:1.2;margin-top:3px;color:{ink};'
         f'font-family:\'JetBrains Mono\',ui-monospace,monospace;font-variant-numeric:tabular-nums;letter-spacing:-.025em">{stop}</div>'
-        f'<div style="font-size:11.5px;color:{color};font-weight:600;margin-top:2px;'
-        f'font-family:\'JetBrains Mono\',ui-monospace,monospace;font-variant-numeric:tabular-nums">{dist}</div></div>'
+        f'<div style="font-size:12px;color:{color};font-weight:700;margin-top:2px;'
+        f'font-family:\'JetBrains Mono\',ui-monospace,monospace;font-variant-numeric:tabular-nums">{dist}</div>'
+        f'{buf_html}</div>'
         f'</section>')

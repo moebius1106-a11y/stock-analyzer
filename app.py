@@ -5002,6 +5002,15 @@ if _is_muse:
         st.radio("粒子特效", range(4), format_func=lambda i: _muse.FX_LEVELS[i], key="mqd_fx_select",
                  horizontal=True, on_change=lambda: st.session_state.update(_mqd_fx_user=True))
         st.caption("紅綠粒子只是背景氛圍，不代表行情；選擇存在這台瀏覽器，覺得干擾可關閉。")
+# ★ V2.0 易讀易懂白話好讀模式：一鍵切換＋4 大任務直達＋每頁 3 秒閱讀提示＋10 秒白話圖解詞典
+try:
+    from desk_ui import clarity as _clarity
+    _clarity.render_clarity_bar(
+        st.session_state.main_mode,
+        dark="深空曜石" in str(user_memory.get("ui_theme", "")),
+    )
+except Exception as _cl_exc:
+    logging.debug("clarity bar skipped: %s", _cl_exc)
 # R13.1：第一次來先選路徑；看過導覽的人只在有新功能時提醒一次
 _news_kind = _news.should_open(_mqd_stored, already=bool(st.session_state.get("_mqd_welcomed")))
 if _news_kind:

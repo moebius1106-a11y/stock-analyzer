@@ -1,0 +1,177 @@
+/* ============================================================================
+   Quiet Precision v2.0 — Plain-Language Clarity & Animated Micro-Visuals
+   Strictly GPU-composited (transform/opacity) & prefers-reduced-motion guarded.
+   Zero border-left >= 2px solid; zero transition: all; strict Taiwan 紅漲綠跌.
+   ============================================================================ */
+
+.cl-guide {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  margin: 4px 0 10px;
+  border-radius: 12px;
+  border: 1px solid var(--qp-border, #E2E5E9);
+  background: var(--qp-surface, #FFFFFF);
+  color: var(--qp-ink, #14171A);
+  box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04);
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+.cl-guide.cl-dark {
+  background: #151B23;
+  border-color: #252F3D;
+  color: #F0F3F6;
+}
+.cl-guide-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+.cl-step-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #EDF5F7;
+  color: #0F5C6E;
+  border: 1px solid rgba(15, 92, 110, 0.24);
+}
+.cl-dark .cl-step-pill {
+  background: rgba(86, 180, 198, 0.14);
+  color: #7AD0E0;
+  border-color: rgba(86, 180, 198, 0.34);
+}
+.cl-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  display: inline-block;
+}
+.cl-guide-text {
+  font-size: 14px;
+  line-height: 1.55;
+  color: inherit;
+}
+.cl-guide-sub {
+  font-size: 12.5px;
+  color: #4A5460;
+}
+.cl-dark .cl-guide-sub {
+  color: #9AA5B4;
+}
+
+/* Visual Buffer & Metric Progress Track */
+.cl-meter-wrap {
+  margin-top: 6px;
+}
+.cl-meter-track {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: #E7EAEE;
+  overflow: hidden;
+}
+.cl-dark .cl-meter-track {
+  background: #252F3D;
+}
+.cl-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  transform-origin: left center;
+}
+
+/* Plain-Chinese Visual Glossary Grid */
+.cl-gloss-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+  margin-top: 6px;
+}
+.cl-gloss-card {
+  border: 1px solid #E2E5E9;
+  border-radius: 11px;
+  padding: 11px 13px;
+  background: #FFFFFF;
+  color: #14171A;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.cl-gloss-card.cl-dark {
+  background: #151B23;
+  border-color: #252F3D;
+  color: #F0F3F6;
+}
+.cl-gloss-term {
+  font-weight: 800;
+  font-size: 14px;
+  color: #0F5C6E;
+  margin-bottom: 4px;
+}
+.cl-gloss-card.cl-dark .cl-gloss-term {
+  color: #7AD0E0;
+}
+.cl-gloss-tip {
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: #EDF5F7;
+  color: #0F5C6E;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.cl-gloss-card.cl-dark .cl-gloss-tip {
+  background: rgba(86, 180, 198, 0.14);
+  color: #B7E4ED;
+}
+
+/* GPU-Composited Micro-Animations (Respects Reduced Motion) */
+@media (prefers-reduced-motion: no-preference) {
+  .cl-enter {
+    animation: cl-fade-up 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .cl-meter-fill {
+    animation: cl-bar-grow 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .cl-live-dot {
+    animation: cl-pulse-dot 2.2s ease-in-out infinite;
+  }
+  .cl-needle {
+    animation: cl-needle-in 0.72s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  @keyframes cl-fade-up {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes cl-bar-grow {
+    from { transform: scaleX(0.06); opacity: 0.4; }
+    to { transform: scaleX(1); opacity: 1; }
+  }
+  @keyframes cl-pulse-dot {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.85); }
+  }
+  @keyframes cl-needle-in {
+    from { transform: rotate(-90deg); }
+    to { transform: rotate(var(--cl-deg, 0deg)); }
+  }
+}
+
+@media (hover: hover) {
+  .cl-gloss-card {
+    transition: border-color 0.18s ease, transform 0.18s ease;
+  }
+  .cl-gloss-card:hover {
+    border-color: rgba(15, 92, 110, 0.42);
+    transform: translateY(-1px);
+  }
+}
