@@ -1,5 +1,6 @@
 /* Quiet Precision Terminal — Unified Taste-Design Token System (Daylight Porcelain + Obsidian Slate) */
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Plus+Jakarta+Sans:wght@500;700&display=swap');
+/* 只載入英數字型。中文用裝置內建字型：線上中文字型有四百多組定義，切換主題會整批重載，實測會讓分頁當掉。 */
 
 :root {
   --qt-bg: #F7F7F5;

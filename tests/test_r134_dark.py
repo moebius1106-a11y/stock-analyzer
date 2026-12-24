@@ -97,3 +97,10 @@ def test_light_theme_does_not_inherit_the_dark_card_border():
     for part in ("[data-testid=stExpander] details{", "[data-testid=stMetric]{"):
         rule = next(x for x in lines if part in x)
         assert "var(--qt-line)" in rule and "#252F3D" not in rule
+
+
+def test_no_web_font_for_chinese():
+    """線上中文字型會切成上百個小檔；切換主題時整批重載，實測會讓分頁當掉。"""
+    css = "".join(p.read_text(encoding="utf8") for p in UI.glob("*.css"))
+    imports = re.findall(r"@import url\([^)]*\)", css)
+    assert len(imports) <= 1 and not re.search(r"Noto|TC|CJK", "".join(imports))
