@@ -89,3 +89,11 @@ def test_small_text_colours():
 def test_checksums_cover_the_new_files():
     listed = {x.split()[-1] for x in (ROOT / "SHA256SUMS.txt").read_text(encoding="utf8").splitlines() if x.strip()}
     assert {"desk_ui/tokens.css", "desk_ui/tokens_dark.css"} <= listed
+
+
+def test_light_theme_does_not_inherit_the_dark_card_border():
+    """shell.css 兩種主題都會載入，展開區塊與指標卡的框線要跟著色票走。"""
+    lines = (UI / "shell.css").read_text(encoding="utf8").splitlines()
+    for part in ("[data-testid=stExpander] details{", "[data-testid=stMetric]{"):
+        rule = next(x for x in lines if part in x)
+        assert "var(--qt-line)" in rule and "#252F3D" not in rule

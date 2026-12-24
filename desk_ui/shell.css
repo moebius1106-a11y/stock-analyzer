@@ -7,9 +7,9 @@ body .block-container :where(button,input,textarea,select,a,[role=tab],[role=but
 body .block-container [data-testid=stButton] button,body .block-container [data-testid=stDownloadButton] button,body .block-container [data-testid=stFormSubmitButton] button{border-radius:8px!important;box-shadow:none!important;min-height:44px!important;transition:background-color .16s ease,color .16s ease,border-color .16s ease}
 body .block-container [data-testid=stTextInput] input,body .block-container [data-testid=stNumberInput] input{font-size:16px!important;font-family:"JetBrains Mono",ui-monospace,monospace!important;font-variant-numeric:tabular-nums}
 body .block-container [data-testid=stTextInput] [data-baseweb=input]{min-height:44px!important;border-radius:8px!important}
-body .block-container [data-testid=stExpander] details{border-radius:12px!important;border-color:#252F3D!important;box-shadow:none!important;overflow:hidden}
+body .block-container [data-testid=stExpander] details{border-radius:12px!important;border-color:var(--qt-line)!important;box-shadow:none!important;overflow:hidden}
 body .block-container [data-testid=stExpander] summary{min-height:45px!important}
-body .block-container [data-testid=stMetric]{border:1px solid #252F3D;border-radius:12px;padding:12px 15px;font-variant-numeric:tabular-nums}
+body .block-container [data-testid=stMetric]{border:1px solid var(--qt-line);border-radius:12px;padding:12px 15px;font-variant-numeric:tabular-nums}
 body .block-container [data-testid=stMetricValue]{font-weight:700;font-size:clamp(1.05rem,2.2vw,1.6rem)!important;font-family:"JetBrains Mono",ui-monospace,monospace!important;letter-spacing:-.025em}
 body .block-container [data-testid=stMetric] [data-testid=stMarkdownContainer] p,body .block-container [data-testid=stMetricValue] *{white-space:normal!important;overflow-wrap:anywhere;line-height:1.35}
 body .block-container [data-testid=stMetric] [data-testid=stMetricLabel]{height:auto}
