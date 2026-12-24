@@ -39,9 +39,9 @@ def _align_release():
                      "gemini_client", "taiex_19modules", "ai_research_agents", "tradermonty_suite",
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
                      "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel",
-                     "desk_ui.classic", "desk_ui.classic_job", "desk_ui.classic_page", "desk_ui.news"):
+                     "desk_ui.classic", "desk_ui.classic_job", "desk_ui.classic_guide", "desk_ui.classic_page", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r142":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r143":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 

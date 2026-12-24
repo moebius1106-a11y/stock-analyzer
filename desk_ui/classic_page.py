@@ -13,7 +13,7 @@ import streamlit as st
 
 from . import classic, policy
 
-REFRESH_REVISION = "11120-r142"
+REFRESH_REVISION = "11120-r143"
 BASE = "https://raw.githubusercontent.com/moebius1106-a11y/stock-analyzer/strategy-data/"
 ACTIONS = "https://github.com/moebius1106-a11y/stock-analyzer/actions/workflows/classic_strategies.yml"
 MAX_BYTES = 3_000_000
@@ -128,7 +128,7 @@ def stock_html(d, x, now) -> str:
     head = f'符合 {len(on)} 種{"：" + "、".join(on) if on else ""}'
     return (f'{CSS}<section class="cs-card" aria-label="六種經典策略" style="margin:8px 0"><b>六種經典策略・{escape(head)}</b><div class="cs-foot" style="margin:2px 0 6px">2 年回測驗證：{proof}</div><div class="cs-six">{"".join(rows)}</div>'
             f'<div class="cs-foot">{escape(x["day"])} 收盤{f"（★落後 {late} 個交易日）" if late else ""}，績效從 {escape(x["start"])} 起算、已扣成本，單檔筆數少、僅供參考。'
-            '六種策略的停損是各自規則算出的模擬值；要不要進場與防守價，一律以上方主結論與主防守價為準。</div></section>')
+            '六種策略的停損是各自規則算出的模擬值；要不要進場與防守價，一律以上方主結論與主防守價為準。每種策略的白話解說在「量化 › 經典策略 › 策略解說」。</div></section>')
 
 
 # ---------------------------------------------------------------- 顯示
@@ -330,6 +330,20 @@ def _tab_stock():
     st.caption("單一股票 2 年內的交易通常不到 30 筆，勝率參考價值有限。能不能進場與防守價，仍以個股頁的主結論為準。")
 
 
+def _tab_guide(d):
+    """白話解說：先講共通觀念，再一次看一種策略。"""
+    from . import classic_guide as cg
+    names = {v["name"]: k for k, v in classic.STRATEGIES.items()}
+    st.markdown(cg.CSS + table(["策略", "類型", "一句話"], [[v["name"], cg.GUIDE[k]["kind"], cg.GUIDE[k]["one"]] for k, v in classic.STRATEGIES.items()])
+                .replace('class="cs-wrap"', 'class="cs-wrap cs-guide"') + "<style>.cs-guide td{white-space:normal;text-align:left}.cs-guide td:first-child{white-space:nowrap}.cs-guide th{text-align:left}</style>",
+                unsafe_allow_html=True)
+    pick = st.radio("選一種策略看詳細解說", list(names), horizontal=True, key="classic_guide")
+    st.markdown(cg.html(names[pick], d), unsafe_allow_html=True)
+    with st.expander("看策略前，先懂這些共通觀念", expanded=False):
+        st.markdown(cg.BASICS)
+    st.caption("解說只幫助理解規則，不是買賣建議。能不能進場與防守價，以個股頁的主結論為準。")
+
+
 def _tab_rules(d):
     st.markdown("##### 六種策略的固定規則（看回測前就訂好，不依結果調整）")
     st.markdown(table(["策略", "進場", "出場", "停損"], [[v["name"], v["entry"], v["exit"], v["stop"]] for v in classic.STRATEGIES.values()])
@@ -379,16 +393,18 @@ def render(dark: bool | None = None) -> None:
     if stopped:
         where = "每日排程已由站長緊急停止。" if remote_stop else "你已在這個畫面按下緊急停止（只影響你自己）。"
         st.markdown(f'<div class="cs-card cs-stop">🛑 <b>緊急停止中</b>　{where}</div>', unsafe_allow_html=True)
-    tabs = st.tabs(["今日計畫", "2 年回測", "個股檢視", "規則與限制"])
+    tabs = st.tabs(["今日計畫", "策略解說", "2 年回測", "個股檢視", "規則與限制"])
     with tabs[0]:
         if d:
             _tab_plan(d, stopped, late_days)
     with tabs[1]:
+        _tab_guide(d)
+    with tabs[2]:
         if d:
             _tab_backtest(d, dark)
-    with tabs[2]:
-        _tab_stock()
     with tabs[3]:
+        _tab_stock()
+    with tabs[4]:
         _tab_rules(d)
         with st.expander("站長專用：停止或恢復每日排程"):
             st.markdown(f"到 [GitHub 的每日排程頁]({ACTIONS})，按 **Run workflow**，選 `stop` 緊急停止、`resume` 恢復、`run` 立即重跑。只有這個網站的 GitHub 擁有者能操作。")
