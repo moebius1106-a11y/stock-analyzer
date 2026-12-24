@@ -390,7 +390,7 @@ def hero_html(res: dict | None, idx: dict | None = None, *, dark: bool = False, 
     up, dn, am = ("#F26B7E", "#36C999", "#E8A849") if dark else ("#C4243D", "#0C7A59", "#A15C07")
     line = "#252F3D" if dark else "#E2E5E9"
     mono = "font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums"
-    box = (f'<section aria-label="大盤目標價與回檔機率" style="background:{card};color:{ink};border:1px solid {line};'
+    box = (f'<section class="cl-enter" aria-label="大盤目標價與回檔機率" style="background:{card};color:{ink};border:1px solid {line};'
            'border-radius:12px;padding:14px 18px;margin:2px 0 10px;box-shadow:0 1px 2px rgba(20,23,26,.04);'
            'font-variant-numeric:tabular-nums">')
     if not res:
@@ -431,8 +431,8 @@ def hero_html(res: dict | None, idx: dict | None = None, *, dark: bool = False, 
         pair = f'<div style="font-size:13px;margin-top:10px">{FLAT_NOTE}</div>'
     else:
         pair = ('<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:10px">'
-                + tile(up, "上檔目標", f"{lv['R1']:,.0f}", f"機率 {r['R1']:.0f}%", note("R1", "R2"))
-                + tile(dn, "回檔支撐", f"{lv['S1']:,.0f}", f"機率 {r['S1']:.0f}%", note("S1", "S2"))
+                + tile(up, "上檔目標（靠近易遇壓不追高）", f"{lv['R1']:,.0f}", f"機率 {r['R1']:.0f}%", note("R1", "R2"))
+                + tile(dn, "回檔支撐（回測止穩屬洗盤）", f"{lv['S1']:,.0f}", f"機率 {r['S1']:.0f}%", note("S1", "S2"))
                 + '</div>')
     pull_pct = min(100.0, max(0.0, float(pp[1.0])))
     pull_note = f"回檔 2% 以上 {pp[2.0]:.0f}% · 3% 以上 {pp[3.0]:.0f}%"
@@ -443,8 +443,8 @@ def hero_html(res: dict | None, idx: dict | None = None, *, dark: bool = False, 
         f'<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:6px">'
         f'<span style="font-size:12.5px;font-weight:600;color:{ink}">收盤自當日高點回檔 1% 以上</span>'
         f'<span style="font-size:18px;font-weight:700;color:{am};{mono}">{pp[1.0]:.0f}% <small style="font-size:12px">機率</small></span></div>'
-        f'<div style="height:5px;border-radius:99px;background:{am}26;overflow:hidden;margin:6px 0">'
-        f'<i style="display:block;height:100%;width:{pull_pct:.1f}%;background:{am};border-radius:99px"></i></div>'
+        f'<div style="height:6px;border-radius:99px;background:{am}26;overflow:hidden;margin:6px 0">'
+        f'<i class="cl-meter-fill" style="display:block;height:100%;width:{pull_pct:.1f}%;background:{am};border-radius:99px"></i></div>'
         f'<div style="font-size:12px;color:{sub};{mono}">{pull_note}</div></div>')
     lean = "" if res["flat"] else f'<div style="font-size:13.5px;margin-top:10px;color:{ink}"><b>重點：</b>{lean_text(r)}。</div>'
     return (box + head + pair + pull_band + lean
