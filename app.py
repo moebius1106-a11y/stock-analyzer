@@ -41,7 +41,7 @@ def _align_release():
                      "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel",
                      "desk_ui.classic", "desk_ui.classic_job", "desk_ui.classic_page", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r141":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r142":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -2728,6 +2728,15 @@ def fetch_and_calc(ticker: str, period: str = "1y"):
         if df is None:
             return None
 
+        official_close = None
+        if ticker.upper().endswith((".TW", ".TWO")):     # R14.2：缺最近收盤日時，先用官方日報補，再合併即時價
+            from market_live import fill_official
+            filled, official_close = fill_official(df, ticker, datetime.now(TAIPEI_TZ))
+            filled = checked_daily_frame(filled) if official_close else None
+            if filled is not None:
+                df = filled
+            else:
+                official_close = None
         confirmed = df.copy()
         if (".TW" in ticker.upper() or ".TWO" in ticker.upper()) and not ticker.endswith("=F"):
             from stock_analysis_v117 import regular_trade
@@ -2790,6 +2799,8 @@ def fetch_and_calc(ticker: str, period: str = "1y"):
         df['ATR14'] = wilder_smooth(tr, 14, start=1)
 
         df = df.copy()
+        if official_close:
+            df.attrs["official_close"] = official_close.isoformat()
         if ticker in ("TSM", "^SOX"):       # 日線缺最近一場時，頁首用這個正規盤收盤價補
             from stock_analysis_v117 import us_close_meta
             df.attrs["us_close"] = us_close_meta(obj)
@@ -3882,6 +3893,20 @@ def tw_diagnosis_gate(ticker, df_asset=None, today=None):
         return (f"★待核對：{_policy.bare(ticker)} 的日線停在 {last}，可能停牌或行情來源中斷。"
                 "資料恢復前暫停判讀，不顯示買賣點、防守價與部位試算。")
     return ""
+
+
+def missing_close_text(ticker, df_asset, now=None):
+    """R14.2：缺最近一個收盤日、官方日報也補不到時，回傳要顯示的原因；資料齊全回傳空字串。"""
+    if df_asset is None or not str(ticker).upper().endswith((".TW", ".TWO")):
+        return ""
+    from market_live import missing_close
+    day = missing_close(df_asset, now or datetime.now(TAIPEI_TZ))
+    if day is None:
+        return ""
+    last = df_asset.index[-1]
+    last = last.tz_convert(TAIPEI_TZ) if getattr(last, "tzinfo", None) is not None else last
+    return (f"★待核對：{str(ticker).split('.')[0]} 缺 {day:%m/%d} 收盤資料（目前日線到 {last:%m/%d}），官方日報也還對不上，"
+            "可能是資料延遲、除權息或停牌。已停止計算，不顯示現價、買賣點與防守價；請稍後再按一次診斷。")
 
 
 def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallback_warning=None, ticker_raw=None, is_spot_fallback=False):
@@ -5668,13 +5693,15 @@ with _primary_workspace:
 
         if st.session_state.analysis_cache_tw is not None:
             r, df_stk, cur_t = st.session_state.analysis_cache_tw
-            stale_text = tw_diagnosis_gate(cur_t, df_stk)
+            stale_text = tw_diagnosis_gate(cur_t, df_stk) or missing_close_text(cur_t, df_stk)
             if stale_text:
                 st.warning(stale_text)
             else:
                 from desk_ui import policy as _policy
                 if _policy.leverage_text(cur_t):
                     st.info(_policy.leverage_text(cur_t))
+                if df_stk.attrs.get("official_close"):
+                    st.caption(f"{df_stk.attrs['official_close'][5:].replace('-', '/')} 收盤取自{'櫃買中心' if cur_t.upper().endswith('.TWO') else '證交所'}日報（Yahoo 尚未提供）。")
                 render_analysis_view(r, df_stk, mode_type="tw", ticker_raw=cur_t)
 
     # ================= 模式 2：🇺🇸 美股診斷 =================
@@ -5995,6 +6022,8 @@ with _primary_workspace:
                 try:
                     name, code, cat, desc = item
                     df_stk = fetch_and_calc(code)
+                    if missing_close_text(code, df_stk):
+                        return ("FAIL", name, code, "★待核對：缺最近一日收盤")
                     if df_stk is not None:
                         r = analyze_full_stock(
                             code,
@@ -6095,6 +6124,8 @@ with _primary_workspace:
                 try:
                     name, code, desc = item
                     df_stk = fetch_and_calc(code)
+                    if missing_close_text(code, df_stk):
+                        return ("FAIL", name, code, "★待核對：缺最近一日收盤")
                     if df_stk is not None:
                         r = analyze_full_stock(
                             code,

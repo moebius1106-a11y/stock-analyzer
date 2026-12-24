@@ -20,7 +20,7 @@ INDEX = MIS + "getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0"
 TREND = MIS + "getChartOhlcStatis.jsp?ex=tse&ch=t00.tw&it=t"
 YAHOO = "https://{}/v8/finance/chart/TWD=X?range=1d&interval=5m"
 FX_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
-REFRESH_REVISION = "11120-r141"
+REFRESH_REVISION = "11120-r142"
 mis_sessions = local()
 MIS_HOST = "mis.twse.com.tw"
 
@@ -431,6 +431,60 @@ def repair_daily(frame, symbol, *, sheet=None):
         return frame
 
 
+@st.cache_resource(ttl=120, show_spinner=False, max_entries=2)
+def _closing_otc(day):
+    """櫃買當日收盤：{代號: (開, 高, 低, 收, 量, 漲跌)}；失敗回傳空的，2 分鐘內不重試。"""
+    from desk_ui.classic_job import official_day
+    return official_day(day, get=lambda url: requests.get(url, timeout=(4, 8), headers={"User-Agent": "Mozilla/5.0"}).json(),
+                        markets=("tpex",)) if day else {}
+
+
+def fill_official(frame, symbol, now, *, bars=None):
+    """R14.2：Yahoo 缺最近一個收盤日時，用證交所／櫃買官方日報補上那一根。
+
+    只補一天，且官方參考價（收盤－漲跌）要等於 Yahoo 前一日收盤才接；接不上（除權息、停牌、缺更多天）就原樣回傳。
+    回傳（日線, 補上的日期或 None）。bars：測試用，{代號: (開, 高, 低, 收, 量, 參考價)}。"""
+    import pandas as pd
+    try:
+        day = completed_day(now)
+        ix = frame.index
+        last = (ix[-1].tz_convert(TAIPEI_TZ) if ix.tz is not None else ix[-1]).date()
+        if day is None or last >= day or last != completed_day(datetime.combine(day, datetime.min.time(), tzinfo=TAIPEI_TZ)):
+            return frame, None
+        symbol = symbol.upper()
+        code = symbol.rsplit(".", 1)[0]
+        if bars is not None:
+            row = bars.get(symbol)
+        elif symbol.endswith(".TW"):
+            sheet = _closing_sheet(day)
+            b, pair = sheet.get("bars", {}).get(symbol), sheet.get("stocks", {}).get(symbol)
+            row = (*(b[k] for k in ("Open", "High", "Low", "Close", "Volume")), pair[1]) if b and pair and sheet.get("day") == day.isoformat() else None
+        elif symbol.endswith(".TWO"):
+            r = _closing_otc(day).get(code)
+            row = (*r[:5], r[3] - r[5]) if r else None
+        else:
+            row = None
+        if not row:
+            return frame, None
+        o, h, lo, c, vol, ref = map(float, row)
+        if not (0 < lo <= min(o, c) <= max(o, c) <= h and vol > 0) or abs(float(frame["Close"].iloc[-1]) - ref) > .006:
+            return frame, None
+        new = pd.DataFrame([dict(Open=o, High=h, Low=lo, Close=c, Volume=vol)], index=[pd.Timestamp(day, tz=ix.tz)])
+        return pd.concat([frame, new]), day
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, OverflowError):
+        return frame, None
+
+
+def missing_close(frame, now):
+    """日線裡沒有最近一個已收盤交易日時，回傳那一天；有的話回傳 None。"""
+    day = completed_day(now)
+    if day is None or frame is None or not len(frame):
+        return None
+    ix = frame.index[-5:]
+    ix = ix.tz_convert(TAIPEI_TZ) if ix.tz is not None else ix
+    return None if day in {i.date() for i in ix} else day
+
+
 def verified_close(sheet, symbol, day, price, prev):
     pair = sheet.get("stocks", {}).get(symbol)
     return bool(pair and sheet.get("day") == day and price and prev
@@ -674,7 +728,7 @@ def header_html(snap, tsm="", sox="", state=None):
             label = (f'{escape(idx["source"])} · {escape(idx["day"][5:])} {clock_html} · {escape(idx["status"])}'
                      + motion.fresh_mark(t_prev, t_phase))
     head = (f'<div class="v113-topbar"><div class="v113-brand">'
-            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R14.1</span>'
+            '<span class="v113-brand-title">股期決策站</span><span class="v113-ver-pill">V11.12.0 R14.2</span>'
             f'</div><div class="v113-live-tag"><span class="{dot}"></span>{label}</div>'
             '<a class="rd-link" href="https://stocks-two-omega.vercel.app/?openExternalBrowser=1" '
             'target="_blank" rel="noopener noreferrer" aria-label="外部風險站，另開分頁">外部風險站 '

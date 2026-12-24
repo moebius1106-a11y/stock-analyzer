@@ -18,7 +18,7 @@ import pandas as pd
 
 from desk_ui import classic, policy
 
-REFRESH_REVISION = "11120-r141"
+REFRESH_REVISION = "11120-r142"
 SCHEMA = 1
 TAIPEI = timezone(timedelta(hours=8))
 LIVE_START = "2026-12-28"      # 每日模擬帳戶的起算日；固定不動，之後只往前累積
@@ -53,7 +53,7 @@ def _num(v):
         return None
 
 
-def official_day(day: date, get=None) -> dict:
+def official_day(day: date, get=None, markets=("twse", "tpex")) -> dict:
     """證交所＋櫃買官方當日收盤：{代號: (開, 高, 低, 收, 量, 漲跌)}。除權息當日漲跌不是數字，該檔不收。"""
     import requests
     def _json(url):
@@ -61,6 +61,8 @@ def official_day(day: date, get=None) -> dict:
     get = get or _json
     out: dict = {}
     try:
+        if "twse" not in markets:
+            raise LookupError
         j = get(f"https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date={day:%Y%m%d}&type=ALLBUT0999&response=json")
         if j.get("stat") == "OK" and str(j.get("date")) == f"{day:%Y%m%d}":
             t = next(t for t in j["tables"] if {"證券代號", "收盤價"} <= set(t.get("fields") or []))
@@ -72,6 +74,8 @@ def official_day(day: date, get=None) -> dict:
     except Exception:
         pass
     try:
+        if "tpex" not in markets:
+            raise LookupError
         j = get(f"https://www.tpex.org.tw/www/zh-tw/afterTrading/otc?date={day:%Y/%m/%d}&type=EW&response=json")
         if str(j.get("date")) == f"{day:%Y%m%d}":
             t = j["tables"][0]
