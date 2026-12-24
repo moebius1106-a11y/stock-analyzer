@@ -13,10 +13,13 @@ import streamlit as st
 
 from . import muse
 
-REFRESH_REVISION = "11120-r137"
+REFRESH_REVISION = "11120-r138"
 
 # 新的放最上面。kind：新功能／改版／修正；new＝新手怎麼用；pro＝老手重點；mode＝前往的頁面
 UPDATES = [
+    dict(ver="R14.0", date="12/25", kind="新功能", title="經典策略：六種策略每日自動模擬",
+         new="布林帶、唐奇安、EMA、移動止損、MACD、缺口回補，每天收盤後自動算好。先看有沒有「通過驗證」。",
+         pro="2 年回測含成本、漲跌停與部位上限，分 60／20／20 三段對照 0050；回撤 15% 緊急停止且不自動恢復。", mode="classic_strategies"),
     dict(ver="R13.4", date="12/24", kind="改版", title="全站換新外觀，深色主題修正",
          new="配色改為暖白與深青，主防守價與大盤目標價放大，更容易找到。漲跌顏色不變：紅漲、綠跌。",
          pro="數字改用等寬字，方便上下比對；機構深色主題的展開區塊、視窗與選單改回深底淺字。", mode=None),

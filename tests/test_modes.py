@@ -11,7 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MODES = ("mobile_chip_live", "live_watch", "events", "daily_warroom_report",
          "tw_stock", "stock_analysis_v117", "us_stock", "etf", "tw_futures",
          "us_futures", "quant_suite", "twse_screener", "research_desk", "ai_agents",
-         "market", "tradermonty_suite", "forex", "sim_monitor", "my_list")  # R10 新增我的清單
+         "market", "tradermonty_suite", "forex", "sim_monitor", "my_list",
+         "classic_strategies")  # R10 新增我的清單
 
 
 def test_navigation_inventory():
@@ -19,7 +20,7 @@ def test_navigation_inventory():
     nav = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
                and getattr(n.targets[0], "id", None) == "_NAV_GROUPS")
     modes = [mode for group in nav.values() for label, mode in group]
-    assert len(modes) == len(set(modes)) == 19
+    assert len(modes) == len(set(modes)) == 20
     assert set(MODES) == set(modes)
 
 

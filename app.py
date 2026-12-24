@@ -38,9 +38,10 @@ def _align_release():
         for name in ("desk_ui.external_score", "desk_ui.daily_levels", "desk_ui.verdict", "desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report",
                      "gemini_client", "taiex_19modules", "ai_research_agents", "tradermonty_suite",
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
-                     "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel", "desk_ui.news"):
+                     "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel",
+                     "desk_ui.classic", "desk_ui.classic_job", "desk_ui.classic_page", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r137":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r138":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -4967,6 +4968,7 @@ _NAV_GROUPS = {
         ("🏛️ 跨市研究台", "research_desk"),
         ("🧠 AI研究總部", "ai_agents"),
         ("💎 體質雷達", "market"),
+        ("🧪 經典策略", "classic_strategies"),
     ],
     "🛡️ 風控": [
         ("🧭 交易員風控", "tradermonty_suite"),
@@ -6365,6 +6367,11 @@ with _primary_workspace:
     # ================= 模式 16：🔬 V11.7 深度個股技術分析 × 葛蘭碧八大法則 =================
     elif st.session_state.main_mode == "stock_analysis_v117":
         render_stock_analysis_v117_mode(stock_names=GLOBAL_STOCK_NAMES)
+
+    # ================= 模式 20：🧪 R14.0 六種經典策略（讀取每日排程結果；只模擬、不下單） =================
+    elif st.session_state.main_mode == "classic_strategies":
+        from desk_ui.classic_page import render as _render_classic
+        _render_classic()
 
     # ================= 模式 17：🔎 V11.10 全市場上市條件選股器（TWSE BWIBBU_d ＋ T86） =================
     elif st.session_state.main_mode == "twse_screener":
