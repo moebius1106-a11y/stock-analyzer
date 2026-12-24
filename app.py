@@ -41,7 +41,7 @@ def _align_release():
                      "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel",
                      "desk_ui.classic", "desk_ui.classic_job", "desk_ui.classic_page", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r138":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r139":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 

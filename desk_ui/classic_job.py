@@ -9,15 +9,16 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
 
 from desk_ui import classic, policy
 
-REFRESH_REVISION = "11120-r138"
+REFRESH_REVISION = "11120-r139"
 SCHEMA = 1
 TAIPEI = timezone(timedelta(hours=8))
 LIVE_START = "2026-12-25"      # 每日模擬帳戶的起算日；固定不動，之後只往前累積
@@ -42,6 +43,65 @@ def fetch(sym: str):
         except Exception:
             continue
     return None
+
+
+def _num(v):
+    try:
+        x = float(re.sub(r"<[^>]*>|,", "", str(v)))
+        return x if math.isfinite(x) else None
+    except ValueError:
+        return None
+
+
+def official_day(day: date, get=None) -> dict:
+    """證交所＋櫃買官方當日收盤：{代號: (開, 高, 低, 收, 量, 漲跌)}。除權息當日漲跌不是數字，該檔不收。"""
+    import requests
+    def _json(url):
+        return requests.get(url, timeout=(5, 30), headers={"User-Agent": "Mozilla/5.0"}).json()
+    get = get or _json
+    out: dict = {}
+    try:
+        j = get(f"https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date={day:%Y%m%d}&type=ALLBUT0999&response=json")
+        if j.get("stat") == "OK" and str(j.get("date")) == f"{day:%Y%m%d}":
+            t = next(t for t in j["tables"] if {"證券代號", "收盤價"} <= set(t.get("fields") or []))
+            for r in t["data"]:
+                sign = re.sub(r"<[^>]*>", "", str(r[9])).strip()
+                chg = _num(r[10])
+                chg = None if chg is None or sign not in ("+", "-", "") or (sign == "" and chg) else -chg if sign == "-" else chg
+                out[str(r[0]).strip()] = (_num(r[5]), _num(r[6]), _num(r[7]), _num(r[8]), _num(r[2]), chg)
+    except Exception:
+        pass
+    try:
+        j = get(f"https://www.tpex.org.tw/www/zh-tw/afterTrading/otc?date={day:%Y/%m/%d}&type=EW&response=json")
+        if str(j.get("date")) == f"{day:%Y%m%d}":
+            t = j["tables"][0]
+            if [str(x).strip() for x in t["fields"][:7]] == ["代號", "名稱", "收盤", "漲跌", "開盤", "最高", "最低"]:
+                for r in t["data"]:
+                    out.setdefault(str(r[0]).strip(), (_num(r[4]), _num(r[5]), _num(r[6]), _num(r[2]), _num(r[7]), _num(r[3])))
+    except Exception:
+        pass
+    return {k: v for k, v in out.items() if all(x is not None for x in v) and min(v[:4]) > 0}
+
+
+def fill_latest(frames: dict, now: datetime, day_fn=official_day) -> tuple[dict, list]:
+    """Yahoo 常缺最近一天：用官方收盤補。前一日收盤＋漲跌要對得上（差 0.2% 以內）才接，否則維持缺資料。"""
+    t = now.astimezone(TAIPEI)
+    last_ok = t.date() if (t.hour, t.minute) >= (14, 30) else t.date() - timedelta(days=1)
+    out, filled = dict(frames), set()
+    for back in range(4, -1, -1):
+        day = last_ok - timedelta(days=back)
+        need = [c for c, f in out.items() if f is not None and f.index[-1].date() < day]
+        if day.weekday() >= 5 or not need:
+            continue
+        rows = day_fn(day)
+        for c in need:
+            r, f = rows.get(c), out[c]
+            if not r or abs((r[3] - r[5]) / float(f.Close.iloc[-1]) - 1) > 0.002:
+                continue
+            bar = pd.DataFrame([r[:5]], columns=["Open", "High", "Low", "Close", "Volume"], index=[pd.Timestamp(day)]).astype(float)
+            out[c] = pd.concat([f, bar])
+            filled.add(day.isoformat())
+    return out, sorted(filled)
 
 
 def closed_only(df, now: datetime):
@@ -131,16 +191,25 @@ def build(frames: dict, control: dict, now: datetime, wanted: list[tuple] | None
     etf = frozenset(c for c, v in names.items() if v[2])
     bench = classic.buy_and_hold({BENCH: frames[BENCH]}, start, etf=etf)
     equal = classic.buy_and_hold(frames, start, etf=etf)
+    starts = [(m, last - pd.DateOffset(months=m)) for m in (24, 18, 12, 6)]      # 緊急停止後不恢復，換起始日才看得到後段行情
+    b_starts = {m: classic.curve_stats(classic.buy_and_hold({BENCH: frames[BENCH]}, x, etf=etf), classic.CAPITAL)["ret"] for m, x in starts}
     b_stat, b_seg = classic.curve_stats(bench, classic.CAPITAL), classic.segments(bench, classic.CAPITAL)
     strategies = {}
     for key, info in classic.STRATEGIES.items():
         r = classic.simulate(frames, key, start=start, meta=names)
         s, seg, t = classic.curve_stats(r["equity"], r["capital"]), classic.segments(r["equity"], r["capital"]), classic.trade_stats(r["trades"])
         v = classic.simulate(frames, key, start=LIVE_START, meta=names, events=control["events"])
+        tail = seg[-1]["start"]
+        active = tail is not None and (bool(r["holdings"]) or any(x["exit"] >= tail for x in r["trades"]))
+        by_start = []
+        for m, x in starts:
+            q = r if m == 24 else classic.simulate(frames, key, start=x, meta=names)
+            by_start.append(dict(start=classic.iso(x), ret=_r(classic.curve_stats(q["equity"], q["capital"])["ret"]), bench=_r(b_starts[m]),
+                                 trades=len(q["trades"]), stop=next((classic.iso(h["day"]) for h in q["halts"] if "緊急停止" in h["label"]), None)))
         now_eq = float(v["equity"].iloc[-1]) if len(v["equity"]) else v["capital"]
         strategies[key] = dict(
             name=info["name"], stats=_stats(s), segments=_segs(seg), trades={k: (_r(x) if isinstance(x, float) else x) for k, x in t.items()},
-            verdict=classic.verdict(s, seg, t, b_stat, b_seg), exposure=_r(r["exposure"] * 100), curve=_curve(r["equity"], 3),
+            verdict=classic.verdict(s, seg, t, b_stat, b_seg, active), starts=by_start, exposure=_r(r["exposure"] * 100), curve=_curve(r["equity"], 3),
             halted=r["halted"], halts=[dict(day=classic.iso(h["day"]), label=h["label"]) for h in r["halts"]][-12:], halt_count=len(r["halts"]),
             recent=[_trade(x, names) for x in r["trades"][-20:]][::-1],
             live=dict(equity=round(now_eq), ret=_r((now_eq / v["capital"] - 1) * 100), days=len(v["equity"]), halted=v["halted"], why=v["why"],
@@ -177,7 +246,9 @@ def main(argv=None) -> int:
     wanted = universe()
     with ThreadPoolExecutor(4) as pool:
         frames = dict(zip([w[0] for w in wanted], pool.map(lambda w: fetch(w[1]), wanted)))
+    frames, filled = fill_latest(frames, now)
     result = build(frames, control, now, wanted)
+    result["filled"] = filled
     tmp = out / "latest.json.tmp"
     tmp.write_text(json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
     tmp.replace(out / "latest.json")

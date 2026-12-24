@@ -13,7 +13,7 @@ import streamlit as st
 
 from . import classic, policy
 
-REFRESH_REVISION = "11120-r138"
+REFRESH_REVISION = "11120-r139"
 BASE = "https://raw.githubusercontent.com/moebius1106-a11y/stock-analyzer/strategy-data/"
 ACTIONS = "https://github.com/moebius1106-a11y/stock-analyzer/actions/workflows/classic_strategies.yml"
 MAX_BYTES = 3_000_000
@@ -103,7 +103,8 @@ def card(key: str, s: dict) -> str:
     tag = '<span class="cs-tag cs-ok">通過驗證</span>' if v["ok"] else '<span class="cs-tag cs-no">未通過驗證</span>'
     checks = "".join(f'<li>{"✓" if c["ok"] else "✕"} {escape(c["text"])}</li>' for c in v["checks"])
     win = NA if t["win"] is None else f'{t["win"]:.0f}%（{t["n"]} 筆）'
-    halt = f'<li>⚠️ 期間曾觸發緊急停止，之後不再進場</li>' if s.get("halted") else ""
+    day = next((x["stop"] for x in s.get("starts") or [] if x["stop"]), None) if s.get("halted") else None
+    halt = f'<li>⚠️ {escape(day or "期間")} 觸發緊急停止，之後都是空手</li>' if s.get("halted") else ""
     return (f'<div class="cs-card"><div class="cs-top"><span>{info["icon"]} {escape(info["name"])}</span>{tag}</div>'
             f'<div class="cs-num"><div><span>2 年報酬</span>{_colored(st_["ret"])}</div><div><span>最大回撤</span><b>{pct(st_["mdd"], False)}</b></div>'
             f'<div><span>勝率</span><b style="font-size:.92rem">{win}</b></div></div><ul>{checks}{halt}</ul></div>')
@@ -133,14 +134,19 @@ def curve_fig(d: dict, keys, dark: bool):
     return fig
 
 
-def _tab_plan(d, stopped):
+def _tab_plan(d, stopped, late=0):
     st.caption(f"依 {d['data_date']} 收盤排出下一個交易日開盤的模擬計畫。六個策略各用 100 萬模擬資金，互不相干。這是條件檢核，不是買賣建議。")
     if stopped:
         st.error("🛑 緊急停止中：不列出新進場計畫。既有模擬部位排在下一個交易日開盤出場。")
+    if late:
+        st.warning(f"{NA}：資料慢 {late} 個交易日，這份計畫已經過期，不列出進場名單。")
+    passed = [s["name"] for s in d["strategies"].values() if s["verdict"]["ok"]]
+    if not passed:
+        st.info("六種策略目前都沒有通過 2 年回測驗證。以下只是模擬紀錄，用來觀察，不適合照著做。")
     buys, outs, holds, seen = [], [], [], {}
     for k, s in d["strategies"].items():
         lv = s["live"]
-        if not stopped and not lv["halted"]:
+        if not stopped and not late and not lv["halted"]:
             for x in lv["plan"]:
                 buys.append([f'{x["code"]} {x["name"]}', s["name"], "通過" if s["verdict"]["ok"] else "未通過", f'{x["close"]:,.2f}', f'{x["stop"]:,.2f}',
                              "—" if x["target"] is None else f'{x["target"]:,.2f}', f'{x["shares"]:,}', f'{(x["close"] - x["stop"]) * x["shares"]:,.0f}'])
@@ -148,7 +154,7 @@ def _tab_plan(d, stopped):
         for h in lv["holdings"]:
             row = [f'{h["code"]} {h["name"]}', s["name"], h["entry"], f'{h["entry_px"]:,.2f}', f'{h["close"]:,.2f}', (h["pct"],), f'{h["stop"]:,.2f}']
             (outs if h["out"] or stopped else holds).append(row + [h["out"] or "緊急停止"] if h["out"] or stopped else row)
-    if not stopped:
+    if not stopped and not late:
         st.markdown(f"##### 下一個交易日的模擬進場（{len(buys)} 筆）")
         many = [f"{k}（{'、'.join(v)}）" for k, v in seen.items() if len(v) > 1]
         if many:
@@ -184,6 +190,13 @@ def _tab_backtest(d, dark):
     bench = d["bench"]
     rows.append(["0050 買進持有", *[(g["ret"],) for g in bench["segments"]], (bench["stats"]["ret"],), pct(bench["stats"]["mdd"], False), bench["stats"]["sharpe"], "—", "—", "—", "100.0%", "—"])
     st.markdown(table(["策略", "前 60%", "中 20%", "後 20%", "全期", "最大回撤", "夏普", "獲利因子", "平均每筆", "平均持有", "平均持股水位", "熔斷次數"], rows), unsafe_allow_html=True)
+    if all(s.get("starts") for s in d["strategies"].values()):
+        first = next(iter(d["strategies"].values()))["starts"]
+        st.markdown("##### 換個起始日，結果差多少")
+        st.caption("緊急停止後不會自動恢復，所以早早停止的策略等於沒測到後面的行情。這裡從四個不同日期各重跑一次，規則完全相同。括號是觸發緊急停止的日期。")
+        rows = [[s["name"]] + [f'{pct(x["ret"])}' + (f'（{x["stop"][2:]} 停）' if x["stop"] else "") for x in s["starts"]] for s in d["strategies"].values()]
+        rows.append(["0050 買進持有"] + [pct(x["bench"]) for x in first])
+        st.markdown(table(["策略"] + [f'{x["start"]} 起' for x in first], rows), unsafe_allow_html=True)
     k = names[st.selectbox("看哪個策略的最近 20 筆交易與熔斷紀錄", list(names), key="classic_trades")]
     s = d["strategies"][k]
     st.markdown(table(["股票", "進場日", "進場價", "出場日", "出場價", "淨報酬", "損益（元）", "原因", "持有天數"],
@@ -265,6 +278,7 @@ def render(dark: bool | None = None) -> None:
         remote_stop = load_control()
     except Exception:
         remote_stop = bool(d and d["control"]["stopped"])
+    late_days = lag(d["data_date"], datetime.now(TAIPEI)) if d else 0
     c1, c2 = st.columns([3, 1.2], vertical_alignment="center")
     local = c2.toggle("🛑 緊急停止", key="classic_stop", help="立刻在你的畫面停用所有進場計畫。要停掉每日排程本身，請用下方的 GitHub 開關。")
     stopped = remote_stop or local
@@ -272,8 +286,7 @@ def render(dark: bool | None = None) -> None:
         if d is None:
             st.warning(f"{NA}：讀不到每日結果。可能是排程還沒跑完，請稍後重新整理。")
         else:
-            n = lag(d["data_date"], datetime.now(TAIPEI))
-            late = f"・⚠️ 資料慢 {n} 個交易日" if n else ""
+            late = f"・⚠️ 資料慢 {late_days} 個交易日" if late_days else ""
             st.caption(f"資料日 {d['data_date']}（產生於 {d['generated_at'][:16].replace('T', ' ')}）{late}｜{d['coverage']['used']}／{d['coverage']['wanted']} 檔")
     if stopped:
         where = "每日排程已由站長緊急停止。" if remote_stop else "你已在這個畫面按下緊急停止（只影響你自己）。"
@@ -281,7 +294,7 @@ def render(dark: bool | None = None) -> None:
     tabs = st.tabs(["今日計畫", "2 年回測", "個股檢視", "規則與限制"])
     with tabs[0]:
         if d:
-            _tab_plan(d, stopped)
+            _tab_plan(d, stopped, late_days)
     with tabs[1]:
         if d:
             _tab_backtest(d, dark)

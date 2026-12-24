@@ -224,7 +224,8 @@ def test_code_cannot_trade():
 
 
 # ---------------------------------------------------------------- 頁面
-def _page(monkeypatch, d, stop=False, theme="極淨白"):
+def _page(monkeypatch, d, stop=False, theme="極淨白", late=0):
+    monkeypatch.setattr(P, "lag", lambda *a: late)
     monkeypatch.setattr(P, "load", (lambda: d) if d else (lambda: 1 / 0))
     monkeypatch.setattr(P, "load_control", lambda: stop)
     at = AppTest.from_string("from desk_ui.classic_page import render\nrender()", default_timeout=30)
@@ -263,3 +264,47 @@ def test_page_without_data_is_pending(monkeypatch):
 
 def test_table_escapes_html():
     assert "<script>" not in P.table(["a"], [["<script>"]]) and "★待核對" in P.table(["a"], [[None], [(None,)]])
+
+
+def test_stale_plan_is_not_listed(monkeypatch, result):
+    d = json.loads(json.dumps(result))
+    d["strategies"]["ema"]["live"]["plan"] = [dict(code="2330", name="台積電", close=100.0, shares=10, stop=95.0, target=None)]
+    t = _text(_page(monkeypatch, d, late=1).run())
+    assert "2330 台積電" not in t and "計畫已經過期" in t
+
+
+def test_idle_last_segment_does_not_beat_benchmark():
+    seg = [dict(ret=5)] * 3
+    v = C.verdict(dict(ret=30, mdd=10), seg, dict(n=30), dict(ret=20), [dict(ret=4)] * 3, active=False)
+    assert not v["ok"] and [c["ok"] for c in v["checks"]] == [True, False, True, True]
+
+
+def test_start_dates_are_reported(result):
+    for s in result["strategies"].values():
+        assert len(s["starts"]) == 4 and s["starts"][0]["ret"] == s["stats"]["ret"]
+
+
+TWSE = {"stat": "OK", "date": "20261224", "tables": [{"fields": []}, {"fields": ["證券代號", "名稱", "量", "筆", "額", "開", "高", "低", "收盤價"], "data": [
+    ["2330", "台積電", "14,879,244", "1", "1", "2,100.00", "2,140.00", "2,095.00", "2,120.00", "<p style= color:red>+</p>", "55.00"],
+    ["2412", "中華電", "5,000", "1", "1", "169.5", "171.5", "169", "170", "<p style= color:green>-</p>", "0.50"],
+    ["9999", "除息", "5,000", "1", "1", "10", "10", "10", "10", "<p>X</p>", "0.00"], ["8888", "無成交", "0", "0", "0", "--", "--", "--", "--", "<p> </p>", "0.00"]]}]}
+TPEX = {"stat": "ok", "date": "20261224", "tables": [{"fields": ["代號", "名稱", "收盤 ", "漲跌", "開盤 ", "最高 ", "最低", "成交股數"], "data": [
+    ["6488", "環球晶", "524.00", "+8.00", "538.00", "538.00", "516.00", "2,979,000"], ["6231", "系微", "281", "除權", "289", "299", "269", "1"]]}]}
+
+
+def test_official_close_parsing():
+    from datetime import date
+    r = J.official_day(date(2026, 12, 24), lambda u: TWSE if "twse" in u else TPEX)
+    assert r["2330"] == (2100, 2140, 2095, 2120, 14879244, 55) and r["2412"][5] == -.5 and r["6488"] == (538, 538, 516, 524, 2979000, 8)
+    assert set(r) == {"2330", "2412", "6488"}
+    assert J.official_day(date(2026, 12, 25), lambda u: TWSE if "twse" in u else TPEX) == {}      # 日期不符不採用
+    assert J.official_day(date(2026, 12, 24), lambda u: 1 / 0) == {}
+
+
+def test_fill_latest_only_when_prices_connect():
+    f = bars(_flat(80), end="2026-12-23")
+    row = (101, 103, 100, 102, 5e6, 2)
+    out, days = J.fill_latest({"a": f, "b": f, "c": f, "d": None}, NOW, lambda d: {"a": row, "b": (201, 203, 200, 202, 5e6, 2)} if d.day == 24 else {})
+    assert days == ["2026-12-24"] and out["a"].Close.iloc[-1] == 102 and len(out["a"]) == 81
+    assert len(out["b"]) == len(out["c"]) == 80 and out["d"] is None
+    assert len(f) == 80

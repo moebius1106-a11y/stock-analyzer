@@ -14,7 +14,7 @@ import pandas as pd
 
 from backtest import compute_mark_to_market_mdd, evaluate_trade_sample_adequacy
 
-REFRESH_REVISION = "11120-r138"
+REFRESH_REVISION = "11120-r139"
 
 FEE, SLIP, TAX, TAX_ETF = 0.001425, 0.001, 0.003, 0.001
 CAPITAL = 1_000_000.0
@@ -366,12 +366,12 @@ def buy_and_hold(frames: dict, start, end=None, *, etf=frozenset(), capital: flo
     return sum(legs) / len(legs) * capital if legs else pd.Series(dtype=float)
 
 
-def verdict(stats: dict, segs: list, t: dict, bench: dict, bench_segs: list) -> dict:
-    """看結果前就訂好的四個條件，全部成立才算通過。"""
+def verdict(stats: dict, segs: list, t: dict, bench: dict, bench_segs: list, active: bool = True) -> dict:
+    """看結果前就訂好的四個條件，全部成立才算通過。active：最後一段有實際持股；整段空手不算贏過 0050。"""
     def gt(a, b):
         return a is not None and b is not None and a > b
     checks = [("全期扣成本後贏過 0050 買進持有", gt(stats["ret"], bench.get("ret"))),
-              ("最後 20% 期間也贏過 0050", bool(segs and bench_segs) and gt(segs[-1]["ret"], bench_segs[-1]["ret"])),
+              ("最後 20% 期間也贏過 0050", active and bool(segs and bench_segs) and gt(segs[-1]["ret"], bench_segs[-1]["ret"])),
               ("最大回撤小於 15%", stats["mdd"] is not None and stats["mdd"] < 15),
               (f"交易至少 {PASS_TRADES} 筆", t["n"] >= PASS_TRADES)]
     return dict(ok=all(x for _, x in checks), checks=[dict(text=a, ok=bool(b)) for a, b in checks])

@@ -23,7 +23,7 @@ import math
 from datetime import date, datetime, time, timedelta
 from html import escape
 
-REFRESH_REVISION = "11120-r138"
+REFRESH_REVISION = "11120-r139"
 
 import numpy as np
 import pandas as pd
