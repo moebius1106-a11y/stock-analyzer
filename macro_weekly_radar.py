@@ -26,7 +26,7 @@ import yfinance as yf
 from desk_ui import macro_desk_ui as _mdui
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
-REFRESH_REVISION = "11120-r140"
+REFRESH_REVISION = "11120-r141"
 
 # 2026/12/11 全球跨市場週收盤歷史對照表（僅作長波段參考，最新數值一律以即時連線為準）
 WEEKLY_BASELINE_DATE = "2026/12/11"

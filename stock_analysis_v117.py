@@ -82,7 +82,7 @@ _policy = _load_policy()
 RESTRICTED_CODES = set(_policy.PERMANENT_BAN)
 ISOLATED_CODES = set(_policy.BLOCKED_CODES)
 
-REFRESH_REVISION = "11120-r140"
+REFRESH_REVISION = "11120-r141"
 
 
 # ============================================================================

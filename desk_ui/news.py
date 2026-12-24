@@ -13,10 +13,13 @@ import streamlit as st
 
 from . import muse
 
-REFRESH_REVISION = "11120-r140"
+REFRESH_REVISION = "11120-r141"
 
 # 新的放最上面。kind：新功能／改版／修正；new＝新手怎麼用；pro＝老手重點；mode＝前往的頁面
 UPDATES = [
+    dict(ver="R14.1", date="12/25", kind="新功能", title="個股頁加上六種經典策略",
+         new="台股診斷、ETF 與行動籌碼室都會列出這檔符合哪幾種策略、離條件還差多少。先看「2 年回測驗證」有沒有通過。",
+         pro="模擬帳戶 12/28 起逐日記帳，寫下就不重算；經典策略頁可用策略與狀態篩選全部股票。", mode="tw_stock"),
     dict(ver="R14.0", date="12/25", kind="新功能", title="經典策略：六種策略每日自動模擬",
          new="布林帶、唐奇安、EMA、移動止損、MACD、缺口回補，每天收盤後自動算好。先看有沒有「通過驗證」。",
          pro="2 年回測含成本、漲跌停與部位上限，分 60／20／20 三段對照 0050；回撤 15% 緊急停止且不自動恢復。", mode="classic_strategies"),

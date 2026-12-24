@@ -13,7 +13,7 @@ import streamlit as st
 
 from . import classic, policy
 
-REFRESH_REVISION = "11120-r140"
+REFRESH_REVISION = "11120-r141"
 BASE = "https://raw.githubusercontent.com/moebius1106-a11y/stock-analyzer/strategy-data/"
 ACTIONS = "https://github.com/moebius1106-a11y/stock-analyzer/actions/workflows/classic_strategies.yml"
 MAX_BYTES = 3_000_000
@@ -34,6 +34,10 @@ CSS = """<style>
 .cs-wrap table{border-collapse:collapse;width:100%;font-size:.88rem;color:var(--qt-ink)}
 .cs-wrap th{background:var(--qt-subtle);color:var(--qt-ink-2);text-align:right;font-weight:600;padding:8px 10px;white-space:nowrap}
 .cs-wrap td{border-top:1px solid var(--qt-line);text-align:right;padding:8px 10px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.cs-six{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:0 18px;margin:6px 0 2px}
+.cs-row{border-top:1px solid var(--qt-line);padding:7px 0;font-size:.86rem;line-height:1.5;font-variant-numeric:tabular-nums}
+.cs-row small{display:block;color:var(--qt-ink-2);font-size:.8rem}
+.cs-foot{color:var(--qt-ink-2);font-size:.8rem;line-height:1.55;margin-top:6px}
 .cs-wrap th:first-child,.cs-wrap td:first-child{text-align:left}
 </style>"""
 
@@ -73,6 +77,58 @@ def load_control():
     """手動停止狀態另外讀一次：行情抓取失敗的日子，停止仍要立即反映。"""
     ev = _get("control.json")["events"]
     return bool(ev) and ev[-1]["action"] == "stop"
+
+
+def ready(timeout=0.0):
+    """個股頁用：背景讀取每日結果，最多等 timeout 秒，沒好就回傳 None。"""
+    from concurrent.futures import wait
+
+    import market_live as ml
+    job = ml.background_jobs().submit("classic", load)
+    wait([job], timeout=timeout)
+    try:
+        return ml._ready(job)
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------- 個股頁
+def stock_status(d, code, frame=None, now=None):
+    """這檔的六策略現況。優先用每日結果；清單外的股票用個股頁的日線現算。興櫃、可轉債、槓桿 ETF、已下市不算。"""
+    from .classic_job import SKIP, closed_only, continuous
+    c = policy.bare(code)
+    if not c or c in SKIP or c in policy.EMERGING or policy.no_diagnosis_text(c):
+        return None
+    got = ((d or {}).get("stocks") or {}).get(c)
+    if got or frame is None:
+        return got
+    f = classic.prepare(frame)
+    f = continuous(closed_only(f, now or datetime.now(TAIPEI)))[0] if f is not None else None
+    return classic.status(f) if f is not None and len(f) >= classic.MIN_BARS else None
+
+
+def stock_html(d, x, now) -> str:
+    """個股頁的六策略摘要：只列條件與現況，不改變主結論與主防守價。"""
+    if not x:
+        return ""
+    late = lag(x["day"], now)
+    rows, on = [], []
+    checked = {k: v["verdict"]["ok"] for k, v in ((d or {}).get("strategies") or {}).items()}
+    good = [classic.STRATEGIES[k]["name"] for k in classic.STRATEGIES if checked.get(k)]
+    proof = NA if not checked else f"通過的有 {'、'.join(good)}，其餘未通過" if good else "六種都未通過，只適合觀察"
+    for k, info in classic.STRATEGIES.items():
+        r = x["rows"][k]
+        if r["state"] in ("entry", "hold"):
+            on.append(info["name"])
+        tag = {"entry": "cs-ok", "exit": "cs-no"}.get(r["state"], "")
+        rec = "這檔沒有交易紀錄" if not r["n"] else f'這檔只有 {r["n"]} 筆，太少不列勝率' if r["n"] < 10 else f'這檔 {r["n"]} 筆・勝率 {r["win"]}%・平均每筆 {r["avg"]:+.1f}%'
+        stop = f'・模擬停損 {r["stop"]:,.2f}' if r["stop"] else ""
+        rows.append(f'<div class="cs-row"><b>{escape(info["name"])}</b> <span class="cs-tag {tag}">{classic.STATE[r["state"]]}</span>'
+                    f'<small>{escape(r["level"])}{stop}</small><small>{rec}</small></div>')
+    head = f'符合 {len(on)} 種{"：" + "、".join(on) if on else ""}'
+    return (f'{CSS}<section class="cs-card" aria-label="六種經典策略" style="margin:8px 0"><b>六種經典策略・{escape(head)}</b><div class="cs-foot" style="margin:2px 0 6px">2 年回測驗證：{proof}</div><div class="cs-six">{"".join(rows)}</div>'
+            f'<div class="cs-foot">{escape(x["day"])} 收盤{f"（★落後 {late} 個交易日）" if late else ""}，績效從 {escape(x["start"])} 起算、已扣成本，單檔筆數少、僅供參考。'
+            '六種策略的停損是各自規則算出的模擬值；要不要進場與防守價，一律以上方主結論與主防守價為準。</div></section>')
 
 
 # ---------------------------------------------------------------- 顯示
@@ -121,7 +177,8 @@ def lag(day: str, now: datetime) -> int:
 def curve_fig(d: dict, keys, dark: bool):
     import plotly.graph_objects as go
     ink, grid = ("#F0F3F6", "#252F3D") if dark else ("#14171A", "#E2E5E9")
-    colors = dict(zip(classic.STRATEGIES, ("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9")))   # 色盲可分辨，不用紅綠
+    colors = dict(zip(classic.STRATEGIES, ("#338CED", "#E76624", "#00A888", "#D28E05", "#E24D8B", "#9887EF") if dark
+                      else ("#257DE0", "#F47230", "#00B894", "#F2A600", "#EE7FAC", "#6A4CE2")))   # 深淺色各一組，不用紅綠
     fig = go.Figure()
     lines = [(d["strategies"][k]["name"], d["strategies"][k]["curve"], colors[k], "solid", 2) for k in keys]
     lines += [("0050 買進持有", d["bench"]["curve"], ink, "dash", 2), ("等權買進持有", d["equal"]["curve"], "#8E99A8", "dot", 2)]
@@ -152,7 +209,7 @@ def _tab_plan(d, stopped, late=0):
                              "—" if x["target"] is None else f'{x["target"]:,.2f}', f'{x["shares"]:,}', f'{(x["close"] - x["stop"]) * x["shares"]:,.0f}'])
                 seen.setdefault(f'{x["code"]} {x["name"]}', []).append(s["name"])
         for h in lv["holdings"]:
-            row = [f'{h["code"]} {h["name"]}', s["name"], h["entry"], f'{h["entry_px"]:,.2f}', f'{h["close"]:,.2f}', (h["pct"],), f'{h["stop"]:,.2f}']
+            row = [f'{h["code"]} {h["name"]}', s["name"], h["entry"], f'{h["entry_px"]:,.2f}', f'{h["close"]:,.2f}' + ("（★沿用舊收盤）" if h.get("late") else ""), (h["pct"],), f'{h["stop"]:,.2f}']
             (outs if h["out"] or stopped else holds).append(row + [h["out"] or "緊急停止"] if h["out"] or stopped else row)
     if not stopped and not late:
         st.markdown(f"##### 下一個交易日的模擬進場（{len(buys)} 筆）")
@@ -166,12 +223,37 @@ def _tab_plan(d, stopped, late=0):
     st.markdown(f"##### 目前模擬持股（{len(holds)} 筆）")
     st.markdown(table(["股票", "策略", "進場日", "進場價", "收盤", "損益", "停損"], holds) if holds else "目前沒有模擬持股。", unsafe_allow_html=True)
     st.markdown(f"##### 每日模擬帳戶（{d['live_start']} 起算）")
+    if date.fromisoformat(d["data_date"]) < date.fromisoformat(d["live_start"]):
+        st.info(f"模擬從 {d['live_start']} 開盤開始，當天收盤後會出現第一筆紀錄。")
+    st.caption("逐日記帳：寫下的成交與淨值不會重算，之後增減清單或修改規則都不影響過去的紀錄。")
     rows = []
     for s in d["strategies"].values():
         lv = s["live"]
         state = f"緊急停止（{lv['why']}）" if lv["halted"] else "熔斷中，暫停進場" if lv["paused"] else "執行中"
         rows.append([s["name"], state, f'{lv["equity"]:,}', (lv["ret"],), lv["days"], lv["trade_count"]])
     st.markdown(table(["策略", "狀態", "淨值（元）", "報酬", "交易日數", "已結束筆數"], rows), unsafe_allow_html=True)
+    if not late and not stopped:
+        _signals(d)
+
+
+def _signals(d):
+    """全部股票 × 六策略：哪些今天剛符合、哪些條件持續中。"""
+    stocks = d.get("stocks") or {}
+    if not stocks:
+        return
+    names = {c: n for c, _, n, *_ in policy.WATCHLIST}
+    st.markdown("##### 全部股票的六策略狀態")
+    st.caption("這裡列出所有符合條件的股票，不受模擬帳戶的部位上限影響。點「個股檢視」或台股診斷可看單檔細節。")
+    c1, c2 = st.columns(2)
+    key = c1.selectbox("策略", ["六種合計", *classic.STRATEGIES], format_func=lambda k: k if k == "六種合計" else classic.STRATEGIES[k]["name"], key="classic_sig")
+    want = c2.selectbox("狀態", ["entry", "hold", "exit"], format_func=classic.STATE.get, key="classic_sig_state")
+    rows = []
+    for c, x in stocks.items():
+        hit = [k for k in ([key] if key in classic.STRATEGIES else classic.STRATEGIES) if x["rows"][k]["state"] == want]
+        if hit:
+            rows.append([f"{c} {names.get(c, '')}", x["day"][5:], f'{x["close"]:,.2f}', len(hit), "、".join(classic.STRATEGIES[k]["name"] for k in hit)])
+    rows.sort(key=lambda r: (-r[3], r[0]))
+    st.markdown(table(["股票", "資料日", "收盤", "符合數", "策略"], rows) if rows else "目前沒有股票符合。", unsafe_allow_html=True)
 
 
 def _tab_backtest(d, dark):

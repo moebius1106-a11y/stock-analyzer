@@ -54,7 +54,7 @@ def test_macro_desk_ui_html_components_light_and_dark():
         )
         assert "即時連線" in hc and "部分缺失" in hc
 
-    assert mdui.REFRESH_REVISION == "11120-r140"
+    assert mdui.REFRESH_REVISION == "11120-r141"
 
 
 def test_macro_desk_ui_plotly_charts_and_empty_guards():

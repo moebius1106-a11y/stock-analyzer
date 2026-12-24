@@ -94,7 +94,7 @@ def test_header_without_state_is_unchanged_behaviour():
     import market_live
     head, strip = market_live.header_html(_snap(38437.38))
     assert "lm-" not in head + strip
-    assert "38,437.38" in strip and "V11.12.0 R14.0" in head
+    assert "38,437.38" in strip and "V11.12.0 R14.1" in head
 
 
 def test_header_with_state_rolls_only_on_new_data():
@@ -193,4 +193,4 @@ def test_release_revision_includes_motion_module():
     import mobile_chip_hub
     app = (ROOT / "app.py").read_text(encoding="utf8")
     assert '"desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report"' in app
-    assert {m.REFRESH_REVISION for m in (lm, market_live, mobile_chip_hub, daily_warroom_report)} == {"11120-r140"}
+    assert {m.REFRESH_REVISION for m in (lm, market_live, mobile_chip_hub, daily_warroom_report)} == {"11120-r141"}

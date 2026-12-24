@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r140"
+REFRESH_REVISION = "11120-r141"
 
 
 def _refresh_ticks_if_due(
@@ -3391,6 +3391,12 @@ def render_mobile_chip_hub_mode(
             if _s28_pack:
                 st.markdown(_s28.stock_html(_s28_pack, yf_tk, datetime.now(TAIPEI_TZ), dark=_is_dark_theme()),
                             unsafe_allow_html=True)
+            # R14.1：六種經典策略現況；背景載入，還沒好就先不顯示
+            from desk_ui import classic_page as _cp
+            _cp_d = _cp.ready(timeout=0.05)
+            _cp_html = _cp.stock_html(_cp_d, _cp.stock_status(_cp_d, yf_tk), datetime.now(TAIPEI_TZ))
+            if _cp_html:
+                st.markdown(_cp_html, unsafe_allow_html=True)
         shown = not restricted and render_desk(
             frame, ew_res, note, "daily_desk_"+yf_tk, name=cur.get("name") or sel_code,
             symbol=yf_tk, status=badge, price=cur.get("price"), pct=cur.get("pct_change"),

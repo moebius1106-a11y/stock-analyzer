@@ -41,7 +41,7 @@ def _align_release():
                      "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel",
                      "desk_ui.classic", "desk_ui.classic_job", "desk_ui.classic_page", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r140":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r141":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -3919,6 +3919,16 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
             _s28_pack, _ = _s28.ready(timeout=6)
             if _s28_pack:
                 st.markdown(_s28.stock_html(_s28_pack, ticker_raw, datetime.now(TAIPEI_TZ), dark=_dark), unsafe_allow_html=True)
+        # R14.1：六種經典策略現況（收盤資料，不影響主結論與主防守價）
+        if mode_type in ("tw", "etf"):
+            from desk_ui import classic_page as _cp
+            try:
+                _cp_d, _cp_now = _cp.ready(timeout=4), datetime.now(TAIPEI_TZ)
+                _cp_html = _cp.stock_html(_cp_d, _cp.stock_status(_cp_d, ticker_raw, df_asset, _cp_now), _cp_now)
+            except Exception:
+                _cp_html = '<p>六種經典策略：★待核對（日線格式無法解析）</p>'
+            if _cp_html:
+                st.markdown(_cp_html, unsafe_allow_html=True)
     has_ma20_flag = res.get('ma_status', {}).get('has_ma20', True)
     is_downtrend = bool(has_ma20_flag and (res.get('is_breakdown', False) or (res['close'] < res['ma_status']['ma20_val'])))
     close = safe_float(res.get('close', 0.0))

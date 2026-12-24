@@ -14,7 +14,7 @@ import pandas as pd
 
 from backtest import compute_mark_to_market_mdd, evaluate_trade_sample_adequacy
 
-REFRESH_REVISION = "11120-r140"
+REFRESH_REVISION = "11120-r141"
 
 FEE, SLIP, TAX, TAX_ETF = 0.001425, 0.001, 0.003, 0.001
 CAPITAL = 1_000_000.0
@@ -135,18 +135,71 @@ def _locked(a, i, up):
     return chg >= 0.095 if up else chg <= -0.095
 
 
+_FLOATS = ("cash", "peak", "equity", "week_base", "month_base")
+_FLAGS = ("halted", "why", "week_block", "month_block", "paused")
+
+
+def _plain(v):
+    """轉成 JSON 可存的型別；日期存 ISO 字串、缺值存 None。"""
+    if isinstance(v, dict):
+        return {k: _plain(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_plain(x) for x in v]
+    if isinstance(v, (pd.Timestamp, date)):
+        return iso(v)
+    if isinstance(v, (bool, str)) or v is None:
+        return v
+    if isinstance(v, (int, np.integer)):
+        return int(v)
+    return float(v) if math.isfinite(v) else None
+
+
+def _nan(v):
+    return float("nan") if v is None else v
+
+
+def _rescale(x: dict, f: float) -> None:
+    """還原權息後歷史價格整條平移：持股換到新的價格基準，市值與成本不變。"""
+    for k in ("px", "stop", "target", "top", "close", "dist", "stop_at", "entry_px"):
+        if k in x:
+            x[k] *= f
+    x["shares"] = x["shares"] / f
+
+
+def _pending(events, applied) -> list:
+    """還沒處理過的手動停止／恢復。與已處理的紀錄比對共同開頭，其餘都要處理。"""
+    rows = [(e["date"], e["action"]) for e in events or []]
+    done = [tuple(x) for x in applied]
+    k = 0
+    while k < min(len(rows), len(done)) and rows[k] == done[k]:
+        k += 1
+    return rows[k:]
+
+
 def simulate(frames: dict, key: str, *, start, end=None, meta: dict | None = None, capital: float = CAPITAL,
-             events: list | None = None, limits: dict | None = None) -> dict:
+             events: list | None = None, limits: dict | None = None, state: dict | None = None, block=frozenset()) -> dict:
     """單一策略、單一帳戶、多檔股票。meta：{代號: (名稱, 族群, 是否 ETF)}。
-    events：[{"date": "YYYY-MM-DD", "action": "stop" 或 "resume"}]，手動緊急停止，於當天收盤後生效。"""
+    events：[{"date": "YYYY-MM-DD", "action": "stop" 或 "resume"}]，手動緊急停止，於當天收盤後生效。
+    state：上次回傳的 state，從下一個交易日接續；已寫下的成交與淨值不重算。block：只准出場、不准新進場的代號。"""
     lim = {**LIMITS, **(limits or {})}
     meta = meta or {}
     days_all = calendar(frames)
     start = pd.Timestamp(start)
+    if state:
+        start = max(start, pd.Timestamp(state["last_day"]) + pd.Timedelta(days=1))
     days = [d for d in days_all if d >= start and (end is None or d <= pd.Timestamp(end))]
     before = [d for d in days_all if d < start]
+    if state:
+        before = [d for d in before if d <= pd.Timestamp(state["last_day"])] or [pd.Timestamp(state["last_day"])]
     data = {s: _arrays(f, key) for s, f in frames.items()}
-    queue = sorted(((pd.Timestamp(e["date"]), e["action"]) for e in events or []), key=lambda x: x[0])
+    none = dict(pos={}, trail=None, exit=None, max_hold=None)      # 今天抓不到日線的持股：保留部位、沿用上次收盤
+    applied = [tuple(x) for x in state["applied"]] if state else []
+    todo = _pending(events, applied)
+    if len(todo) < len(events or []):
+        applied = [(e["date"], e["action"]) for e in events][:len(events) - len(todo)]
+    elif todo:
+        applied = []
+    queue = sorted(((pd.Timestamp(d), a) for d, a in todo), key=lambda x: x[0])
 
     cash, peak, equity = float(capital), float(capital), float(capital)
     pos: dict = {}
@@ -156,11 +209,29 @@ def simulate(frames: dict, key: str, *, start, end=None, meta: dict | None = Non
     week_base = month_base = float(capital)
     week_block = month_block = False         # 觸發後整週／整月都不進場，不因淨值回升提早解除
     last_close: dict = {}
-    if before:
+    seen: dict = {}                          # 每檔最後一次有收盤價的日期
+    if state:
+        cash, peak, equity, week_base, month_base = (float(state[k]) for k in _FLOATS)
+        halted, why, week_block, month_block, _ = (state[k] for k in _FLAGS)
+        pos = {k: {**p, "day": pd.Timestamp(p["day"]), "target": _nan(p["target"])} for k, p in state["pos"].items()}
+        plan = [{**x, "stop_at": _nan(x["stop_at"]), "target": _nan(x["target"])} for x in state["plan"]]
+        trades = [{**t, "entry": pd.Timestamp(t["entry"]), "exit": pd.Timestamp(t["exit"])} for t in state["trades"]]
+        curve = [(pd.Timestamp(d), v) for d, v in state["curve"]]
+        halts = [{**h, "day": pd.Timestamp(h["day"])} for h in state["halts"]]
+        exposure = list(state["exposure"])
+        for s, (d, c) in state["marks"].items():
+            last_close[s], seen[s] = c, pd.Timestamp(d)
+            i = data.get(s, none)["pos"].get(seen[s])
+            if i is not None and abs(data[s]["c"][i] / c - 1) > 1e-9:
+                f = data[s]["c"][i] / c
+                last_close[s] = data[s]["c"][i]
+                for x in ([pos[s]] if s in pos else []) + [x for x in plan if x["code"] == s]:
+                    _rescale(x, f)
+    elif before:
         for s, a in data.items():
             i = a["pos"].get(before[-1])
             if i is not None:
-                last_close[s] = a["c"][i]
+                last_close[s], seen[s] = a["c"][i], before[-1]
 
     def tax(s):
         return TAX_ETF if (meta.get(s) or ("", "", False))[2] else TAX
@@ -184,7 +255,7 @@ def simulate(frames: dict, key: str, *, start, end=None, meta: dict | None = Non
         found = []
         for s, a in data.items():
             i = a["pos"].get(day)
-            if i is None or s in pos or not a["entry"][i]:
+            if i is None or s in pos or s in block or not a["entry"][i]:
                 continue
             c = a["c"][i]
             dist = c - a["stop_at"][i] if np.isfinite(a["stop_at"][i]) else a["stop_dist"][i]
@@ -216,7 +287,8 @@ def simulate(frames: dict, key: str, *, start, end=None, meta: dict | None = Non
         """套用到 until（含）為止的手動停止／恢復；停止時取消買進計畫，持股排入出場。"""
         nonlocal halted, why, peak, plan
         while queue and queue[0][0] <= until:
-            _, act = queue.pop(0)
+            when, act = queue.pop(0)
+            applied.append((iso(when), act))
             if act == "stop" and not halted:
                 halted, why = True, "手動緊急停止"
                 halts.append(dict(day=day, label="手動緊急停止：全部出場"))
@@ -228,10 +300,10 @@ def simulate(frames: dict, key: str, *, start, end=None, meta: dict | None = Non
             for p in pos.values():
                 p["out"] = p["out"] or "緊急停止"
 
-    if before:
+    if before and not state:
         plan = make_plan(before[-1], False)
 
-    prev_day, pause_day = (before[-1] if before else None), False
+    prev_day, pause_day = (before[-1] if before else None), bool(state and state["paused"])
     for d in days:
         if prev_day is not None:
             if d.isocalendar()[:2] != prev_day.isocalendar()[:2]:
@@ -241,11 +313,11 @@ def simulate(frames: dict, key: str, *, start, end=None, meta: dict | None = Non
         manual(d - pd.Timedelta(days=1), d)     # 前一日（含假日）按下的停止，今天開盤前就生效
         # 開盤：先出後進
         for s in [s for s, p in pos.items() if p["out"]]:
-            i = data[s]["pos"].get(d)
+            i = data.get(s, none)["pos"].get(d)
             if i is not None and not _locked(data[s], i, up=False):
                 sell(s, data[s]["o"][i], d, pos[s]["out"])
         for x in plan:
-            s, a = x["code"], data[x["code"]]
+            s, a = x["code"], data.get(x["code"], none)
             i = a["pos"].get(d)
             if i is None or _locked(a, i, up=True) or s in pos:
                 continue
@@ -263,7 +335,7 @@ def simulate(frames: dict, key: str, *, start, end=None, meta: dict | None = Non
             pos[s] = dict(shares=shares, px=px, cost=cost, day=d, stop=stop, target=x["target"], top=o, held=0, out="")
         # 盤中：停損優先於目標；買進當天不賣
         for s in list(pos):
-            a, p = data[s], pos[s]
+            a, p = data.get(s, none), pos[s]
             i = a["pos"].get(d)
             if i is None or p["day"] == d or _locked(a, i, up=False):
                 continue
@@ -275,9 +347,9 @@ def simulate(frames: dict, key: str, *, start, end=None, meta: dict | None = Non
         for s, a in data.items():
             i = a["pos"].get(d)
             if i is not None:
-                last_close[s] = a["c"][i]
+                last_close[s], seen[s] = a["c"][i], d
         for s, p in pos.items():
-            a = data[s]
+            a = data.get(s, none)
             i = a["pos"].get(d)
             if i is None:
                 continue
@@ -310,12 +382,17 @@ def simulate(frames: dict, key: str, *, start, end=None, meta: dict | None = Non
         manual(d, d)
         plan = make_plan(d, pause_day)
         prev_day = d
+    keep = set(pos) | {x["code"] for x in plan}
+    saved = _plain(dict(last_day=prev_day, cash=cash, peak=peak, equity=equity, week_base=week_base, month_base=month_base,
+                        halted=halted, why=why, week_block=week_block, month_block=month_block, paused=pause_day, pos=pos, plan=plan,
+                        trades=trades, curve=curve, halts=halts, exposure=exposure, applied=applied,
+                        marks={s: (seen[s], last_close[s]) for s in keep if s in seen})) if prev_day is not None else None
     if queue:                                    # 最後一個交易日之後才按的停止，也要擋下計畫
         manual(queue[-1][0], queue[-1][0])
     holdings = [dict(code=s, shares=p["shares"], entry=p["day"], entry_px=p["px"], close=last_close.get(s, p["px"]),
-                     stop=p["stop"], target=p["target"], out=p["out"], pct=value(s) * (1 - FEE - tax(s)) / p["cost"] - 1)
+                     stop=p["stop"], target=p["target"], out=p["out"], late=bool(s in seen and prev_day is not None and seen[s] < prev_day), pct=value(s) * (1 - FEE - tax(s)) / p["cost"] - 1)
                 for s, p in pos.items()]
-    return dict(key=key, equity=pd.Series(dict(curve), dtype=float), trades=trades, holdings=holdings, plan=plan,
+    return dict(key=key, equity=pd.Series(dict(curve), dtype=float), trades=trades, holdings=holdings, plan=plan, state=saved,
                 halts=halts, halted=halted, why=why, paused=pause_day, cash=cash, capital=float(capital),
                 exposure=float(np.mean(exposure)) if exposure else 0.0, last_day=days[-1] if days else prev_day)
 
@@ -388,6 +465,51 @@ def single(df, key: str) -> dict | None:
     s = signals(f, key)
     r.update(frame=f[f.index >= begin], today=bool(s["entry"].iloc[-1]), stats=trade_stats(r["trades"]))
     return r
+
+
+def level(df: pd.DataFrame, key: str) -> str:
+    """離下一個進場條件還有多遠；只描述現況，不預測。"""
+    c, h, l = df.Close, df.High, df.Low
+    now = float(c.iloc[-1])
+
+    def gap(x):
+        return f"{x:,.2f}（{(x / now - 1) * 100:+.1f}%）"
+    if key == "bollinger":
+        return f"下軌 {gap(float(c.rolling(20).mean().iloc[-1] - 2 * c.rolling(20).std(ddof=0).iloc[-1]))}"
+    if key == "donchian":
+        return f"20 日最高 {gap(float(h.iloc[-20:].max()))}"
+    if key == "ema":
+        f, s = float(_ema(c, 20).iloc[-1]), float(_ema(c, 50).iloc[-1])
+        return f"EMA20 {f:,.2f}{'高於' if f > s else '低於'} EMA50 {s:,.2f}"
+    if key == "trailing":
+        return f"50 日均線 {gap(float(c.rolling(50).mean().iloc[-1]))}"
+    if key == "macd":
+        dif = _ema(c, 12) - _ema(c, 26)
+        hist = dif - dif.ewm(span=9, adjust=False, min_periods=9).mean()
+        return f"DIF {'在零軸上' if dif.iloc[-1] > 0 else '在零軸下'}、柱狀體{'為正' if hist.iloc[-1] > 0 else '為負'}"
+    o, pc = float(df.Open.iloc[-1]), float(c.iloc[-2])
+    return f"今日開盤較昨收 {(o / pc - 1) * 100:+.1f}%（要跳空 −2% 以上）"
+
+
+STATE = {"entry": "今日符合進場條件", "exit": "出現出場條件", "hold": "條件持續中", "flat": "未符合"}
+
+
+def status(df) -> dict | None:
+    """單檔六策略現況：狀態、離條件多遠、停損參考、這檔 2 年模擬的筆數／勝率／平均每筆。"""
+    f = prepare(df)
+    if f is None:
+        return None
+    rows = {}
+    for key in STRATEGIES:
+        r = single(f, key)
+        h = r["holdings"][0] if r["holdings"] else None
+        state = ("exit" if h["out"] else "hold") if h else "entry" if r["today"] else "flat"
+        x = r["plan"][0] if state == "entry" and r["plan"] else None
+        stop = h["stop"] if h else None if x is None else x["stop_at"] if np.isfinite(x["stop_at"]) else x["close"] - x["dist"]
+        t = r["stats"]
+        rows[key] = _plain(dict(state=state, level=level(f, key), stop=None if stop is None else round(float(stop), 2), since=h["entry"] if h else None,
+                                n=t["n"], win=None if t["win"] is None else round(t["win"]), avg=None if t["avg"] is None else round(t["avg"], 1)))
+    return dict(day=iso(f.index[-1]), start=iso(max(f.index[-1] - pd.DateOffset(years=2), f.index[min(MIN_BARS, len(f) - 1)])), close=round(float(f.Close.iloc[-1]), 2), rows=rows)
 
 
 def iso(d) -> str | None:
