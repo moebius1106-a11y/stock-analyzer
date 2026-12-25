@@ -14,7 +14,7 @@ from html import escape
 
 import streamlit as st
 
-REFRESH_REVISION = "11120-r153"
+REFRESH_REVISION = "11120-r154"
 THEME = "深空曜石・Muse 玻璃流光"
 FX_LEVELS = ["關閉", "低", "中", "高"]
 

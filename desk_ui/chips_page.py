@@ -13,7 +13,7 @@ import streamlit as st
 
 from . import chips, policy
 
-REFRESH_REVISION = "11120-r153"
+REFRESH_REVISION = "11120-r154"
 BASE = "https://raw.githubusercontent.com/moebius1106-a11y/stock-analyzer/chip-data/"
 TAIPEI = ZoneInfo("Asia/Taipei")
 NA = "★待核對"

@@ -16,7 +16,7 @@ from pathlib import Path
 from desk_ui import chips, policy
 from desk_ui.classic_job import SKIP, _num
 
-REFRESH_REVISION = "11120-r153"
+REFRESH_REVISION = "11120-r154"
 TAIPEI = timezone(timedelta(hours=8))
 KEEP_DAYS, PE_MONTHS, KEEP_WEEKS = 120, 36, 104
 FUND_CALLS = 270                  # FinMind 免費額度每小時 300 次，留餘裕
@@ -39,6 +39,7 @@ REPORTS = {
     ("TP", "lend"): (TP + "margin/sbl?date={s}&response=json", 0, [("sl", 12, "當日餘額", 1000)]),
     ("TP", "pe"): (TP + "afterTrading/peQryDate?date={s}&response=json", 0, [("pe", None, "本益比", 1), ("pb", None, "股價淨值比", 1), ("dy", None, "殖利率(%)", 1)]),
 }
+DEPTH = {"TW": KEEP_DAYS, "TP": 10}          # 櫃買中心對自動主機回應很慢：只抓最近 10 日，更早的由 backfill 一次補齊
 DAILY_KINDS = ("inst", "ratio", "margin", "day", "lend")
 
 
@@ -49,7 +50,7 @@ def universe() -> list[tuple]:
 
 def _get(url):
     import requests
-    r = requests.get(url, headers=UA, timeout=(6, 40))
+    r = requests.get(url, headers=UA, timeout=(6, 25))
     r.raise_for_status()
     return r.json()
 
@@ -133,6 +134,7 @@ def reopen_holes(market, stocks, codes, done) -> None:
     first = {kind: REPORTS[market, kind][2][0][0] for kind in DAILY_KINDS}
     seen = {kind: {day for c in codes for day, v in zip(stocks[c]["d"]["dates"], stocks[c]["d"][col]) if v is not None} for kind, col in first.items()}
     traded = set().union(*seen.values())
+    traded = set(sorted(traded)[-DEPTH[market]:])          # 只重抓這個市場會抓的範圍
     for kind in DAILY_KINDS:
         key = f"{market}:{kind}"
         done[key] = [d for d in done.get(key, []) if d in seen[kind] or d not in traded]
@@ -177,7 +179,7 @@ def fill_market(market, stocks: dict, codes: set, done: dict, today: date, deadl
                 if got or (got == {} and day not in days[:5]):      # 近 5 日可能只是還沒公布，下次再看
                     done[key].append(day.isoformat())
         return True
-    days = trading_days(today, KEEP_DAYS)
+    days = trading_days(today, min(KEEP_DAYS, DEPTH[market]))
     if not daily(days[:5]):
         return bad
     # 估值：最近一個交易日＋每月最後一個有資料的日子
@@ -377,9 +379,9 @@ def wants_fund(st, etf, today: date) -> tuple:
     return 2, (today - date.fromisoformat(st["fund_at"])).days >= 7
 
 
-def fill_fundamentals(stocks, meta, today: date, get=_get, pause=.35) -> list[str]:
+def fill_fundamentals(stocks, meta, today: date, get=_get, pause=.35, used=0) -> list[str]:
     todo = sorted((p, st["fund_at"] or "", c) for c, st in stocks.items() for p, ok in [wants_fund(st, meta[c][4], today)] if ok)
-    used, bad = 0, []
+    bad = []
     for _, _, c in todo:
         if used >= FUND_CALLS:
             break
@@ -419,9 +421,8 @@ def fill_holders(stocks, get=_get) -> list[str]:
 
 
 # ---------------------------------------------------------------- 清單外的股票：網頁上即時整理單一檔
-def one_stock(code: str, name: str, today: date, get=_get) -> dict:
-    st = new_stock(code, name)
-    start = today - timedelta(days=130)
+def daily_history(code: str, start: date, get=_get) -> dict:
+    """單一股票的每日籌碼（4 次請求）：{日期: {欄位: 值}}，單位與官方日報相同。"""
     days: dict = {}
     for r in finmind("TaiwanStockInstitutionalInvestorsBuySell", code, start, get):
         k = {"Foreign_Investor": "f", "Investment_Trust": "t", "Dealer_self": "s", "Dealer_Hedging": "s", "Dealer": "s"}.get(r["name"])
@@ -433,6 +434,38 @@ def one_stock(code: str, name: str, today: date, get=_get) -> dict:
                        ("TaiwanStockDayTrading", lambda r: dict(dt=round(r["Volume"] / 1000, 3)))):
         for r in finmind(kind, code, start, get):
             days.setdefault(r["date"], {}).update(conv(r))
+    return days
+
+
+def backfill(stocks, codes, today: date, get=_get, pause=.35) -> tuple[int, list[str]]:
+    """上櫃股較早的籌碼一次補齊。只填空格，不覆蓋已有的官方日報；每檔做完記下日期，不重複做。"""
+    used, bad, since = 0, [], trading_days(today, KEEP_DAYS)[-1]
+    for c in sorted(codes):
+        st = stocks[c]
+        if st.get("back"):
+            continue
+        try:
+            got = daily_history(c, since, get)
+        except QuotaError:
+            return used, [*bad, "FinMind 額度用完，歷史籌碼下次接著補"]
+        except Exception as e:
+            used += 4
+            bad.append(f"歷史籌碼 {c} {str(e)[:40]}")
+            continue
+        used += 4
+        for day, values in got.items():
+            d = st["d"]
+            at = d["dates"].index(day) if day in d["dates"] else None
+            put_day(st, day, {k: v for k, v in values.items() if at is None or d[k][at] is None})
+        if got:
+            st["back"] = today.isoformat()
+        time.sleep(pause)
+    return used, bad
+
+
+def one_stock(code: str, name: str, today: date, get=_get) -> dict:
+    st = new_stock(code, name)
+    days = daily_history(code, today - timedelta(days=130), get)
     for d in sorted(days):
         put_day(st, d, days[d])
     if not st["d"]["dates"]:
@@ -563,7 +596,8 @@ def main(argv=None) -> int:
         bad = [x for j in jobs for x in j.result()]
     alerts, miss = fetch_alerts(codes, today)
     bad += miss
-    bad += fill_holders(stocks) + fill_fundamentals(stocks, meta, today)
+    used, miss = backfill(stocks, codes["TP"], today)
+    bad += miss + fill_holders(stocks) + fill_fundamentals(stocks, meta, today, used=used)
     keep = {d.isoformat() for d in trading_days(today, KEEP_DAYS)}
     for st in stocks.values():
         d = st["d"]

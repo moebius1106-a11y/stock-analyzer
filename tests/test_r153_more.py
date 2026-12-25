@@ -143,3 +143,40 @@ def test_visitors_are_told():
     assert u["ver"] == "R15.3" == news.NEWS_ID and u["mode"] == "chips" and u["kind"] == "新功能"
     steps = muse.TOURS["news"][2]
     assert [s[0] for s in steps[:2]] == ["chips", "chips"] and [s[2][0] for s in steps] == list("①②③④⑤⑥⑦")
+
+
+def finmind_get(url):
+    kind = url.split("dataset=")[1].split("&")[0]
+    code = url.split("data_id=")[1].split("&")[0]
+    out = []
+    for d in J.trading_days(DAY, 30):
+        base = dict(stock_id=code, date=d.isoformat())
+        out += {"TaiwanStockInstitutionalInvestorsBuySell": [{**base, "name": n, "buy": b, "sell": s} for n, b, s in (("Foreign_Investor", 725508, 497955), ("Investment_Trust", 6000, 281000), ("Dealer_self", 4200, 8866), ("Dealer_Hedging", 65699, 43532))],
+                "TaiwanStockShareholding": [{**base, "ForeignInvestmentSharesRatio": 30.55}],
+                "TaiwanStockMarginPurchaseShortSale": [{**base, "MarginPurchaseTodayBalance": 838, "ShortSaleTodayBalance": 1}],
+                "TaiwanStockDayTrading": [{**base, "Volume": 678000}]}[kind]
+    return dict(status=200, msg="success", data=out)
+
+
+def test_backfill_matches_official_and_never_overwrites():
+    st = {"6223": J.new_stock("6223", "")}
+    J.put_day(st["6223"], "2026-12-24", dict(f=999.0))                 # 已有的官方值
+    used, bad = J.backfill(st, {"6223"}, TODAY, finmind_get, 0)
+    d = st["6223"]["d"]
+    assert used == 4 and not bad and len(d["dates"]) == 30 and d["f"][-1] == 999.0
+    assert (d["f"][0], d["t"][0], d["s"][0], d["fr"][0], d["mg"][0], d["dt"][0]) == (227.553, -275.0, 17.501, 30.55, 838, 678.0)
+    assert C.valid(st["6223"]) and J.backfill(st, {"6223"}, TODAY, lambda u: pytest.fail("again"), 0) == (0, [])
+
+
+def test_backfill_quota_leaves_it_for_next_time():
+    def over(url):
+        raise RuntimeError("402 Client Error")
+    st = {"6223": J.new_stock("6223", "")}
+    assert J.backfill(st, {"6223"}, TODAY, over, 0)[1] and not st["6223"].get("back")
+
+
+def test_otc_only_asks_recent_days(monkeypatch):
+    monkeypatch.setattr(J, "PE_MONTHS", 0)
+    seen = set()
+    J.fill_market("TP", {"6223": J.new_stock("6223", "")}, {"6223"}, {}, TODAY, 9e18, lambda u: seen.add(u.split("date=")[1][:10]) or dict(stat="none"), 0)
+    assert len(seen) == 10
