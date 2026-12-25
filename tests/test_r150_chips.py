@@ -295,3 +295,44 @@ def test_turns_and_streaks():
     assert "日賣超後，最近一天轉買" in text and x["rev_run"] >= 12 and f"已連 {x['rev_run']} 個月年增" in text
     st["fin"][-1][2] = 900.0
     assert C.facts(st, price(), TODAY)["gm_high"] == len(st["fin"])
+
+
+def test_network_failure_is_retried_not_forgotten(monkeypatch):
+    """連線失敗不能當成那天沒資料；舊版已誤記的日子也要重新開放。"""
+    monkeypatch.setattr(J, "KEEP_DAYS", 8)
+    monkeypatch.setattr(J, "PE_MONTHS", 0)
+    old = J.trading_days(TODAY, 8)[-1]
+    down = {"on": True}
+
+    def get(url):
+        kind = next(k for k in (*J.DAILY_KINDS, "pe") if url.startswith(J.REPORTS["TW", k][0].split("{")[0]))
+        if down["on"] and kind == "ratio" and f"{old:%Y%m%d}" in url:
+            raise ConnectionError("timeout")
+        fields, row, _ = TWO.get(("TW", kind)) or (["代號", "名稱", *"abcdefghij", "當日餘額"], ["2330", "", *["0"] * 10, "5,000"], None)
+        return dict(stat="OK", date=url.split("date=")[1][:8], fields=fields, data=[row])
+    st, done = {"2330": J.new_stock("2330", "")}, {}
+    J.fill_market("TW", st, {"2330"}, done, TODAY, 9e18, get, 0)
+    assert old.isoformat() not in done["TW:ratio"] and st["2330"]["d"]["fr"][0] is None
+    done["TW:ratio"].append(old.isoformat())
+    down["on"] = False
+    J.fill_market("TW", st, {"2330"}, done, TODAY, 9e18, get, 0)
+    assert st["2330"]["d"]["fr"][0] == 67.38
+
+
+def test_valuation_comes_before_old_days(monkeypatch):
+    order = []
+    monkeypatch.setattr(J, "KEEP_DAYS", 7)
+    monkeypatch.setattr(J, "PE_MONTHS", 1)
+
+    def get(url):
+        order.append(next(k for k in (*J.DAILY_KINDS, "pe") if url.startswith(J.REPORTS["TW", k][0].split("{")[0])))
+        return dict(stat="none")
+    J.fill_market("TW", {"2330": J.new_stock("2330", "")}, {"2330"}, {}, TODAY, 9e18, get, 0)
+    assert order.index("pe") == 25 and order[-1] != "pe"
+
+
+def test_notice_text_has_no_markup():
+    f, r = NOTICE_TW
+    row = list(r)
+    row[4] = "當沖占 64.13%<font color='#FF0000'>﹝第十三款﹞</font>。"
+    assert J.parse_alerts("notice", J.ALERTS["TW", "notice"][1], dict(stat="OK", fields=f, data=[row]), {"2330"})["2330"][0]["text"] == "當沖占64.13%﹝第十三款﹞。"

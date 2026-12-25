@@ -16,7 +16,7 @@ from pathlib import Path
 from desk_ui import chips, policy
 from desk_ui.classic_job import SKIP, _num
 
-REFRESH_REVISION = "11120-r150"
+REFRESH_REVISION = "11120-r151"
 TAIPEI = timezone(timedelta(hours=8))
 KEEP_DAYS, PE_MONTHS, KEEP_WEEKS = 120, 36, 104
 FUND_CALLS = 270                  # FinMind 免費額度每小時 300 次，留餘裕
@@ -124,36 +124,56 @@ def month_ends(today: date, n: int) -> list[date]:
     return out
 
 
+def reopen_holes(market, stocks, codes, done) -> None:
+    """標成抓過、但整個市場那天都是空的（同一天其他報表卻有資料）：代表當時連線失敗，重新開放補抓。"""
+    first = {kind: REPORTS[market, kind][2][0][0] for kind in DAILY_KINDS}
+    seen = {kind: {day for c in codes for day, v in zip(stocks[c]["d"]["dates"], stocks[c]["d"][col]) if v is not None} for kind, col in first.items()}
+    traded = set().union(*seen.values())
+    for kind in DAILY_KINDS:
+        key = f"{market}:{kind}"
+        done[key] = [d for d in done.get(key, []) if d in seen[kind] or d not in traded]
+
+
 def fill_market(market, stocks: dict, codes: set, done: dict, today: date, deadline: float, get, pause: float) -> list[str]:
-    """補一個市場缺的日報，新的日子先補；到時限就停，下次接著補。回傳失敗說明。"""
+    """補一個市場缺的日報：先近 5 日，再估值，最後補舊的；到時限就停，下次接著補。回傳失敗說明。"""
     bad = []
+    reopen_holes(market, stocks, codes, done)
 
     def one(kind, day):
         if time.time() > deadline:
             return None
         url = REPORTS[market, kind][0].format(d=f"{day:%Y%m%d}", s=f"{day:%Y/%m/%d}")
-        try:
-            return parse_report(market, kind, day, get(url))
-        except Exception as e:
-            bad.append(f"{market} {kind} {day:%m/%d} {str(e)[:40]}")
-            return {}
-        finally:
-            time.sleep(pause)
+        for again in range(2):
+            try:
+                return parse_report(market, kind, day, get(url))
+            except ValueError as e:                        # 官方有回應，但那天沒有資料
+                bad.append(f"{market} {kind} {day:%m/%d} {str(e)[:40]}")
+                return {}
+            except Exception as e:                         # 連線問題：隔一下再試一次，仍失敗就留到下次
+                bad.append(f"{market} {kind} {day:%m/%d} 連線失敗 {type(e).__name__}")
+                time.sleep(pause * 3)
+            finally:
+                time.sleep(pause)
+        return False
+
+    def daily(some) -> bool:
+        for day in some:
+            for kind in DAILY_KINDS:
+                key = f"{market}:{kind}"
+                if day.isoformat() in done.setdefault(key, []):
+                    continue
+                got = one(kind, day)
+                if got is None:
+                    return False
+                if got:
+                    for c in codes & set(got):
+                        put_day(stocks[c], day.isoformat(), got[c])
+                if got or (got == {} and day not in days[:5]):      # 近 5 日可能只是還沒公布，下次再看
+                    done[key].append(day.isoformat())
+        return True
     days = trading_days(today, KEEP_DAYS)
-    recent = {d.isoformat() for d in days[:5]}
-    for day in days:
-        for kind in DAILY_KINDS:
-            key = f"{market}:{kind}"
-            if day.isoformat() in done.setdefault(key, []):
-                continue
-            got = one(kind, day)
-            if got is None:
-                return bad
-            if got:
-                for c in codes & set(got):
-                    put_day(stocks[c], day.isoformat(), got[c])
-            if got or day.isoformat() not in recent:       # 近 5 日失敗下次再試；更早的失敗不無限重試
-                done[key].append(day.isoformat())
+    if not daily(days[:5]):
+        return bad
     # 估值：最近一個交易日＋每月最後一個有資料的日子
     key = f"{market}:pe"
     months = done.setdefault(key, [])
@@ -176,7 +196,11 @@ def fill_market(market, stocks: dict, codes: set, done: dict, today: date, deadl
             if got:
                 _put_pe(stocks, codes, day, got)
                 break
-        months.append(tag)
+            if got is False:
+                break
+        if got is not False:
+            months.append(tag)
+    daily(days[5:])
     return bad
 
 
@@ -218,7 +242,7 @@ def parse_alerts(kind, names, j, codes: set) -> dict:
             every = num.get(m[1], m[1] if m[1].isdigit() else None) if m else None
             out.setdefault(code, []).append(dict(kind=kind, day=days[0], start=span[0], end=span[1], every=every))
         elif days:
-            out.setdefault(code, []).append(dict(kind=kind, day=days[0], text=re.sub(r"\s+", "", main)[:160]))
+            out.setdefault(code, []).append(dict(kind=kind, day=days[0], text=re.sub(r"\s+", "", re.sub(r"<[^>]*>", "", main))[:160]))
     return out
 
 
