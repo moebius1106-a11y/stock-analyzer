@@ -546,9 +546,9 @@ def _owners(stock, x, etf, price, dark):
                 marker_color=t_cols,
                 hovertemplate="%{y}<br>%{x:,.2f} " + unit_lbl + "<extra></extra>",
             ))
-            style(fig_t, c, 370)
-            fig_t.update_xaxes(type="linear", showgrid=True, gridcolor=c["grid"])
-            fig_t.update_yaxes(type="category", showgrid=False)
+            style(fig_t, c, 410)
+            fig_t.update_xaxes(type="linear", showgrid=True, gridcolor=c["grid"], nticks=5)
+            fig_t.update_yaxes(type="category", showgrid=False, tickmode="linear", tick0=0, dtick=1, nticks=None)
             st.plotly_chart(fig_t, width="stretch", theme=None, key="chips_fig_tdcc15", config=dict(displayModeBar=False, scrollZoom=False))
             st.markdown(table(["級距", "群體", "持股占比", "較上次占比", "股東人數", "較上次人數"],
                               [[t["label"], t["bucket"], f"{t['pct']:.2f}%", None if t["diff_pct"] is None else (t["diff_pct"], f"{t['diff_pct']:+.2f}%"),
@@ -774,9 +774,9 @@ def _kline(stock, x, etf, price, dark):
             y=vbp["labels"], x=vbp["volumes"], orientation="h", marker_color=v_cols,
             hovertemplate="價位區間 %{y}<br>累積成交 %{x:,.0f} 張<extra></extra>",
         ))
-        style(fig_vp, c, 320)
-        fig_vp.update_xaxes(type="linear", showgrid=True, gridcolor=c["grid"])
-        fig_vp.update_yaxes(type="category", showgrid=False)
+        style(fig_vp, c, 360)
+        fig_vp.update_xaxes(type="linear", showgrid=True, gridcolor=c["grid"], nticks=5)
+        fig_vp.update_yaxes(type="category", showgrid=False, tickmode="linear", tick0=0, dtick=1, nticks=None)
         st.plotly_chart(fig_vp, width="stretch", theme=None, key="chips_fig_vbp", config=dict(displayModeBar=False, scrollZoom=False))
         st.caption("紅柱為區間最大成交量密集區（POC），青色為涵蓋 70% 成交量之核心換手區；依日線典型價估算。")
 
@@ -911,9 +911,9 @@ def _flows(index, dark=False):
             marker_color=[c["up"] if (x["all"] or 0) >= 0 else c["dn"] for x in rev_v],
             hovertemplate="%{y}<br>法人合計 %{x:+,.1f} 億元<extra></extra>",
         ))
-        style(fig, c, max(240, len(rev_v) * 26 + 45))
-        fig.update_xaxes(type="linear", showgrid=True, gridcolor=c["grid"], zeroline=True, zerolinecolor=c["soft"])
-        fig.update_yaxes(type="category", showgrid=False)
+        style(fig, c, max(260, len(rev_v) * 28 + 48))
+        fig.update_xaxes(type="linear", showgrid=True, gridcolor=c["grid"], zeroline=True, zerolinecolor=c["soft"], nticks=6)
+        fig.update_yaxes(type="category", showgrid=False, tickmode="linear", tick0=0, dtick=1, nticks=None)
         st.plotly_chart(fig, width="stretch", theme=None, key="chips_fig_flows", config=dict(displayModeBar=False, scrollZoom=False))
     show_table(["族群", "法人合計（億）", "外資（億）", "投信（億）", "週報酬", "月報酬", "營收年增", "本益比", "檔數"],
                [[_clean(x["group"]), *((x[k], None if x[k] is None else f"{x[k]:+,.1f}") for k in ("all", "f", "t")), *((x[k], None if x[k] is None else f"{x[k]:+.1f}%") for k in ("r5", "r21", "rev3")), fmt(x["pe"], 1), x["n"]] for x in f], 20)
