@@ -13,7 +13,7 @@ import streamlit as st
 
 from . import chips, policy
 
-REFRESH_REVISION = "11120-r156"
+REFRESH_REVISION = "11120-r157"
 BASE = "https://raw.githubusercontent.com/moebius1106-a11y/stock-analyzer/chip-data/"
 TAIPEI = ZoneInfo("Asia/Taipei")
 NA = "★待核對"
@@ -208,14 +208,14 @@ def panels(x, parts, dark, key, height=165):
             fig.add_trace(go.Bar(x=x, y=ys, marker_color=col, marker_line_width=0, hovertemplate=tip), row=i, col=1)
             fig.update_yaxes(zeroline=True, zerolinecolor=c["soft"], zerolinewidth=1, row=i, col=1)
     style(fig, c, height * len(parts) + 40)
-    st.plotly_chart(fig, width="stretch", key=key, config=dict(displayModeBar=False, scrollZoom=False))
+    st.plotly_chart(fig, width="stretch", theme=None, key=key, config=dict(displayModeBar=False, scrollZoom=False))
 
 
 def style(fig, c, height):
     fig.update_layout(height=height, showlegend=False, margin=dict(l=4, r=4, t=30, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", dragmode=False,
                       font=dict(color=c["soft"], size=12), bargap=.25, hoverlabel=dict(font_size=13))
     fig.update_xaxes(type="category", nticks=6, showgrid=False, fixedrange=True, color=c["soft"])
-    fig.update_yaxes(gridcolor=c["grid"], fixedrange=True, color=c["soft"], automargin=True, nticks=5, tickformat=",.5~g")
+    fig.update_yaxes(gridcolor=c["grid"], fixedrange=True, color=c["soft"], automargin=True, nticks=5, tickformat=",.10~g")
     for a in fig.layout.annotations:
         a.update(x=0, xanchor="left", font=dict(color=c["ink"], size=13))
 
@@ -445,7 +445,7 @@ def _kline(stock, x, etf, price, dark):
     style(fig, c, 470)
     fig.update_layout(xaxis_rangeslider_visible=False, showlegend=False)
     fig.update_xaxes(tickangle=0)
-    st.plotly_chart(fig, width="stretch", key="chips_fig_k", config=dict(displayModeBar=False, scrollZoom=False))
+    st.plotly_chart(fig, width="stretch", theme=None, key="chips_fig_k", config=dict(displayModeBar=False, scrollZoom=False))
     st.markdown(f'<p class="cp-how"><b style="color:{c["a"]}">━</b> 月線（20 日）　<b style="color:{c["b"]}">╍</b> 季線（60 日）　下方柱狀是成交量</p>', unsafe_allow_html=True)
     if ev:
         st.markdown(table(["編號", "日期", "事件"], [[i, e["day"][5:].replace("-", "/"), e["text"]] for i, e in enumerate(ev, 1)]).replace('class="cp-wrap"', 'class="cp-wrap cp-text"'), unsafe_allow_html=True)
@@ -543,7 +543,7 @@ def _race(index, code, dark):
     c = colors(dark)
     style(fig, c, 330)
     fig.update_yaxes(ticksuffix="%", zeroline=True, zerolinecolor=c["soft"])
-    st.plotly_chart(fig, width="stretch", key="chips_fig_race", config=dict(displayModeBar=False, scrollZoom=False))
+    st.plotly_chart(fig, width="stretch", theme=None, key="chips_fig_race", config=dict(displayModeBar=False, scrollZoom=False))
     st.markdown("".join(f'<div class="cp-item"><b style="color:{col}">━━</b> {escape(k)} {escape(rows[k]["name"])}　{signed(v, f"{v:+.1f}%")}</div>' for v, k, col in res), unsafe_allow_html=True)
     st.caption("用一般收盤價計算，期間若有除息，報酬會少算股利。")
 

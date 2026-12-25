@@ -13,7 +13,7 @@ import streamlit as st
 
 from . import classic, policy
 
-REFRESH_REVISION = "11120-r156"
+REFRESH_REVISION = "11120-r157"
 BASE = "https://raw.githubusercontent.com/moebius1106-a11y/stock-analyzer/strategy-data/"
 ACTIONS = "https://github.com/moebius1106-a11y/stock-analyzer/actions/workflows/classic_strategies.yml"
 MAX_BYTES = 3_000_000
@@ -264,7 +264,7 @@ def _tab_backtest(d, dark):
     st.markdown('<div class="cs-grid">' + "".join(card(k, d["strategies"][k]) for k in classic.STRATEGIES) + "</div>", unsafe_allow_html=True)
     names = {d["strategies"][k]["name"]: k for k in classic.STRATEGIES}
     pick = st.multiselect("淨值走勢要比較哪些策略", list(names), default=list(names), key="classic_pick")
-    st.plotly_chart(curve_fig(d, [names[n] for n in pick], dark), width="stretch", config={"displayModeBar": False}, key="classic_curve")
+    st.plotly_chart(curve_fig(d, [names[n] for n in pick], dark), width="stretch", theme=None, config={"displayModeBar": False}, key="classic_curve")
     st.markdown("##### 分段表現（60／20／20）")
     rows = [[s["name"], *[(g["ret"],) for g in s["segments"]], (s["stats"]["ret"],), pct(s["stats"]["mdd"], False), s["stats"]["sharpe"], s["trades"]["pf"],
              None if s["trades"]["avg"] is None else f'{s["trades"]["avg"]:+.2f}%', None if s["trades"]["hold"] is None else f'{s["trades"]["hold"]:.0f} 天', pct(s["exposure"], False), s["halt_count"]]

@@ -52,3 +52,14 @@
 [data-testid="stNumberInput"] button { color: var(--qt-ink-2); }
 /* 指標卡的漲跌標籤預設是淺底 */
 [data-testid="stMetric"] [data-testid="stMetricDelta"] { background: var(--qt-hover); }
+
+/* 圖表的座標、圖例與標題：框架預設用淺色主題的深字，在深底上看不見 */
+.js-plotly-plot .xtick text,
+.js-plotly-plot .ytick text,
+.js-plotly-plot .x2tick text, .js-plotly-plot .y2tick text,
+.js-plotly-plot .x3tick text, .js-plotly-plot .y3tick text,
+.js-plotly-plot .x4tick text, .js-plotly-plot .y4tick text,
+.js-plotly-plot .legendtext,
+.js-plotly-plot .xtitle, .js-plotly-plot .ytitle,
+.js-plotly-plot .x2title, .js-plotly-plot .y2title { fill: var(--qt-ink-2) !important; }
+.js-plotly-plot .gtitle { fill: var(--qt-ink) !important; }

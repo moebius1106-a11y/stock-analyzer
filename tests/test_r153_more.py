@@ -248,3 +248,15 @@ def test_reports_are_not_fetched_again_every_night():
     assert J.known_reports(dict(d), meta)["TW:inst"]
     assert J.known_reports(dict(d), {"2330": 1})["TW:inst"]                    # 移除股票不必重抓
     assert "TW:inst" not in J.known_reports(dict(d), {**meta, "2412": 1})       # 新增才重抓
+
+
+def test_charts_are_readable_in_dark():
+    """框架預設樣式會把字色改回深色；自己的圖要關掉它，全站再由深色樣式補強。"""
+    import re
+    root = P.__file__.rsplit("/", 1)[0]
+    for name in ("chips_page.py", "classic_page.py"):
+        calls = re.findall(r"st\.plotly_chart\(.*", open(f"{root}/{name}", encoding="utf8").read())
+        assert calls and all("theme=None" in c for c in calls)
+    css = open(f"{root}/tokens_dark.css", encoding="utf8").read()
+    assert ".js-plotly-plot .ytick text" in css and ".js-plotly-plot .legendtext" in css
+    assert '",.10~g"' in open(f"{root}/chips_page.py", encoding="utf8").read()

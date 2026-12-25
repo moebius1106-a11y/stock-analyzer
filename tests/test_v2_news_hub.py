@@ -65,4 +65,4 @@ def test_plotly_ma_chart_fig_handles_valid_and_empty_data():
         fig = nh.plotly_ma_chart_fig(df, ["Close", "MA5", "MA20"], title="測試走勢", dark=dark)
         assert fig is not None and len(fig.data) == 3
     assert nh.plotly_ma_chart_fig(pd.DataFrame(), ["Close"]) is None
-    assert nh.REFRESH_REVISION == "11120-r156"
+    assert nh.REFRESH_REVISION == "11120-r157"

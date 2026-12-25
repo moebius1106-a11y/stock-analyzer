@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 from datetime import date, timedelta
 
-REFRESH_REVISION = "11120-r156"
+REFRESH_REVISION = "11120-r157"
 # 2026/12/22 一次性回測的結論；公式或期間改變時必須重測，不可只改文字
 BACKTEST_NOTE = ("⚠️ 這套公式未通過回測：2017～2026 年 50 檔大型股，照它的部位進出，扣成本後三段期間都虧損，也都輸給買進持有。"
                  "分數只適合用來描述目前的技術面，「強力買進」「偏空」都不是買賣訊號；進出場請以個股頁的主結論與主防守價為準。")
