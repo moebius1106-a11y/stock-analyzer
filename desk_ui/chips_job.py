@@ -16,7 +16,7 @@ from pathlib import Path
 from desk_ui import chips, policy
 from desk_ui.classic_job import SKIP, _num
 
-REFRESH_REVISION = "11120-r155"
+REFRESH_REVISION = "11120-r156"
 TAIPEI = timezone(timedelta(hours=8))
 KEEP_DAYS, PE_MONTHS, KEEP_WEEKS = 120, 36, 104
 FUND_CALLS = 270                  # FinMind 免費額度每小時 300 次，留餘裕
@@ -589,6 +589,14 @@ def write(path: Path, data) -> None:
     tmp.replace(path)
 
 
+def known_reports(done: dict, meta) -> dict:
+    """抓過的日報清單。只有清單真的新增股票時才從頭走一遍；查無資料的股票（如可轉債）不算新增。"""
+    before = done.pop("codes", None)
+    if before is not None and set(meta) - set(before):
+        done = {}
+    return {**done, "codes": sorted(meta)}
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--out", required=True)
@@ -605,10 +613,7 @@ def main(argv=None) -> int:
     for c, w in meta.items():
         st = read(out / "stock" / f"{c}.json", None)
         stocks[c] = {**st, "name": w[2]} if st and chips.valid(st) else new_stock(c, w[2])
-    known = {c for c, st in stocks.items() if st["d"]["dates"]}
-    done = read(out / "done.json", {})
-    if known != set(meta):                     # 清單新增股票時，重新走一遍日報把它補齊
-        done = {}
+    done = known_reports(read(out / "done.json", {}), meta)
     codes = {m: {c for c, w in meta.items() if w[1].endswith(end)} for m, end in (("TW", ".TW"), ("TP", ".TWO"))}
     with ThreadPoolExecutor(2) as pool:
         jobs = [pool.submit(fill_market, m, stocks, codes[m], done, today, deadline, _get, 2.2) for m in codes]

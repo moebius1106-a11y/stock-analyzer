@@ -238,3 +238,13 @@ def test_backfill_range_is_decided_per_stock():
     J.backfill(st, {"6223", "8272"}, TODAY, lambda u: urls.append(u) or finmind_get(u), 0)
     start = {u.split("data_id=")[1][:4]: u.split("start_date=")[1] for u in urls}
     assert start["6223"] == "2026-12-11" and start["8272"] < "2026-09-01"
+
+
+def test_reports_are_not_fetched_again_every_night():
+    """有一檔永遠查無資料，也不能讓整份日報每晚重抓。"""
+    meta = {"2330": 1, "76101": 1}
+    d = J.known_reports({"TW:inst": ["2026-12-24"]}, meta)
+    assert d["TW:inst"] and d["codes"] == ["2330", "76101"]
+    assert J.known_reports(dict(d), meta)["TW:inst"]
+    assert J.known_reports(dict(d), {"2330": 1})["TW:inst"]                    # 移除股票不必重抓
+    assert "TW:inst" not in J.known_reports(dict(d), {**meta, "2412": 1})       # 新增才重抓
