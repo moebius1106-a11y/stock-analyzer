@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r143"
+REFRESH_REVISION = "11120-r150"
 
 
 def _refresh_ticks_if_due(
@@ -3397,6 +3397,9 @@ def render_mobile_chip_hub_mode(
             _cp_html = _cp.stock_html(_cp_d, _cp.stock_status(_cp_d, yf_tk), datetime.now(TAIPEI_TZ))
             if _cp_html:
                 st.markdown(_cp_html, unsafe_allow_html=True)
+            # R15.0：籌碼與財報重點；背景載入，還沒好就只留入口按鈕
+            from desk_ui import chips_page as _chips
+            _chips.summary(yf_tk, _chips.from_hub(packs.get(_clean_code(yf_tk), {}).get("df")), "chips_open_hub", timeout=0.05)
         shown = not restricted and render_desk(
             frame, ew_res, note, "daily_desk_"+yf_tk, name=cur.get("name") or sel_code,
             symbol=yf_tk, status=badge, price=cur.get("price"), pct=cur.get("pct_change"),

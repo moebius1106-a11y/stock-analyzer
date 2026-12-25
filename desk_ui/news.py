@@ -13,10 +13,13 @@ import streamlit as st
 
 from . import muse
 
-REFRESH_REVISION = "11120-r143"
+REFRESH_REVISION = "11120-r150"
 
 # 新的放最上面。kind：新功能／改版／修正；new＝新手怎麼用；pro＝老手重點；mode＝前往的頁面
 UPDATES = [
+    dict(ver="R15.0", date="12/25", kind="新功能", title="籌碼與財報全覽",
+         new="一檔股票的法人、大戶、融資、營收、獲利、股利和貴不貴，先用幾句白話講完，再看圖。",
+         pro="資料每晚自動更新：外資持股、借券、當沖比重、大戶級距、近 3 年本益比位置、同族群比較與 99 檔排序。", mode="chips"),
     dict(ver="R14.3", date="12/25", kind="新功能", title="策略解說：六種經典策略圖解",
          new="每種策略用一句話、一張圖和一步一步的例子說明，也寫出什麼時候會失靈。",
          pro="示意圖由正式回測引擎算出進出場，並附這個策略在本站的實際成績與虧損比例。", mode="classic_strategies"),

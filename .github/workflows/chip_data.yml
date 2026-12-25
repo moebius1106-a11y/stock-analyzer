@@ -1,0 +1,50 @@
+name: 籌碼與財報每日更新
+
+# 抓官方日報與公開財報，整理後只寫到 chip-data 分支。沒有券商、金鑰或委託功能。
+on:
+  schedule:
+    - cron: '47 13 * * 1-5'   # 台灣時間週一至週五 21:47（資券與外資持股公布後）
+    - cron: '17 23 * * 1-5'   # 台灣時間隔天 07:17，補前一晚沒抓到的
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - desk_ui/chips.py
+      - desk_ui/chips_job.py
+      - .github/workflows/chip_data.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: chip-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 準備結果分支
+        run: |
+          if git ls-remote --exit-code origin refs/heads/chip-data; then
+            git fetch origin chip-data && git worktree add out chip-data
+          else
+            git worktree add --detach out && cd out && git checkout --orphan chip-data && git rm -rfq .
+          fi
+      - name: 安裝套件
+        run: pip install -q "streamlit==1.68.0" "yfinance>=0.2.54" pandas numpy scipy requests
+      - name: 更新
+        run: python -m desk_ui.chips_job --out out
+      - name: 發布結果
+        run: |
+          cd out
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.json done.json stock
+          git diff --cached --quiet || git commit -qm "籌碼與財報 $(TZ=Asia/Taipei date +%F)"
+          git push origin HEAD:chip-data

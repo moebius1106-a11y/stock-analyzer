@@ -1,0 +1,503 @@
+"""R15.0：籌碼與財報每日更新。由 GitHub Actions 執行：python -m desk_ui.chips_job --out out
+
+每日籌碼與估值：證交所、櫃買中心官方日報（一次一個市場，逐日補齊）；集保：官方開放資料；
+月營收、季報、股利：FinMind 免費公開 API（不用金鑰，超過額度就停，下次再補）。
+只整理監控清單內的股票；沒有券商、金鑰或委託功能。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from desk_ui import chips, policy
+from desk_ui.classic_job import SKIP, _num
+
+REFRESH_REVISION = "11120-r150"
+TAIPEI = timezone(timedelta(hours=8))
+KEEP_DAYS, PE_MONTHS, KEEP_WEEKS = 120, 36, 104
+FUND_CALLS = 270                  # FinMind 免費額度每小時 300 次，留餘裕
+UA = {"User-Agent": "Mozilla/5.0"}
+TW, TP = "https://www.twse.com.tw/rwd/zh/", "https://www.tpex.org.tw/www/zh-tw/"
+# (網址, 代號欄位置, [(欄位代碼, 位置, 必須相符的欄名, 除數)])。欄名對不上就整份不用，避免官方改版時讀錯欄。
+REPORTS = {
+    ("TW", "inst"): (TW + "fund/T86?date={d}&selectType=ALLBUT0999&response=json", 0,
+                     [("f", 4, "外陸資買賣超股數(不含外資自營商)", 1000), ("t", 10, "投信買賣超股數", 1000), ("s", 11, "自營商買賣超股數", 1000), ("sum", 18, "三大法人買賣超股數", 1000)]),
+    ("TW", "ratio"): (TW + "fund/MI_QFIIS?date={d}&selectType=ALLBUT0999&response=json", 0, [("fr", 7, "全體外資及陸資持股比率", 1)]),
+    ("TW", "margin"): (TW + "marginTrading/MI_MARGN?date={d}&selectType=ALL&response=json", 0, [("mg", 6, "今日餘額", 1), ("ms", 12, "今日餘額", 1)]),
+    ("TW", "day"): (TW + "dayTrading/TWTB4U?date={d}&selectType=All&response=json", 0, [("dt", 3, "當日沖銷交易成交股數", 1000)]),
+    ("TW", "lend"): (TW + "marginTrading/TWT93U?date={d}&response=json", 0, [("sl", 12, "當日餘額", 1000)]),
+    ("TW", "pe"): (TW + "afterTrading/BWIBBU_d?date={d}&selectType=ALL&response=json", 0, [("pe", None, "本益比", 1), ("pb", None, "股價淨值比", 1), ("dy", None, "殖利率(%)", 1)]),
+    ("TP", "inst"): (TP + "insti/dailyTrade?type=Daily&sect=EW&date={s}&response=json", 0,
+                     [("f", 4, "買賣超股數", 1000), ("t", 13, "買賣超股數", 1000), ("s", 22, "買賣超股數", 1000), ("sum", 23, "三大法人買賣超股數合計", 1000)]),
+    ("TP", "ratio"): (TP + "insti/qfii?date={s}&response=json", 1, [("fr", 7, "僑外資及陸資持股比率(E=C/A)", 1)]),
+    ("TP", "margin"): (TP + "margin/balance?date={s}&response=json", 0, [("mg", 6, "資餘額", 1), ("ms", 14, "券餘額", 1)]),
+    ("TP", "day"): (TP + "intraday/stat?type=Daily&date={s}&response=json", 0, [("dt", 3, "當日沖銷交易成交股數", 1000)]),
+    ("TP", "lend"): (TP + "margin/sbl?date={s}&response=json", 0, [("sl", 12, "當日餘額", 1000)]),
+    ("TP", "pe"): (TP + "afterTrading/peQryDate?date={s}&response=json", 0, [("pe", None, "本益比", 1), ("pb", None, "股價淨值比", 1), ("dy", None, "殖利率(%)", 1)]),
+}
+DAILY_KINDS = ("inst", "ratio", "margin", "day", "lend")
+
+
+def universe() -> list[tuple]:
+    return [(c, sym, name, group, kind == "ETF" or c.startswith("00")) for c, sym, name, group, kind in policy.WATCHLIST
+            if c not in policy.EMERGING and c not in SKIP and len(c) <= 6]
+
+
+def _get(url):
+    import requests
+    r = requests.get(url, headers=UA, timeout=(6, 40))
+    r.raise_for_status()
+    return r.json()
+
+
+def _value(raw, div):
+    v = _num(str(raw).replace("%", ""))
+    return None if v is None else round(v / div, 3) if div > 1 else v
+
+
+def parse_report(market, kind, day: date, j) -> dict:
+    """{代號: {欄位: 值}}；日期、欄名或合計不符就不用。"""
+    _, at, spec = REPORTS[market, kind]
+    if str(j.get("stat")).upper() != "OK" or str(j.get("date")) != f"{day:%Y%m%d}":
+        raise ValueError("not published")
+    for t in j.get("tables") or [j]:
+        names = [str(n).replace(" ", "") for n in t.get("fields") or []]
+        where = [names.index(n) if i is None and names.count(n) == 1 else i for _, i, n, _ in spec]
+        if all(i is not None and i < len(names) and names[i] == n for i, (_, _, n, _) in zip(where, spec)):
+            break
+    else:
+        raise ValueError("columns changed")
+    out = {}
+    for r in t.get("data") or []:
+        if len(r) != len(names):
+            continue
+        code = str(r[at]).strip()
+        x = {k: _value(r[i], div) for i, (k, _, _, div) in zip(where, spec)}
+        if kind == "inst":
+            total = x.pop("sum")
+            if None in (*x.values(), total) or abs(sum(x.values()) - total) > .01:
+                continue
+        out[code] = x
+    if not out:
+        raise ValueError("empty")
+    return out
+
+
+def new_stock(code, name) -> dict:
+    return dict(schema=1, code=code, name=name, d=dict(dates=[], **{k: [] for k in chips.DAILY}), pe=[], h=[], rev=[], fin=[], div=[], fund_at=None)
+
+
+def put_day(st, day: str, values: dict) -> None:
+    """把一天的數值放進對的位置；同一天可分批補不同欄位。"""
+    d = st["d"]
+    if day not in d["dates"]:
+        i = sum(x < day for x in d["dates"])
+        d["dates"].insert(i, day)
+        for k in chips.DAILY:
+            d[k].insert(i, None)
+    i = d["dates"].index(day)
+    for k, v in values.items():
+        if v is not None:
+            d[k][i] = v
+
+
+def trading_days(end: date, n: int) -> list[date]:
+    from stock_analysis_v117 import TW_CALENDAR_YEARS, _is_tw_trading_day
+    out = []
+    while len(out) < n and end.year in TW_CALENDAR_YEARS:
+        if _is_tw_trading_day(end):
+            out.append(end)
+        end -= timedelta(days=1)
+    return out
+
+
+def month_ends(today: date, n: int) -> list[date]:
+    out, first = [], today.replace(day=1)
+    for _ in range(n):
+        last = first - timedelta(days=1)
+        out.append(last)
+        first = last.replace(day=1)
+    return out
+
+
+def fill_market(market, stocks: dict, codes: set, done: dict, today: date, deadline: float, get, pause: float) -> list[str]:
+    """補一個市場缺的日報，新的日子先補；到時限就停，下次接著補。回傳失敗說明。"""
+    bad = []
+
+    def one(kind, day):
+        if time.time() > deadline:
+            return None
+        url = REPORTS[market, kind][0].format(d=f"{day:%Y%m%d}", s=f"{day:%Y/%m/%d}")
+        try:
+            return parse_report(market, kind, day, get(url))
+        except Exception as e:
+            bad.append(f"{market} {kind} {day:%m/%d} {str(e)[:40]}")
+            return {}
+        finally:
+            time.sleep(pause)
+    days = trading_days(today, KEEP_DAYS)
+    recent = {d.isoformat() for d in days[:5]}
+    for day in days:
+        for kind in DAILY_KINDS:
+            key = f"{market}:{kind}"
+            if day.isoformat() in done.setdefault(key, []):
+                continue
+            got = one(kind, day)
+            if got is None:
+                return bad
+            if got:
+                for c in codes & set(got):
+                    put_day(stocks[c], day.isoformat(), got[c])
+            if got or day.isoformat() not in recent:       # 近 5 日失敗下次再試；更早的失敗不無限重試
+                done[key].append(day.isoformat())
+    # 估值：最近一個交易日＋每月最後一個有資料的日子
+    key = f"{market}:pe"
+    months = done.setdefault(key, [])
+    for day in days[:2]:
+        got = one("pe", day)
+        if got:
+            _put_pe(stocks, codes, day, got)
+            break
+    for end in month_ends(today, PE_MONTHS):
+        tag = f"{end:%Y-%m}"
+        if tag in months:
+            continue
+        for back in range(10):
+            day = end - timedelta(days=back)
+            if day.weekday() > 4:
+                continue
+            got = one("pe", day)
+            if got is None:
+                return bad
+            if got:
+                _put_pe(stocks, codes, day, got)
+                break
+        months.append(tag)
+    return bad
+
+
+# ---------------------------------------------------------------- 處置股與注意股（官方公告）
+ALERTS = {
+    ("TW", "punish"): (TW + "announcement/punish?startDate={a:%Y%m%d}&endDate={b:%Y%m%d}&response=json", ("證券代號", "公布日期", "處置起迄時間", "處置內容")),
+    ("TW", "notice"): (TW + "announcement/notice?startDate={a:%Y%m%d}&endDate={b:%Y%m%d}&response=json", ("證券代號", "日期", "注意交易資訊", "注意交易資訊")),
+    ("TP", "punish"): (TP + "bulletin/disposal?startDate={a:%Y/%m/%d}&endDate={b:%Y/%m/%d}&response=json", ("證券代號", "公布日期", "處置起訖時間", "處置內容")),
+    ("TP", "notice"): (TP + "bulletin/attention?startDate={a:%Y/%m/%d}&endDate={b:%Y/%m/%d}&response=json", ("證券代號", "公告日期", "注意交易資訊", "注意交易資訊")),
+}
+
+
+def roc_days(text) -> list[str]:
+    """民國日期（115/12/24 或 115.12.24）轉西元；可一次取出起訖兩天。"""
+    import re
+    return [date(int(y) + 1911, int(m), int(d)).isoformat() for y, m, d in re.findall(r"(\d{3})[/.](\d{1,2})[/.](\d{1,2})", str(text))]
+
+
+def parse_alerts(kind, names, j, codes: set) -> dict:
+    import re
+    import unicodedata
+    if str(j.get("stat")).upper() != "OK":
+        raise ValueError("not published")
+    t = (j.get("tables") or [j])[0]
+    head = [str(f).strip() for f in t.get("fields") or []]
+    at = [head.index(n) for n in names]            # 欄名變了就丟出錯誤，不猜
+    out: dict = {}
+    for r in t.get("data") or []:
+        if len(r) <= max(at) or str(r[at[0]]).strip() not in codes:
+            continue
+        code, day, main, body = (str(r[i]).strip() for i in at)
+        days = roc_days(day)
+        if kind == "punish":
+            span = roc_days(main)
+            if len(span) != 2 or not days:
+                continue
+            m = re.search(r"約每(.{1,4}?)分鐘撮合一次", unicodedata.normalize("NFKC", body))
+            num = {"二": "2", "五": "5", "十": "10", "二十": "20", "二十五": "25", "四十五": "45", "六十": "60"}
+            every = num.get(m[1], m[1] if m[1].isdigit() else None) if m else None
+            out.setdefault(code, []).append(dict(kind=kind, day=days[0], start=span[0], end=span[1], every=every))
+        elif days:
+            out.setdefault(code, []).append(dict(kind=kind, day=days[0], text=re.sub(r"\s+", "", main)[:160]))
+    return out
+
+
+def fetch_alerts(codes: dict, today: date, get=_get, pause=2.2) -> tuple[dict | None, list[str]]:
+    """任何一個來源失敗就整份標為待核對，避免把「沒抓到」誤當成「沒有處置」。"""
+    out: dict = {}
+    for (market, kind), (url, names) in ALERTS.items():
+        try:
+            got = parse_alerts(kind, names, get(url.format(a=today - timedelta(days=40 if kind == "punish" else 8), b=today)), codes[market])
+        except Exception as e:
+            return None, [f"處置注意 {market} {kind} {str(e)[:40]}"]
+        for c, items in got.items():
+            out.setdefault(c, []).extend(items)
+        time.sleep(pause)
+    for c, items in out.items():
+        notice = sorted((a for a in items if a["kind"] == "notice"), key=lambda a: a["day"])[-1:]
+        out[c] = sorted((a for a in items if a["kind"] == "punish"), key=lambda a: a["end"])[-1:] + notice
+    return out, []
+
+
+def _put_pe(stocks, codes, day, got):
+    for c in codes & set(got):
+        x = got[c]
+        rows = {r[0]: r for r in stocks[c]["pe"]}
+        rows[day.isoformat()] = [day.isoformat(), x["pe"] or None, x["pb"] or None, x["dy"]]
+        stocks[c]["pe"] = [rows[k] for k in sorted(rows)]
+
+
+def trim_pe(rows, today: date) -> list:
+    """每月留最後一筆，加上最新一筆；只留近 3 年。"""
+    cut = (today - timedelta(days=PE_MONTHS * 31)).isoformat()
+    last = {r[0][:7]: r for r in sorted(rows) if r[0] >= cut}
+    return [last[k] for k in sorted(last)]
+
+
+# ---------------------------------------------------------------- 月營收、季報、股利
+FINMIND = "https://api.finmindtrade.com/api/v4/data?dataset={k}&data_id={c}&start_date={s}"
+
+
+class QuotaError(RuntimeError):
+    pass
+
+
+def finmind(kind, code, start: date, get=_get) -> list[dict]:
+    try:
+        j = get(FINMIND.format(k=kind, c=code, s=start.isoformat()))
+    except Exception as e:
+        if any(str(k) in str(e) for k in (402, 429)):
+            raise QuotaError("quota") from e
+        raise
+    if j.get("status") in (402, 429):
+        raise QuotaError("quota")
+    if j.get("msg") != "success":
+        raise ValueError(str(j.get("msg"))[:60])
+    return [r for r in j.get("data") or [] if str(r.get("stock_id")) == code]
+
+
+def _day(v):
+    try:
+        return date.fromisoformat(str(v)[:10]).isoformat()
+    except ValueError:
+        return None
+
+
+def to_revenue(rows) -> list:
+    return sorted([f'{int(r["revenue_year"])}-{int(r["revenue_month"]):02d}', round(r["revenue"] / 1e6, 2), _day(r.get("create_time"))]
+                  for r in rows if r.get("revenue", 0) > 0)
+
+
+def to_statements(income, balance) -> list:
+    pick = dict(Revenue="rev", GrossProfit="gross", OperatingIncome="op", PreTaxIncome="pretax", TotalNonoperatingIncomeAndExpense="nonop",
+                EquityAttributableToOwnersOfParent="net", EPS="eps")
+    q: dict = {}
+    for r in income:
+        k = pick.get(r["type"])
+        if k and r.get("value") is not None:
+            q.setdefault(r["date"], {})[k] = float(r["value"]) if k == "eps" else round(r["value"] / 1e6, 2)
+    for r in balance:
+        k = {"EquityAttributableToOwnersOfParent": "equity", "Liabilities": "debt"}.get(r["type"])
+        if k and r.get("value") is not None and r["date"] in q:
+            q[r["date"]][k] = round(r["value"] / 1e6, 2)
+    return [[f"{d[:4]}Q{(int(d[5:7]) + 2) // 3}", *(q[d].get(k) for k in chips.FIN[1:])] for d in sorted(q) if q[d].get("rev") is not None]
+
+
+def to_dividends(rows) -> list:
+    out = []
+    for r in rows:
+        cash = round((r.get("CashEarningsDistribution") or 0) + (r.get("CashStatutorySurplus") or 0), 4)
+        stock = round((r.get("StockEarningsDistribution") or 0) + (r.get("StockStatutorySurplus") or 0), 4)
+        if cash > 0 or stock > 0:
+            out.append([str(r.get("year") or ""), cash, stock, _day(r.get("CashExDividendTradingDate")), _day(r.get("StockExDividendTradingDate")), _day(r.get("CashDividendPaymentDate"))])
+    return sorted(out, key=lambda r: r[3] or r[4] or "9999")
+
+
+def fundamentals(st, etf: bool, today: date, get=_get) -> int:
+    """更新一檔；全部抓成功才寫入，避免只更新一半。回傳用掉的次數。"""
+    div = to_dividends(finmind("TaiwanStockDividend", st["code"], date(today.year - 10, 1, 1), get))
+    if etf:
+        st.update(div=div, fund_at=today.isoformat())
+        return 1
+    rev = to_revenue(finmind("TaiwanStockMonthRevenue", st["code"], date(today.year - 5, 1, 1), get))
+    start = date(today.year - 5, 1, 1)
+    fin = to_statements(finmind("TaiwanStockFinancialStatements", st["code"], start, get), finmind("TaiwanStockBalanceSheet", st["code"], start, get))
+    st.update(div=div, rev=rev, fin=fin, fund_at=today.isoformat())
+    return 4
+
+
+def wants_fund(st, etf, today: date) -> tuple:
+    """(優先序, 要不要更新)：沒抓過最先；每月 1～15 日缺上月營收次之；其餘 7 天更新一次。"""
+    if not st["fund_at"]:
+        return 0, True
+    last = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    if not etf and today.day <= 15 and st["fund_at"] < today.isoformat() and (not st["rev"] or st["rev"][-1][0] < last):
+        return 1, True
+    return 2, (today - date.fromisoformat(st["fund_at"])).days >= 7
+
+
+def fill_fundamentals(stocks, meta, today: date, get=_get, pause=.35) -> list[str]:
+    todo = sorted((p, st["fund_at"] or "", c) for c, st in stocks.items() for p, ok in [wants_fund(st, meta[c][4], today)] if ok)
+    used, bad = 0, []
+    for _, _, c in todo:
+        if used >= FUND_CALLS:
+            break
+        try:
+            used += fundamentals(stocks[c], meta[c][4], today, get)
+        except QuotaError:
+            bad.append("FinMind 額度用完，下次接著補")
+            break
+        except Exception as e:
+            used += 1
+            bad.append(f"財報 {c} {str(e)[:40]}")
+        time.sleep(pause)
+    return bad
+
+
+def fill_holders(stocks, get=_get) -> list[str]:
+    """集保開放資料只提供最近一週；每週累積一筆。"""
+    from chip_research import TDCC, holder_snapshot
+    try:
+        by: dict = {}
+        for r in get(TDCC):
+            c = str(r.get("證券代號", "")).strip()
+            if c in stocks:
+                by.setdefault(c, []).append(r)
+    except Exception as e:
+        return [f"集保 {str(e)[:40]}"]
+    bad = []
+    for c, rows in by.items():
+        try:
+            day, levels, _ = holder_snapshot(rows, c, tdcc_open_data=True)
+            keep = {h[0]: h for h in stocks[c]["h"]}
+            keep[day.isoformat()] = [day.isoformat(), [x["占比%"] for x in levels], [x["人數"] for x in levels]]
+            stocks[c]["h"] = [keep[k] for k in sorted(keep)][-KEEP_WEEKS:]
+        except ValueError as e:
+            bad.append(f"集保 {c} {str(e)[:30]}")
+    return bad
+
+
+# ---------------------------------------------------------------- 清單外的股票：網頁上即時整理單一檔
+def one_stock(code: str, name: str, today: date, get=_get) -> dict:
+    st = new_stock(code, name)
+    start = today - timedelta(days=130)
+    days: dict = {}
+    for r in finmind("TaiwanStockInstitutionalInvestorsBuySell", code, start, get):
+        k = {"Foreign_Investor": "f", "Investment_Trust": "t", "Dealer_self": "s", "Dealer_Hedging": "s", "Dealer": "s"}.get(r["name"])
+        if k:
+            x = days.setdefault(r["date"], {})
+            x[k] = round(x.get(k, 0) + (r["buy"] - r["sell"]) / 1000, 3)
+    for kind, conv in (("TaiwanStockShareholding", lambda r: dict(fr=r["ForeignInvestmentSharesRatio"])),
+                       ("TaiwanStockMarginPurchaseShortSale", lambda r: dict(mg=r["MarginPurchaseTodayBalance"], ms=r["ShortSaleTodayBalance"])),
+                       ("TaiwanStockDayTrading", lambda r: dict(dt=round(r["Volume"] / 1000, 3)))):
+        for r in finmind(kind, code, start, get):
+            days.setdefault(r["date"], {}).update(conv(r))
+    for d in sorted(days):
+        put_day(st, d, days[d])
+    if not st["d"]["dates"]:
+        raise ValueError("no data")
+    st["pe"] = trim_pe([[r["date"], r["PER"] or None, r["PBR"] or None, r["dividend_yield"]] for r in finmind("TaiwanStockPER", code, today - timedelta(days=PE_MONTHS * 31), get)], today)
+    fundamentals(st, code.startswith("00"), today, get)
+    return st
+
+
+# ---------------------------------------------------------------- 清單比較
+def price_facts(frame) -> dict:
+    """還原權息報酬與日線摘要（只取需要的部分，不發布逐日行情）。"""
+    if frame is None or len(frame) < 30:
+        return {}
+    c = frame.Close
+    r = {k: round(float(c.iloc[-1] / c.iloc[-1 - n] - 1) * 100, 2) if len(c) > n else None for k, n in (("r5", 5), ("r21", 21), ("r63", 63), ("r252", 252))}
+    return dict(r, px_day=frame.index[-1].date().isoformat())
+
+
+def as_price(frame) -> dict | None:
+    if frame is None:
+        return None
+    f = frame.iloc[-130:]
+    return dict(volume={i.date().isoformat(): v / 1000 for i, v in zip(f.index, f.Volume)}, close=[float(v) for v in f.Close])
+
+
+def build_index(stocks, meta, frames, today: date, now: datetime, bad, alerts=None) -> dict:
+    rows = {}
+    for c, st in stocks.items():
+        _, _, name, group, etf = meta[c]
+        if not st["d"]["dates"]:
+            continue
+        x = chips.facts(st, as_price(frames.get(c)), today)
+        v, q = x["val"], x["q"] or {}
+        rows[c] = dict(name=name, group=group, etf=etf, day=x["day"], f5=x["f5"], t5=x["t5"], f5v=x["f5_vol"], t5v=x["t5_vol"], fr=x["fr"], fr20=x["fr20"], mg20=x["mg20"], day5=x["day5"],
+                       rev3=x["rev3"], yoy=(x["rev"] or {}).get("yoy"), roe=q.get("roe"), eps=q.get("ttm_eps"), pe=v.get("pe"), pe_rank=v.get("pe_rank"), pb=v.get("pb"), dy=v.get("dy"),
+                       **price_facts(frames.get(c)))
+    for c, r in rows.items():
+        r["peer_pe"] = chips.peer_pe(rows, c, r["group"])
+        for k, v in r.items():
+            if isinstance(v, float):
+                r[k] = round(v, 2)
+    days = sorted(r["day"] for r in rows.values())
+    return dict(schema=1, generated=now.isoformat(timespec="seconds"), data_date=days[-1] if days else None,
+                coverage=dict(want=len(meta), have=len(rows), fund=sum(bool(s["fund_at"]) for s in stocks.values())), problems=bad[:40], alerts=alerts, rows=rows)
+
+
+def read(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return default
+
+
+def write(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
+    tmp.replace(path)
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument("--out", required=True)
+    p.add_argument("--minutes", type=float, default=32)
+    a = p.parse_args(argv)
+    out, now = Path(a.out), datetime.now(TAIPEI)
+    today, deadline = now.date(), time.time() + a.minutes * 60
+    meta = {w[0]: w for w in universe()}
+    stocks = {}
+    for c, w in meta.items():
+        st = read(out / "stock" / f"{c}.json", None)
+        stocks[c] = {**st, "name": w[2]} if st and chips.valid(st) else new_stock(c, w[2])
+    known = {c for c, st in stocks.items() if st["d"]["dates"]}
+    done = read(out / "done.json", {})
+    if known != set(meta):                     # 清單新增股票時，重新走一遍日報把它補齊
+        done = {}
+    codes = {m: {c for c, w in meta.items() if w[1].endswith(end)} for m, end in (("TW", ".TW"), ("TP", ".TWO"))}
+    with ThreadPoolExecutor(2) as pool:
+        jobs = [pool.submit(fill_market, m, stocks, codes[m], done, today, deadline, _get, 2.2) for m in codes]
+        bad = [x for j in jobs for x in j.result()]
+    alerts, miss = fetch_alerts(codes, today)
+    bad += miss
+    bad += fill_holders(stocks) + fill_fundamentals(stocks, meta, today)
+    keep = {d.isoformat() for d in trading_days(today, KEEP_DAYS)}
+    for st in stocks.values():
+        d = st["d"]
+        ok = [i for i, x in enumerate(d["dates"]) if x in keep]
+        for k in ("dates", *chips.DAILY):
+            d[k] = [d[k][i] for i in ok]
+        st["pe"] = trim_pe(st["pe"], today)
+    from desk_ui.classic_job import fetch
+    with ThreadPoolExecutor(4) as pool:
+        frames = dict(zip(meta, pool.map(lambda w: fetch(w[1]), meta.values())))
+    index = build_index(stocks, meta, frames, today, now, bad, alerts)
+    if len(index["rows"]) < len(meta) * .6:
+        raise SystemExit(f"只有 {len(index['rows'])} 檔有資料，不發布：{bad[:6]}")
+    for c, st in stocks.items():
+        if not chips.valid(st):
+            raise SystemExit(f"{c} 格式不符，不發布")
+        write(out / "stock" / f"{c}.json", st)
+    write(out / "done.json", {k: sorted(v)[-200:] for k, v in done.items()})
+    write(out / "index.json", index)
+    print(index["data_date"], index["coverage"], len(bad), bad[:12])
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

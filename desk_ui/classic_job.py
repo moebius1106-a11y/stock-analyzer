@@ -18,7 +18,7 @@ import pandas as pd
 
 from desk_ui import classic, policy
 
-REFRESH_REVISION = "11120-r143"
+REFRESH_REVISION = "11120-r150"
 SCHEMA = 1
 TAIPEI = timezone(timedelta(hours=8))
 LIVE_START = "2026-12-28"      # 每日模擬帳戶的起算日；固定不動，之後只往前累積

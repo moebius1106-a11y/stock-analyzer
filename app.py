@@ -39,9 +39,10 @@ def _align_release():
                      "gemini_client", "taiex_19modules", "ai_research_agents", "tradermonty_suite",
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
                      "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel",
-                     "desk_ui.classic", "desk_ui.classic_job", "desk_ui.classic_guide", "desk_ui.classic_page", "desk_ui.news"):
+                     "desk_ui.classic", "desk_ui.classic_job", "desk_ui.classic_guide", "desk_ui.classic_page",
+                     "desk_ui.chips", "desk_ui.chips_job", "desk_ui.chips_page", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r143":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r150":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -3954,6 +3955,9 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
                 _cp_html = '<p>六種經典策略：★待核對（日線格式無法解析）</p>'
             if _cp_html:
                 st.markdown(_cp_html, unsafe_allow_html=True)
+            # R15.0：籌碼與財報重點（公開資料，不影響主結論與主防守價）
+            from desk_ui import chips_page as _chips
+            _chips.summary(ticker_raw, _chips.from_frame(df_asset), f"chips_open_{mode_type}", timeout=4)
     has_ma20_flag = res.get('ma_status', {}).get('has_ma20', True)
     is_downtrend = bool(has_ma20_flag and (res.get('is_breakdown', False) or (res['close'] < res['ma_status']['ma20_val'])))
     close = safe_float(res.get('close', 0.0))
@@ -4991,6 +4995,7 @@ _NAV_GROUPS = {
     ],
     "🔍 診斷": [
         ("🇹🇼 台股診斷", "tw_stock"),
+        ("📊 籌碼財報", "chips"),
         ("🔬 十大指標×葛蘭碧", "stock_analysis_v117"),
         ("🇺🇸 美股診斷", "us_stock"),
         ("📊 ETF 專區", "etf"),
@@ -6408,6 +6413,11 @@ with _primary_workspace:
     # ================= 模式 16：🔬 V11.7 深度個股技術分析 × 葛蘭碧八大法則 =================
     elif st.session_state.main_mode == "stock_analysis_v117":
         render_stock_analysis_v117_mode(stock_names=GLOBAL_STOCK_NAMES)
+
+    # ================= 模式 21：📊 R15.0 籌碼與財報全覽 =================
+    elif st.session_state.main_mode == "chips":
+        from desk_ui.chips_page import render as _render_chips
+        _render_chips()
 
     # ================= 模式 20：🧪 R14.0 六種經典策略（讀取每日排程結果；只模擬、不下單） =================
     elif st.session_state.main_mode == "classic_strategies":

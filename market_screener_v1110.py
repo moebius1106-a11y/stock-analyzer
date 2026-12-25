@@ -25,7 +25,7 @@ try:
 except Exception:
     from desk_ui.policy import BLOCKED_CODES as _BASE_RESTRICTED
 
-REFRESH_REVISION = "11120-r143"
+REFRESH_REVISION = "11120-r150"
 RESTRICTED_CODES: frozenset[str] = frozenset(str(c).strip().upper() for c in _BASE_RESTRICTED)
 
 TWSE_ETF_DIV_URL = "https://www.twse.com.tw/rwd/zh/ETF/etfDiv?response=json"

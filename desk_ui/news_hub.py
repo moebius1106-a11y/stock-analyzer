@@ -17,7 +17,7 @@ from typing import Any
 
 import pandas as pd
 
-REFRESH_REVISION = "11120-r143"
+REFRESH_REVISION = "11120-r150"
 
 _TOPIC_RULES: tuple[tuple[str, str, str], ...] = (
     ("AI・半導體", r"台積電|TSM|輝達|NVDA|NVIDIA|費半|半導體|ASML|AI|伺服器|CoWoS|HBM|美光|博通|AMD|晶片|聯發科|鴻海|廣達|緯創", "連動半導體與 AI 供應鏈情緒，留意次日電子權值開盤跳空。"),
