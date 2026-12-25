@@ -40,9 +40,10 @@ def _align_release():
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
                      "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel",
                      "desk_ui.classic", "desk_ui.classic_job", "desk_ui.classic_guide", "desk_ui.classic_page",
+                     "desk_ui.chips_plus",
                      "desk_ui.chips", "desk_ui.chips_job", "desk_ui.chips_page", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r157":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r160":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 

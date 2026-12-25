@@ -13,7 +13,7 @@ import streamlit as st
 
 from . import classic, policy
 
-REFRESH_REVISION = "11120-r157"
+REFRESH_REVISION = "11120-r160"
 BASE = "https://raw.githubusercontent.com/moebius1106-a11y/stock-analyzer/strategy-data/"
 ACTIONS = "https://github.com/moebius1106-a11y/stock-analyzer/actions/workflows/classic_strategies.yml"
 MAX_BYTES = 3_000_000

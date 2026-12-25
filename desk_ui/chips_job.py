@@ -16,7 +16,7 @@ from pathlib import Path
 from desk_ui import chips, policy
 from desk_ui.classic_job import SKIP, _num
 
-REFRESH_REVISION = "11120-r157"
+REFRESH_REVISION = "11120-r160"
 TAIPEI = timezone(timedelta(hours=8))
 KEEP_DAYS, PE_MONTHS, KEEP_WEEKS = 120, 36, 104
 FUND_CALLS = 270                  # FinMind 免費額度每小時 300 次，留餘裕
