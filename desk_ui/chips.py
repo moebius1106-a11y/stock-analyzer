@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from statistics import median
 
-REFRESH_REVISION = "11120-r151"
+REFRESH_REVISION = "11120-r152"
 DAILY = ("f", "t", "s", "fr", "mg", "ms", "dt", "sl")
 FIN = ("q", "rev", "gross", "op", "pretax", "nonop", "net", "eps", "equity", "debt")
 RULES = dict(foreign=1.0, trust=.5, ratio=.3, margin_up=10.0, margin_dn=-5.0, big=.2, day=40.0, rev=10.0, margin_pp=1.0, nonop=50.0,
@@ -238,7 +238,7 @@ def insights(x: dict, etf=False) -> list[dict]:
     else:
         who = "外資" if abs(x["f5"]) >= max(abs(x["t5"]), abs(x["s5"])) else "投信" if abs(x["t5"]) >= abs(x["s5"]) else "自營商"
         amount = {"外資": x["f5"], "投信": x["t5"], "自營商": x["s5"]}[who]
-        share = "" if x["f5_vol"] is None else f"，外資占成交量 {abs(x['f5_vol']):.1f}%"
+        share = "" if x["f5_vol"] is None else f"，外資{'買' if x['f5'] > 0 else '賣'}超占成交量 {abs(x['f5_vol']):.1f}%"
         run = f'；外資連{abs(x["f_run"])}日{"買" if x["f_run"] > 0 else "賣"}超' if abs(x["f_run"]) >= 2 else ""
         if x["f_turn"]:
             run = f'；外資連{abs(x["f_turn"])}日{"買" if x["f_turn"] > 0 else "賣"}超後，最近一天轉{"賣" if x["f_turn"] > 0 else "買"}'
@@ -350,7 +350,7 @@ def alert_lines(items, today: date) -> list[str]:
             slow = f"，約每 {a['every']} 分鐘才撮合一次" if a.get("every") else ""
             out.append(f"{'處置中' if a['start'] <= now else '即將處置'}（{when}）{slow}。買賣會變慢，且可能要先收足款項，流動性風險較高。")
         if a["kind"] == "notice" and a["day"] >= (today - timedelta(days=7)).isoformat():
-            out.append(f"{_md(a['day'])} 被列為注意股：{a['text']}")
+            out.append(f"{_md(a['day'])} 被列為注意股：{a['text'][:90]}{'…' if len(a['text']) > 90 else ''}")
     return out
 
 

@@ -336,3 +336,10 @@ def test_notice_text_has_no_markup():
     row = list(r)
     row[4] = "當沖占 64.13%<font color='#FF0000'>﹝第十三款﹞</font>。"
     assert J.parse_alerts("notice", J.ALERTS["TW", "notice"][1], dict(stat="OK", fields=f, data=[row]), {"2330"})["2330"][0]["text"] == "當沖占64.13%﹝第十三款﹞。"
+
+
+def test_foreign_share_says_buy_or_sell():
+    st = stock()
+    st["d"]["f"][-5:], st["d"]["t"][-5:] = [-300.0] * 5, [900.0] * 5
+    text = C.insights(C.facts(st, price(), TODAY))[0]["text"]
+    assert "主要是投信 +4,500 張" in text and "外資賣超占成交量 3.0%" in text

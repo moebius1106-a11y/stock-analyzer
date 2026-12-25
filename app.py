@@ -42,7 +42,7 @@ def _align_release():
                      "desk_ui.classic", "desk_ui.classic_job", "desk_ui.classic_guide", "desk_ui.classic_page",
                      "desk_ui.chips", "desk_ui.chips_job", "desk_ui.chips_page", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r151":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r152":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 

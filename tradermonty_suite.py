@@ -30,7 +30,7 @@ import yfinance as yf
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
-REFRESH_REVISION = "11120-r151"
+REFRESH_REVISION = "11120-r152"
 
 from desk_ui import policy as _policy
 
