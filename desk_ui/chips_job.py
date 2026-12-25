@@ -16,7 +16,7 @@ from pathlib import Path
 from desk_ui import chips, policy
 from desk_ui.classic_job import SKIP, _num
 
-REFRESH_REVISION = "11120-r154"
+REFRESH_REVISION = "11120-r155"
 TAIPEI = timezone(timedelta(hours=8))
 KEEP_DAYS, PE_MONTHS, KEEP_WEEKS = 120, 36, 104
 FUND_CALLS = 270                  # FinMind 免費額度每小時 300 次，留餘裕
@@ -48,11 +48,20 @@ def universe() -> list[tuple]:
             if c not in policy.EMERGING and c not in SKIP and len(c) <= 6]
 
 
+TOTAL = 40                        # 單次請求總秒數上限：官方網站有時會慢慢傳，一般逾時設定擋不住
+
+
 def _get(url):
     import requests
-    r = requests.get(url, headers=UA, timeout=(6, 25))
-    r.raise_for_status()
-    return r.json()
+    stop = time.monotonic() + TOTAL
+    with requests.get(url, headers=UA, timeout=(6, 15), stream=True) as r:
+        r.raise_for_status()
+        out = bytearray()
+        for block in r.iter_content(65536):
+            out += block
+            if time.monotonic() > stop:
+                raise ConnectionError("too slow")
+    return json.loads(bytes(out))               # 由內容判斷編碼，含開頭帶 BOM 的檔案
 
 
 def _value(raw, div):
@@ -144,21 +153,24 @@ def reopen_holes(market, stocks, codes, done) -> None:
 
 def fill_market(market, stocks: dict, codes: set, done: dict, today: date, deadline: float, get, pause: float) -> list[str]:
     """補一個市場缺的日報：先近 5 日，再估值，最後補舊的；到時限就停，下次接著補。回傳失敗說明。"""
-    bad = []
+    bad, lost = [], []                     # lost：連續連線失敗的次數，太多就先停手
     reopen_holes(market, stocks, codes, done)
 
     def one(kind, day):
-        if time.time() > deadline:
+        if time.time() > deadline or len(lost) >= 6:
             return None
         url = REPORTS[market, kind][0].format(d=f"{day:%Y%m%d}", s=f"{day:%Y/%m/%d}")
         for again in range(2):
             try:
-                return parse_report(market, kind, day, get(url))
+                body = get(url)
+                lost.clear()
+                return parse_report(market, kind, day, body)
             except ValueError as e:                        # 官方有回應，但那天沒有資料
                 bad.append(f"{market} {kind} {day:%m/%d} {str(e)[:40]}")
                 return {}
             except Exception as e:                         # 連線問題：隔一下再試一次，仍失敗就留到下次
                 bad.append(f"{market} {kind} {day:%m/%d} 連線失敗 {type(e).__name__}")
+                lost.append(1)
                 time.sleep(pause * 3)
             finally:
                 time.sleep(pause)
@@ -438,12 +450,15 @@ def daily_history(code: str, start: date, get=_get) -> dict:
 
 
 def backfill(stocks, codes, today: date, get=_get, pause=.35) -> tuple[int, list[str]]:
-    """上櫃股較早的籌碼一次補齊。只填空格，不覆蓋已有的官方日報；每檔做完記下日期，不重複做。"""
-    used, bad, since = 0, [], trading_days(today, KEEP_DAYS)[-1]
+    """上櫃股較早的籌碼一次補齊；之後只在官方日報沒抓到最近一天時補那幾天。只填空格，不覆蓋已有的官方日報。"""
+    used, bad, oldest = 0, [], trading_days(today, KEEP_DAYS)[-1]
+    newest = max((st["d"]["dates"][-1] for st in stocks.values() if st["d"]["dates"]), default="")
     for c in sorted(codes):
         st = stocks[c]
-        if st.get("back"):
+        have = {d for d, v in zip(st["d"]["dates"], st["d"]["f"]) if v is not None}
+        if st.get("back") and (newest in have or st["back"] == today.isoformat()):
             continue
+        since = today - timedelta(days=14) if st.get("back") else oldest
         try:
             got = daily_history(c, since, get)
         except QuotaError:
@@ -577,10 +592,14 @@ def write(path: Path, data) -> None:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--out", required=True)
-    p.add_argument("--minutes", type=float, default=32)
+    p.add_argument("--minutes", type=float, default=14)
     a = p.parse_args(argv)
     out, now = Path(a.out), datetime.now(TAIPEI)
-    today, deadline = now.date(), time.time() + a.minutes * 60
+    today, began = now.date(), time.time()
+    deadline = began + a.minutes * 60
+
+    def step(name):
+        print(f"{name}完成，累計 {(time.time() - began) / 60:.1f} 分", flush=True)
     meta = {w[0]: w for w in universe()}
     stocks = {}
     for c, w in meta.items():
@@ -594,10 +613,14 @@ def main(argv=None) -> int:
     with ThreadPoolExecutor(2) as pool:
         jobs = [pool.submit(fill_market, m, stocks, codes[m], done, today, deadline, _get, 2.2) for m in codes]
         bad = [x for j in jobs for x in j.result()]
+    step("官方日報")
     alerts, miss = fetch_alerts(codes, today)
     bad += miss
+    step("處置與注意股")
     used, miss = backfill(stocks, codes["TP"], today)
+    step("歷史籌碼")
     bad += miss + fill_holders(stocks) + fill_fundamentals(stocks, meta, today, used=used)
+    step("集保與財報")
     keep = {d.isoformat() for d in trading_days(today, KEEP_DAYS)}
     for st in stocks.values():
         d = st["d"]
@@ -607,6 +630,7 @@ def main(argv=None) -> int:
         st["pe"] = trim_pe(st["pe"], today)
     with ThreadPoolExecutor(4) as pool:
         got = dict(zip(meta, pool.map(lambda w: fetch_prices(w[1]), meta.values())))
+    step("日線")
     frames = {c: f for c, (f, _) in got.items()}
     for c, (_, fill) in got.items():
         if fill is not None:

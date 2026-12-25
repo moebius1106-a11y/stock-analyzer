@@ -180,3 +180,61 @@ def test_otc_only_asks_recent_days(monkeypatch):
     seen = set()
     J.fill_market("TP", {"6223": J.new_stock("6223", "")}, {"6223"}, {}, TODAY, 9e18, lambda u: seen.add(u.split("date=")[1][:10]) or dict(stat="none"), 0)
     assert len(seen) == 10
+
+
+def test_slow_site_stops_early_and_backup_fills_latest_day(monkeypatch):
+    monkeypatch.setattr(J, "PE_MONTHS", 0)
+    calls = []
+
+    def dead(url):
+        calls.append(url)
+        raise ConnectionError("too slow")
+    st = {"6223": J.new_stock("6223", ""), "2330": J.new_stock("2330", "")}
+    J.fill_market("TP", st, {"6223"}, {}, TODAY, 9e18, dead, 0)
+    assert len(calls) == 6
+    J.put_day(st["6223"], "2026-12-23", dict(f=1.0))
+    J.put_day(st["2330"], "2026-12-24", dict(f=1.0))
+    st["6223"]["back"] = "2026-12-01"                     # 歷史早就補過，但最近一天沒抓到
+    used, _ = J.backfill(st, {"6223"}, TODAY, finmind_get, 0)
+    assert used == 4 and st["6223"]["d"]["dates"][-1] == "2026-12-24" and st["6223"]["d"]["f"][-1] == 227.553
+    assert J.backfill(st, {"6223"}, TODAY, lambda u: pytest.fail("enough"), 0) == (0, [])
+
+
+def test_request_has_a_total_time_limit(monkeypatch):
+    import requests
+
+    class Slow:
+        encoding = "utf-8"
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def raise_for_status(self): pass
+        def iter_content(self, n):
+            while True:
+                yield b" "
+    monkeypatch.setattr(J, "TOTAL", .05)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: Slow())
+    with pytest.raises(ConnectionError):
+        J._get("https://example.org/a")
+
+
+def test_request_reads_files_with_bom(monkeypatch):
+    import requests
+
+    class Bom:
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def raise_for_status(self): pass
+        def iter_content(self, n): yield '\ufeff[{"名稱": "台積電"}]'.encode()
+    monkeypatch.setattr(requests, "get", lambda *a, **k: Bom())
+    assert J._get("https://example.org/a") == [{"名稱": "台積電"}]
+
+
+def test_backfill_range_is_decided_per_stock():
+    st = {c: J.new_stock(c, "") for c in ("6223", "8272", "2330")}
+    J.put_day(st["2330"], "2026-12-24", dict(f=1.0))
+    J.put_day(st["6223"], "2026-12-23", dict(f=1.0))
+    st["6223"]["back"] = "2026-12-01"
+    urls = []
+    J.backfill(st, {"6223", "8272"}, TODAY, lambda u: urls.append(u) or finmind_get(u), 0)
+    start = {u.split("data_id=")[1][:4]: u.split("start_date=")[1] for u in urls}
+    assert start["6223"] == "2026-12-11" and start["8272"] < "2026-09-01"

@@ -15,7 +15,7 @@ from typing import Any
 
 import pandas as pd
 
-REFRESH_REVISION = "11120-r154"
+REFRESH_REVISION = "11120-r155"
 
 
 def _pal(dark: bool) -> dict[str, str]:

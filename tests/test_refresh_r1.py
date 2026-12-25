@@ -114,13 +114,13 @@ def test_cloud_reuses_process_across_deployments(tmp_path, monkeypatch):
         p = tmp_path / (name + ".py")
         p.write_text('REV = "old"\n', encoding="utf8")
         mods.append(importlib.import_module(name))
-        p.write_text('REFRESH_REVISION = "11120-r154"\nmis_sessions = object()\n', encoding="utf8")
+        p.write_text('REFRESH_REVISION = "11120-r155"\nmis_sessions = object()\n', encoding="utf8")
     src = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf8")
     fn = next(n for n in ast.parse(src).body if getattr(n, "name", "") == "_align_release")
     ns = dict(sys=sys, _release_lock=threading.RLock)
     exec(compile(ast.Module(body=[fn], type_ignores=[]), "app.py", "exec"), ns)
     ns["_align_release"]()
-    assert all(m.REFRESH_REVISION == "11120-r154" for m in mods)
+    assert all(m.REFRESH_REVISION == "11120-r155" for m in mods)
     first = mods[0].mis_sessions
     ns["_align_release"]()
     assert mods[0].mis_sessions is first
