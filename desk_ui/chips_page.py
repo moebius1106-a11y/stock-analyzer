@@ -13,11 +13,11 @@ import streamlit as st
 
 from . import chips, policy
 
-REFRESH_REVISION = "11120-r152"
+REFRESH_REVISION = "11120-r153"
 BASE = "https://raw.githubusercontent.com/moebius1106-a11y/stock-analyzer/chip-data/"
 TAIPEI = ZoneInfo("Asia/Taipei")
 NA = "★待核對"
-SECTIONS = ("總覽", "法人", "資券當沖", "大戶與外資", "營收", "獲利", "股利與估值", "K 線與事件", "清單比較")
+SECTIONS = ("總覽", "法人", "資券當沖", "大戶與外資", "營收", "獲利", "股利與估值", "K 線與事件", "清單選股")
 STOCK_ONLY = {"營收", "獲利"}
 MAX_BYTES = 2_000_000
 CSS = """<style>
@@ -385,6 +385,19 @@ def _dividend(stock, x, etf, price, dark):
                          ("同族群本益比", fmt(x["peer_pe"], 1, " 倍") if x["peer_pe"] else "樣本不足"), ("配息占獲利", fmt(x["payout"], 0, "%"))]), unsafe_allow_html=True)
     if x["next_ex"]:
         st.info(f"下次除息日 {x['next_ex'][0].replace('-', '/')}，每股現金 {x['next_ex'][1]:g} 元。除息當天股價會扣掉股利，不是真的下跌。")
+    fs = x["fill"]
+    if fs:
+        st.markdown("##### 除息後多久漲回來（填息）")
+        say(f"近 5 年除息 {fs['n']} 次，{fs['done']} 次已填息（{fs['rate']:.0f}%）", "填息是股價漲回除息前一天的收盤。沒有填息，等於左手領股利、右手賠價差。")
+        st.markdown(numbers([("填息率", f"{fs['rate']:.0f}%"), ("平均天數", fmt(fs["avg"], 0, " 個交易日")), ("一半在幾天內", fmt(fs["mid"], 0, " 個交易日"))]), unsafe_allow_html=True)
+        show_table(["除息日", "現金股利", "填息天數"], [[d.replace("-", "/"), f"{cash:g}", "尚未填息" if n is None else f"{n} 天"] for d, cash, n in reversed(stock["fill"])], 6)
+    if x["close"] and len([a for a in dv if a["year"] < today.year]) >= 3:
+        full = [a["cash"] for a in dv if a["year"] < today.year][-5:]
+        st.markdown("##### 股利試算")
+        money = st.number_input("投入金額（元）", 1000, 100_000_000, 100_000, 10_000, key="chips_money")
+        shares = int(money // x["close"])
+        st.markdown(numbers([("可買股數", f"{shares:,} 股"), ("一年約領", f"{shares * sum(full) / len(full):,.0f} 元"), ("最少到最多", f"{shares * min(full):,.0f}～{shares * max(full):,.0f} 元")]), unsafe_allow_html=True)
+        st.caption(f"用最新收盤 {x['close']:,.2f} 元與最近 {len(full)} 個完整年度的現金股利估算，未扣手續費、所得稅與補充保費。過去配多少，不代表以後也會。")
     if dv:
         s = dv[-10:]
         panels([str(a["year"]) for a in s], [("每股現金股利（元，依除息年度）", "vbar", [a["cash"] for a in s], "元")], dark, "chips_fig_div", 190)
@@ -409,6 +422,10 @@ def _kline(stock, x, etf, price, dark):
     gap20, gap60 = chips.pct(x["close"], x["ma20"]), chips.pct(x["close"], x["ma60"])
     say(f"收盤{'站上' if (gap20 or 0) >= 0 else '低於'}月線 {chips._p(gap20)}、{'站上' if (gap60 or 0) >= 0 else '低於'}季線 {chips._p(gap60)}" if gap20 is not None and gap60 is not None else "均線資料不足 60 天",
         "圖上只放日 K 與月線、季線；事件用編號標在下方，避免標籤蓋住 K 線。點 K 棒可看開高低收。")
+    t = x["traits"]
+    run = "—" if not t["run"] else f"連{abs(t['run'])}日{'漲' if t['run'] > 0 else '跌'}"
+    peak = f"{t['high']} 日新高" if t["high"] else f"{t['low']} 日新低" if t["low"] else "沒有創新高低"
+    st.markdown(numbers([("連續方向", run), ("收盤位置", peak), ("量是 20 日均量的", fmt(t["volx"], 1, " 倍")), ("當日週轉率", fmt(x["turn1"], 2, "%")), ("近 60 日週轉率", fmt(x["turn60"], 0, "%"))]), unsafe_allow_html=True)
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=.05, row_heights=[.76, .24])
     o, h, l, k = (price[q][-n:] for q in ("open", "high", "low", "close"))
     fig.add_trace(go.Candlestick(x=lab, open=o, high=h, low=l, close=k, name="日 K", increasing=dict(line_color=c["up"], fillcolor=c["up"]), decreasing=dict(line_color=c["dn"], fillcolor=c["dn"])), row=1, col=1)
@@ -437,13 +454,132 @@ def _kline(stock, x, etf, price, dark):
 
 
 SORTS = {"近 5 日外資買賣超": "f5", "近 5 日投信買賣超": "t5", "近 5 日外資占成交量": "f5v", "外資持股 20 日變化": "fr20", "近 3 月營收年增": "rev3", "股東權益報酬率": "roe",
-         "本益比百分位（低到高）": "pe_rank", "殖利率": "dy", "近一週報酬": "r5", "近一月報酬": "r21", "近一季報酬": "r63", "近一年報酬": "r252"}
+         "本益比百分位（低到高）": "pe_rank", "殖利率": "dy", "近一週報酬": "r5", "近一月報酬": "r21", "近一季報酬": "r63", "近一年報酬": "r252", "近 5 年填息率": "fill", "年化波動（低到高）": "vola", "近 60 日週轉率": "turn60"}
+
+
+LISTS = ("排序比較", "快速選股", "族群資金", "走勢比較", "行事曆")
+
+
+def _name(c, r, index) -> str:
+    warn = chips.alert_lines((index.get("alerts") or {}).get(c), datetime.now(TAIPEI).date())
+    return f"{'⚠️ ' if warn else ''}{c} {r['name']}"
+
+
+def _clean(group) -> str:
+    return re.sub(r"^\W+", "", group)
+
+
+def _lists(index, code, dark):
+    if not index:
+        st.info("★待核對　清單資料還在更新，請稍後再看。")
+        return
+    view = st.radio("看清單的方式", LISTS, horizontal=True, key="chips_list")
+    if view == "排序比較":
+        _compare(index, code)
+    elif view == "快速選股":
+        _presets(index)
+    elif view == "族群資金":
+        _flows(index)
+    elif view == "走勢比較":
+        _race(index, code, dark)
+    else:
+        _calendar(index)
+
+
+def _presets(index):
+    rows = index["rows"]
+    hits = {n: [(c, r) for c, r in rows.items() if f(r)] for n, (_, f) in chips.PRESETS.items()}
+    pick = st.radio("條件", list(hits), horizontal=True, key="chips_preset", format_func=lambda n: f"{n}（{len(hits[n])}）")
+    say(f"{pick}：{len(hits[pick])} 檔符合", chips.PRESETS[pick][0] + "。")
+    if hits[pick]:
+        show_table(["股票", "收盤", "外資5日", "投信5日", "營收年增", "本益比", "殖利率", "月報酬"],
+                   [[_name(c, r, index), fmt(r.get("px")), (r["f5"], None), (r["t5"], None), (r["rev3"], chips._p(r["rev3"])), fmt(r["pe"], 1), fmt(r["dy"], 2, "%"), (r.get("r21"), chips._p(r.get("r21")))] for c, r in hits[pick]], 25)
+    st.caption("這些是方便縮小範圍的條件，沒有回測，不代表會漲。挑到之後，請到台股診斷看主結論與主防守價。缺資料的股票不會列入。")
+
+
+def _flows(index):
+    f = chips.flows(index["rows"])
+    top = next((x for x in f if x["all"] is not None), None)
+    if not top:
+        st.info("★待核對　還沒有收盤價可以換算金額，今晚更新後再看。")
+        return
+    low = [x for x in f if x["all"] is not None][-1]
+    say(f"近 5 日法人買最多的是{_clean(top['group'])}（{top['all']:+,.0f} 億元），賣最多的是{_clean(low['group'])}（{low['all']:+,.0f} 億元）" if top["all"] > 0 > low["all"] else "各族群的法人買賣金額",
+        "把同族群每一檔的外資與投信買賣超，用最新收盤換算成金額再相加。錢持續流進、股價也跟著漲，族群才算真的轉強。")
+    show_table(["族群", "法人合計（億）", "外資（億）", "投信（億）", "週報酬", "月報酬", "營收年增", "本益比", "檔數"],
+               [[_clean(x["group"]), *((x[k], None if x[k] is None else f"{x[k]:+,.1f}") for k in ("all", "f", "t")), *((x[k], None if x[k] is None else f"{x[k]:+.1f}%") for k in ("r5", "r21", "rev3")), fmt(x["pe"], 1), x["n"]] for x in f], 20)
+    st.caption("只計算本站清單內的股票，不是全市場。報酬、營收與本益比取族群中位數；金額是估算值。")
+
+
+def _race(index, code, dark):
+    import plotly.graph_objects as go
+    rows = index["rows"]
+    st.session_state.setdefault("chips_race", [c for c in dict.fromkeys((code, "0050")) if c in rows])
+    pick = st.multiselect("選 2 到 4 檔", list(rows), key="chips_race", max_selections=4, format_func=lambda c: f"{c} {rows[c]['name']}")
+    n = st.radio("期間", [20, 60, 110], index=1, horizontal=True, key="chips_race_n", format_func=lambda v: f"近 {v} 天")
+    packs = {}
+    for c in pick:
+        try:
+            packs[c] = price_pack(c)
+        except Exception:
+            packs[c] = None
+    good = {c: p for c, p in packs.items() if p}
+    miss = [c for c in pick if c not in good]
+    if miss:
+        st.caption(f"★待核對　{'、'.join(miss)} 目前沒有可核對的日線。")
+    days = sorted(set.intersection(*(set(p["days"]) for p in good.values())))[-n:] if good else []
+    if len(good) < 2 or len(days) < 5:
+        st.info("請至少選 2 檔有日線的股票。")
+        return
+    tone = ("#4FB3C8", "#E9A23B", "#E24D8B", "#9887EF") if dark else ("#0F5C6E", "#F47230", "#B0357A", "#6A4CE2")
+    fig, res = go.Figure(), []
+    for (c, p), col, dash in zip(good.items(), tone, ("solid", "dash", "dot", "dashdot")):
+        y = closes(p, days)
+        z = [(v / y[0] - 1) * 100 for v in y]
+        res.append((z[-1], c, col))
+        fig.add_trace(go.Scatter(x=[d[5:] for d in days], y=z, mode="lines", name=c, line=dict(color=col, width=2.4, dash=dash), hovertemplate=f"{c} {rows[c]['name']}<br>%{{x}}　%{{y:+.1f}}%<extra></extra>"))
+    res.sort(reverse=True)
+    say(f"近 {len(days)} 天最強的是 {res[0][1]} {rows[res[0][1]]['name']}（{res[0][0]:+.1f}%），最弱的是 {res[-1][1]} {rows[res[-1][1]]['name']}（{res[-1][0]:+.1f}%）", "全部從第一天的 0% 開始比，看誰走得強。贏過 0050，才代表選這檔比買大盤 ETF 好。")
+    c = colors(dark)
+    style(fig, c, 330)
+    fig.update_yaxes(ticksuffix="%", zeroline=True, zerolinecolor=c["soft"])
+    st.plotly_chart(fig, width="stretch", key="chips_fig_race", config=dict(displayModeBar=False, scrollZoom=False))
+    st.markdown("".join(f'<div class="cp-item"><b style="color:{col}">━━</b> {escape(k)} {escape(rows[k]["name"])}　{signed(v, f"{v:+.1f}%")}</div>' for v, k, col in res), unsafe_allow_html=True)
+    st.caption("用一般收盤價計算，期間若有除息，報酬會少算股利。")
+
+
+def _calendar(index):
+    rows, items = index["rows"], index.get("calendar")
+    if items is None:
+        st.info("★待核對　行事曆還沒有資料，今晚更新後再看。")
+        return
+    today = datetime.now(TAIPEI).date().isoformat()
+    ahead = [i for i in items if i[0] >= today]
+    first = next((i for i in ahead if i[2] == "除息"), None)
+    say(f"未來 60 天有 {len(ahead)} 件除權息與股利發放" if ahead else "未來 60 天還沒有公告的除權息", (f"最近一次除息是 {chips._md(first[0])} {first[1]} {rows.get(first[1], {}).get('name', '')}。" if first else "") + "要參加除息，最晚要在除息日前一個交易日買進。月營收固定在每月 10 日前公布。")
+    if items:
+        line = [[f"{chips._md(i[0])}{'（已過）' if i[0] < today else ''}", f"{i[1]} {rows.get(i[1], {}).get('name', '')}　{i[2]}，{i[3]}"] for i in [*ahead, *(i for i in items if i[0] < today)]]
+        for k, part in enumerate((line[:20], line[20:])):
+            if part:
+                body = table(["日期", "股票與內容"], part).replace('class="cp-wrap"', 'class="cp-wrap cp-text"')
+                (st.expander(f"看其餘 {len(part)} 件") if k else st).markdown(body, unsafe_allow_html=True)
+    st.caption("只列公司已經公告的日期，沒有公告的不推測。")
+
+
+def held_codes() -> list[str]:
+    """行動籌碼室「持股總覽」輸入的持股；只留在這次瀏覽。"""
+    frame = st.session_state.get("pf_table")
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        return []
+    from mobile_chip_hub import parse_portfolio_rows
+    return [r["code"] for r in parse_portfolio_rows(frame)[0]]
+
+
+def _use_held(codes):
+    st.session_state["chips_only"] = codes
 
 
 def _compare(index, code):
-    if not index:
-        st.info("★待核對　清單比較還沒有資料。")
-        return
     rows = index["rows"]
     say(f"{len(rows)} 檔放在一起比", "選一個欄位排序。報酬已還原股利與分割，可直接互相比較；要留下特定幾檔，在「只看這些股票」輸入。")
     a, b = st.columns(2)
@@ -451,18 +587,22 @@ def _compare(index, code):
     groups = sorted({r["group"] for r in rows.values()})
     group = b.selectbox("族群", ["全部", *groups], key="chips_group", format_func=lambda g: g if g == "全部" else re.sub(r"^\W+", "", g))
     only = st.multiselect("只看這些股票", list(rows), format_func=lambda c: f"{c} {rows[c]['name']}", key="chips_only", placeholder="不選就看全部")
+    mine = [c for c in held_codes() if c in rows]
+    if mine:
+        st.button(f"只看我的持股（{len(mine)} 檔）", key="chips_mine", on_click=_use_held, args=(mine,))
     f = SORTS[key]
     pick = [(c, r) for c, r in rows.items() if (c in only if only else group in ("全部", r["group"]))]
-    known = sorted((p for p in pick if p[1].get(f) is not None), key=lambda p: p[1][f], reverse=f != "pe_rank")
+    known = sorted((p for p in pick if p[1].get(f) is not None), key=lambda p: p[1][f], reverse=f not in ("pe_rank", "vola"))
 
     def ret(r, k):
         return (r.get(k), None if r.get(k) is None else f"{r[k]:+.1f}%")
     cols = {"f5": ("外資5日", lambda r: (r["f5"], None)), "t5": ("投信5日", lambda r: (r["t5"], None)), "f5v": ("外資占量", lambda r: ret(r, "f5v")),
             "fr20": ("外資持股20日", lambda r: (r["fr20"], None if r["fr20"] is None else f"{r['fr20']:+.2f}")), "rev3": ("營收年增", lambda r: ret(r, "rev3")), "roe": ("ROE", lambda r: fmt(r["roe"], 1, "%")),
             "pe": ("本益比", lambda r: fmt(r["pe"], 1)), "pe_rank": ("百分位", lambda r: "—" if r["pe_rank"] is None else str(r["pe_rank"])), "dy": ("殖利率", lambda r: fmt(r["dy"], 2, "%")),
-            "r5": ("週", lambda r: ret(r, "r5")), "r21": ("月", lambda r: ret(r, "r21")), "r63": ("季", lambda r: ret(r, "r63")), "r252": ("年", lambda r: ret(r, "r252"))}
+            "r5": ("週", lambda r: ret(r, "r5")), "r21": ("月", lambda r: ret(r, "r21")), "r63": ("季", lambda r: ret(r, "r63")), "r252": ("年", lambda r: ret(r, "r252")),
+            "fill": ("填息率", lambda r: fmt(r.get("fill"), 0, "%")), "vola": ("年化波動", lambda r: fmt(r.get("vola"), 0, "%")), "turn60": ("60日週轉", lambda r: fmt(r.get("turn60"), 0, "%"))}
     order = [f, *(k for k in cols if k != f)]          # 排序的欄位放最前面，手機不用往右滑才看得到
-    show_table(["股票", *(cols[k][0] for k in order)], [[f"{'⚠️ ' if chips.alert_lines((index.get('alerts') or {}).get(c), datetime.now(TAIPEI).date()) else ''}{c} {r['name']}", *(cols[k][1](r) for k in order)] for c, r in known], 25)
+    show_table(["股票", *(cols[k][0] for k in order)], [[_name(c, r, index), *(cols[k][1](r) for k in order)] for c, r in known], 25)
     miss = len(pick) - len(known)
     st.caption(f"買賣超單位：張。{f'另有 {miss} 檔缺這個欄位，不列入排序。' if miss else ''}⚠️ 代表官方公告的處置股或近一週注意股。往右滑可看完整欄位。")
 
@@ -499,8 +639,8 @@ def render():
         index = load_index()
     except Exception:
         index = None
-    if section == "清單比較":
-        _compare(index, code)
+    if section == "清單選股":
+        _lists(index, code, dark)
         _sources(index, None)
         return
     if not code:
@@ -556,7 +696,7 @@ def _sources(index, stock):
 - **處置股與注意股**：證交所與櫃買中心公告，隨每日更新。
 - **大戶與散戶**：集保官方開放資料，每週一次，只公開最近一週，所以由本站逐週累積。
 - **月營收、季報、股利**：公司公開申報，經 FinMind 免費公開資料整理，約每週更新；每月上旬會優先補營收。
-- **日線**：Yahoo Finance，缺最新收盤時用官方日報補。
+- **日線與填息**：Yahoo Finance，缺最新收盤時用官方日報補；填息只計現金股利。
 
 **這裡沒有的資料**：分點主力與買賣前 15 名、八大行庫、盤中大戶散戶、個別券商報告、各基金持股。這些需要付費授權，本站不用推估數字代替。""")
 

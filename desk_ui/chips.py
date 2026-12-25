@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from statistics import median
 
-REFRESH_REVISION = "11120-r152"
+REFRESH_REVISION = "11120-r153"
 DAILY = ("f", "t", "s", "fr", "mg", "ms", "dt", "sl")
 FIN = ("q", "rev", "gross", "op", "pretax", "nonop", "net", "eps", "equity", "debt")
 RULES = dict(foreign=1.0, trust=.5, ratio=.3, margin_up=10.0, margin_dn=-5.0, big=.2, day=40.0, rev=10.0, margin_pp=1.0, nonop=50.0,
@@ -209,6 +209,12 @@ def facts(st, price=None, today: date | None = None) -> dict:
     x["big"] = h[-1] if h else None
     c = (price or {}).get("close") or []
     x["close"] = c[-1] if c else None
+    x["traits"] = traits(c, list(((price or {}).get("volume") or {}).values()))
+    x["fill"] = fill_stats(st)
+    sh = st.get("shares")
+    x["turn1"] = v1 * 1000 / sh * 100 if v1 and sh else None
+    v60 = tail_sum(list(((price or {}).get("volume") or {}).values()), 60)
+    x["turn60"] = v60 * 1000 / sh * 100 if v60 and sh else None
     x["px20"] = pct(c[-1], c[-21]) if len(c) >= 21 else None
     for n in (20, 60):
         x[f"ma{n}"] = sum(c[-n:]) / n if len(c) >= n else None
@@ -299,6 +305,11 @@ def checks(x: dict, etf=False) -> list[dict]:
         ma = x[f"ma{n}"]
         gap = pct(x["close"], ma)
         add("價格", f"站上{name}", gap, lambda v: v > 0, lambda v: v < 0, f"收盤 {x['close'] or 0:,.2f}，{name} {ma or 0:,.2f}（{_p(gap)}）", f"收盤與{name}比較")
+    t = x["traits"]
+    peak = None if x["close"] is None else t["high"] - t["low"]
+    add("價格", "創新高或新低", peak, lambda v: v >= 60, lambda v: v <= -60, f"收盤創 {abs(peak or 0)} 日新{'高' if (peak or 0) > 0 else '低'}" if peak else "近 20 日沒有創新高或新低", "收盤創 60 日以上新高有利；新低要留意")
+    fill = x["fill"].get("rate") if x["fill"].get("n", 0) >= 3 else None
+    add("估值股利", "除息後填息", fill, lambda v: v >= 80, lambda v: v < 50, f"近 5 年 {x['fill'].get('n', 0)} 次除息，{x['fill'].get('done', 0)} 次漲回除息前價位", "八成以上有利；不到一半要留意（至少 3 次才算）")
     if etf:
         return out
     add("營收獲利", "近 3 月營收", x["rev3"], lambda v: v >= R["rev"], lambda v: v < 0, f"年增 {_p(x['rev3'])}", "年增 10% 以上有利；衰退要留意")
@@ -341,6 +352,89 @@ def events(st, first: str, last: str) -> list[dict]:
     return sorted((e for e in out if first <= e["day"] <= last), key=lambda e: e["day"])
 
 
+def fill_stats(st) -> dict:
+    """近 5 年除息後多久漲回除息前收盤。days 是 None 代表到現在還沒填息。"""
+    rows = st.get("fill") or []
+    if not rows:
+        return {}
+    done = [r[2] for r in rows if r[2] is not None]
+    return dict(n=len(rows), done=len(done), rate=len(done) / len(rows) * 100, avg=sum(done) / len(done) if done else None, mid=median(done) if done else None)
+
+
+def traits(close, volume=None) -> dict:
+    """收盤價與量的特徵：連漲跌天數、創幾日新高／新低、量是 20 日均量的幾倍。"""
+    out = dict(run=0, high=0, low=0, volx=None)
+    if len(close) < 21:
+        return out
+    out["run"] = streak([b - a for a, b in zip(close, close[1:])])
+    for n in (20, 60, 120, 240):
+        if len(close) >= n:
+            last = close[-n:]
+            if close[-1] >= max(last):
+                out["high"] = n
+            if close[-1] <= min(last):
+                out["low"] = n
+    if volume and len(volume) >= 21 and None not in volume[-21:]:
+        base = sum(volume[-21:-1]) / 20
+        out["volx"] = volume[-1] / base if base > 0 else None
+    return out
+
+
+def punish_risk(days: list, sessions: list[str]) -> dict:
+    """用近期注意股紀錄估算離處置還有幾次。days：[[日期, 是否第一款]]（只含第一至第八款）；sessions：近 30 個交易日，舊到新。
+    觸發條件依證交所、櫃買中心公告的處置原因：連續 3 次（第一款）、連續 5 次、10 日內 6 次、30 日內 12 次。"""
+    hit = {d: bool(one) for d, one in days}
+    run = run1 = 0
+    for d in reversed(sessions):
+        if d not in hit:
+            break
+        run += 1
+    for d in reversed(sessions):
+        if not hit.get(d):
+            break
+        run1 += 1
+    c10, c30 = (sum(d in hit for d in sessions[-n:]) for n in (9, 29))       # 預留明天這一次
+    need = dict(zip(("連續 3 次（第一款）", "連續 5 次", "10 日內 6 次", "30 日內 12 次"), (3 - run1, 5 - run, 6 - c10, 12 - c30)))
+    rule = min(need, key=need.get)
+    return dict(left=max(1, need[rule]), rule=rule, run=run, c10=c10, c30=c30)
+
+
+# 快速選股：條件都用公開資料，沒有回測；(名稱, 說明, 判斷)
+def _v(r, k, d=None):
+    return d if r.get(k) is None else r[k]
+
+
+PRESETS = {
+    "外資投信同步買": ("近 5 日外資買超占成交量 1% 以上，投信占 0.5% 以上", lambda r: _v(r, "f5v", 0) >= 1 and _v(r, "t5v", 0) >= .5),
+    "外資連賣後轉買": ("外資連續賣超 3 天以上，最近一天轉為買超", lambda r: _v(r, "f_turn", 0) <= -3),
+    "成長而且不貴": ("近 3 月營收年增 10% 以上、股東權益報酬率 10% 以上、本益比在近 3 年 40 百分位以下", lambda r: _v(r, "rev3", 0) >= 10 and _v(r, "roe", 0) >= 10 and _v(r, "pe_rank", 100) <= 40),
+    "穩定配息": ("連續配息 5 年以上、殖利率 4% 以上、配息不超過獲利八成、近 5 年填息率 60% 以上",
+             lambda r: _v(r, "div_years", 0) >= 5 and _v(r, "dy", 0) >= 4 and _v(r, "payout", 999) <= 80 and _v(r, "fill", 0) >= 60),
+    "籌碼變乾淨": ("融資 20 日減少 5% 以上，外資持股增加 0.3 個百分點以上", lambda r: _v(r, "mg20", 0) <= -5 and _v(r, "fr20", 0) >= .3),
+    "帶量創新高": ("收盤創 60 日以上新高，成交量是 20 日均量 1.5 倍以上", lambda r: _v(r, "high", 0) >= 60 and _v(r, "volx", 0) >= 1.5),
+    "要小心的": ("融資 20 日增加 10% 以上且股價下跌，或近四季虧損", lambda r: (_v(r, "mg20", 0) >= 10 and _v(r, "r21", 0) < 0) or _v(r, "eps", 1) < 0),
+}
+
+
+def flows(rows: dict) -> list[dict]:
+    """依族群加總近 5 日外資與投信買賣超金額（億元，以最新收盤估算），報酬取中位數。"""
+    out: dict = {}
+    for r in rows.values():
+        out.setdefault(r["group"], []).append(r)
+    res = []
+    for g, rs in out.items():
+        def money(k):
+            v = [r[k] * r["px"] / 1e5 for r in rs if r.get(k) is not None and r.get("px")]
+            return sum(v) if v else None
+
+        def mid(k):
+            v = [r[k] for r in rs if r.get(k) is not None]
+            return median(v) if v else None
+        f, t = money("f5"), money("t5")
+        res.append(dict(group=g, n=len(rs), f=f, t=t, all=None if f is None or t is None else f + t, r5=mid("r5"), r21=mid("r21"), rev3=mid("rev3"), pe=mid("pe")))
+    return sorted(res, key=lambda x: -(x["all"] if x["all"] is not None else -9e9))
+
+
 def alert_lines(items, today: date) -> list[str]:
     """處置與注意股的白話說明；過期的不顯示。"""
     out, now = [], today.isoformat()
@@ -350,6 +444,9 @@ def alert_lines(items, today: date) -> list[str]:
             slow = f"，約每 {a['every']} 分鐘才撮合一次" if a.get("every") else ""
             out.append(f"{'處置中' if a['start'] <= now else '即將處置'}（{when}）{slow}。買賣會變慢，且可能要先收足款項，流動性風險較高。")
         if a["kind"] == "notice" and a["day"] >= (today - timedelta(days=7)).isoformat():
+            risk = a.get("risk")
+            if risk and risk["left"] <= 2 and not any(b["kind"] == "punish" and b["end"] >= now for b in items):
+                out.append(f"接近處置標準：再被列 {risk['left']} 次就達到「{risk['rule']}」。處置後約 2 分鐘以上才撮合一次。這是依公告次數估算，以官方公告為準。")
             out.append(f"{_md(a['day'])} 被列為注意股：{a['text'][:90]}{'…' if len(a['text']) > 90 else ''}")
     return out
 
