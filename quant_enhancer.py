@@ -29,7 +29,7 @@ import yfinance as yf
 from backtest import wilson_confidence_interval
 
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
-REFRESH_REVISION = "11120-r163"
+REFRESH_REVISION = "11120-r164"
 
 BASE_DIR = Path(__file__).resolve().parent
 TAIPEI_TZ = timezone(timedelta(hours=8))

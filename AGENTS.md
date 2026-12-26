@@ -1,9 +1,9 @@
 # 股期決策站：協作與同步規則
 
-目前版本：V11.12.0 R16.3
+目前版本：V11.12.0 R16.4
 （這一行由 `tools/sync.py bump` 自動更新，不要手改）
 
-這份檔案給所有協作的 AI 工具閱讀：Muse、Antigravity、Claude。Muse 開啟專案時會自動讀取它。
+這份檔案給所有協作的 AI 工具閱讀：Muse、Antigravity、Codex、Claude。Muse 與 Codex 會自動讀取它；其他工具請在開始前主動讀完。
 一律用繁體中文回覆、寫註解與更新日誌。內容與舊的 `ANTIGRAVITY_HANDOFF_V11*.md` 衝突時，以本檔為準。
 
 - 儲存庫：https://github.com/moebius1106-a11y/stock-analyzer （分支 `main`）
@@ -18,7 +18,7 @@ pip install -r requirements.txt pytest hypothesis
 
 python tools/sync.py status                  # 看有沒有落後
 python tools/sync.py pull                    # 先同步，再修改
-git switch -c muse/<主題>
+git switch -c <工具名>/<主題>                 # 例如 muse/…、antigravity/…、codex/…
 #   …修改程式，並替修改加上新測試…
 python tools/sync.py bump R<新版號> "這次改了什麼"  # 換版本號與檢查碼
 #   …補完 CHANGELOG.md…
@@ -28,9 +28,13 @@ python tools/sync.py check                   # 版本、檔案規則、檢查碼
 python tools/sync.py push --user-approved    # 只有站主本次明確同意才可執行
 ```
 
-三個工具都會推送到同一個 `main`。**沒有先 pull 就修改，會蓋掉別人的更新。** `sync.py` 發現落後、測試沒過或版本號沒換，都會停下來。
+所有工具都會推送到同一個 `main`。**沒有先 pull 就修改，會蓋掉別人的更新。** `sync.py` 發現落後、測試沒過或版本號沒換，都會停下來。
 
 推送後打開線上站，確認頁首版本號已更新、修改的頁面沒有紅色錯誤訊息，再回報完成。
+
+**同一時間只讓一個工具修改。** 前一個推送完成、下一個執行 `status` 確認已同步，才開始動手。
+
+Windows 上若 `check` 回報大量檔案檢查碼不符，代表是較早取得的舊複本：確認沒有未提交的修改後，另開新資料夾重新 `git clone`，不要用 `sums` 蓋掉。
 
 ## 2. 需要站主同意的事
 
@@ -78,7 +82,7 @@ python tools/sync.py push --user-approved    # 只有站主本次明確同意才
 
 ## 6. AI 分析的共同規則
 
-站內 AI、Muse、Antigravity 或其他工具解讀戰報時，用同一份「分析包」：一鍵戰報 → 「AI 解讀這份戰報」→ 開啟「顯示分析包」→ 複製。裡面已包含規則、題目與資料。
+站內 AI、Muse、Antigravity、Codex 或其他工具解讀戰報時，用同一份「分析包」：一鍵戰報 → 「AI 解讀這份戰報」→ 開啟「顯示分析包」→ 複製。裡面已包含規則、題目與資料。
 
 - 只引用分析包裡的數字，不自行推算價位、機率或停損。
 - 「規則估算」的機率未經回測，不可說成勝率。

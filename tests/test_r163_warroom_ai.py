@@ -217,3 +217,12 @@ def test_report_keeps_the_outlook_before_the_open(monkeypatch, now, shown):
     assert "2Y 4.85%（財政部 12/24）" in text and "條件相同的股票數字會一樣" in text
     assert all(len(p) <= 5000 for p in built["parts"])
     assert (A.facts(b, built, {"index": idx, "fx": None})["規則估算（未經回測）"] != A.NA) is shown
+
+
+def test_files_are_identical_on_windows():
+    """不讓 git 轉換換行；檔案本身也不可混入 CRLF，否則各工具的檢查碼會對不上。"""
+    assert "\n* -text\n" in "\n" + (ROOT / ".gitattributes").read_text(encoding="utf8")
+    for rel in ("AGENTS.md", "tools/sync.py", "app.py", "desk_ui/warroom_ai.py"):
+        assert b"\r\n" not in (ROOT / rel).read_bytes()
+    text = (ROOT / "AGENTS.md").read_text(encoding="utf8")
+    assert all(w in text for w in ("Muse", "Antigravity", "Codex", "Claude", "同一時間只讓一個工具修改"))

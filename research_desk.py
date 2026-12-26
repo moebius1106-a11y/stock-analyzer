@@ -46,7 +46,7 @@ logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 
 BASE_DIR = Path(__file__).resolve().parent
 TAIPEI_TZ = timezone(timedelta(hours=8))
-REFRESH_REVISION = "11120-r163"
+REFRESH_REVISION = "11120-r164"
 
 # R10：解禁 3443／3037／3374／5274／76101／00631L；只剩已下市代號不給買賣點
 RESTRICTED_CODES = set(_policy.PERMANENT_BAN)

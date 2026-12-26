@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""線上站同步工具（Muse、Antigravity、Claude 共用）。只用標準函式庫，不讀金鑰、不連券商。
+"""線上站同步工具（Muse、Antigravity、Codex、Claude 共用）。只用標準函式庫，不讀金鑰、不連券商。
 
     python tools/sync.py status                 看本機和 GitHub 最新版差在哪裡
     python tools/sync.py pull                   取得最新版（本機有未提交的修改時會停下）
@@ -187,6 +187,9 @@ def push(approved: bool) -> None:
 
 
 def main(argv) -> int:
+    for out in (sys.stdout, sys.stderr):          # Windows 主控台預設編碼印不出部分符號時，不要中斷
+        if hasattr(out, "reconfigure"):
+            out.reconfigure(errors="replace")
     cmd, rest = (argv[0] if argv else ""), argv[1:]
     try:
         if cmd == "status":

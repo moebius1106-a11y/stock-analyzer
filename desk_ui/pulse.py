@@ -11,7 +11,7 @@ from html import escape
 
 from desk_ui import motion
 
-REFRESH_REVISION = "11120-r163"
+REFRESH_REVISION = "11120-r164"
 
 SCORE_BANDS = [(40, "偏弱 <40", "dn"), (60, "中性 40–60", "warn"), (100, "偏強 ≥60", "up")]
 WEIGHTS = {"breadth": 0.35, "force": 0.25, "position": 0.25, "small": 0.15}
