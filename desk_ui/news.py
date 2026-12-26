@@ -13,10 +13,13 @@ import streamlit as st
 
 from . import muse
 
-REFRESH_REVISION = "11120-r164"
+REFRESH_REVISION = "11120-r170"
 
 # 新的放最上面。kind：新功能／改版／修正；new＝新手怎麼用；pro＝老手重點；mode＝前往的頁面
 UPDATES = [
+    dict(ver="R17.0", date="12/26", kind="新功能", title="微台自動交易模擬：重播、即時模擬與風控",
+         new="「量化 › 微台模擬」按播放，就能看五個策略最近 30 天怎麼進場、加碼和出場。全部是模擬，不會真的下單。",
+         pro="每策略 3 口、合計 10 口、單日虧 5% 停到隔天；含回測三段檢查、六項上線關卡、逐筆對帳與斷線恢復。12/28 起每天累積模擬紀錄。", mode="paper_futures"),
     dict(ver="R16.3", date="12/26", kind="新功能", title="一鍵戰報加入 AI 解讀，盤前與假日也有大盤情境",
          new="戰報新增「AI 解讀這份戰報」，用白話整理訊號一致與矛盾的地方。沒有金鑰也能複製「分析包」，貼到其他 AI 使用。",
          pro="AI 只能引用戰報已核對的數字，回覆會自動核對；2 年期美債改接財政部官方資料；燈號列出是哪一條規則觸發。", mode="daily_warroom_report"),

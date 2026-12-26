@@ -165,4 +165,4 @@ def test_interactive_submodes_and_invariants(monkeypatch, theme):
     for bad in ("放空", "做空", "必漲", "穩賺", "建議買進", "籌碼K線", "下單"):
         assert bad not in combined_src
     assert not re.search(r"border-left\s*:\s*[2-9](?:\.\d+)?px\s+solid", combined_src)
-    assert CP.REFRESH_REVISION == P.REFRESH_REVISION == "11120-r164"
+    assert CP.REFRESH_REVISION == P.REFRESH_REVISION == "11120-r170"

@@ -14,7 +14,7 @@ import pandas as pd
 
 from backtest import compute_mark_to_market_mdd, evaluate_trade_sample_adequacy
 
-REFRESH_REVISION = "11120-r164"
+REFRESH_REVISION = "11120-r170"
 
 FEE, SLIP, TAX, TAX_ETF = 0.001425, 0.001, 0.003, 0.001
 CAPITAL = 1_000_000.0

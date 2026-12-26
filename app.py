@@ -40,10 +40,10 @@ def _align_release():
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
                      "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel",
                      "desk_ui.classic", "desk_ui.classic_job", "desk_ui.classic_guide", "desk_ui.classic_page",
-                     "desk_ui.warroom_ai", "desk_ui.chips_plus",
+                     "desk_ui.warroom_ai", "desk_ui.paper", "desk_ui.paper_job", "desk_ui.paper_page", "desk_ui.chips_plus",
                      "desk_ui.chips", "desk_ui.chips_job", "desk_ui.chips_page", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r164":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r170":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -5010,6 +5010,7 @@ _NAV_GROUPS = {
         ("🧠 AI研究總部", "ai_agents"),
         ("💎 體質雷達", "market"),
         ("🧪 經典策略", "classic_strategies"),
+        ("🤖 微台模擬", "paper_futures"),
     ],
     "🛡️ 風控": [
         ("🧭 交易員風控", "tradermonty_suite"),
@@ -6420,6 +6421,11 @@ with _primary_workspace:
     elif st.session_state.main_mode == "chips":
         from desk_ui.chips_page import render as _render_chips
         _render_chips()
+
+    # ================= 模式 22：🤖 R17.0 微台自動交易模擬（只模擬、沒有券商連線） =================
+    elif st.session_state.main_mode == "paper_futures":
+        from desk_ui.paper_page import render as _render_paper
+        _render_paper()
 
     # ================= 模式 20：🧪 R14.0 六種經典策略（讀取每日排程結果；只模擬、不下單） =================
     elif st.session_state.main_mode == "classic_strategies":

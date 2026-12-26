@@ -1,6 +1,6 @@
 # 股期決策站：協作與同步規則
 
-目前版本：V11.12.0 R16.4
+目前版本：V11.12.0 R17.0
 （這一行由 `tools/sync.py bump` 自動更新，不要手改）
 
 這份檔案給所有協作的 AI 工具閱讀：Muse、Antigravity、Codex、Claude。Muse 與 Codex 會自動讀取它；其他工具請在開始前主動讀完。
@@ -75,10 +75,11 @@ Windows 上若 `check` 回報大量檔案檢查碼不符，代表是較早取得
 | `mobile_chip_hub.py` | 行動籌碼室、自選、庫存 |
 | `desk_ui/chips.py`、`chips_plus.py`、`chips_page.py` | 籌碼財報的計算與畫面 |
 | `desk_ui/chips_job.py`、`classic_job.py` | GitHub Actions 每晚執行，寫到 `chip-data`、`strategy-data` 分支 |
+| `desk_ui/paper.py`、`paper_job.py`、`paper_page.py`、`paper_view.html` | 微台模擬：引擎與風控、每日排程（寫到 `paper-data`）、頁面、可播放圖表。`LIVE_ENABLED` 固定為 False，不得加入券商連線 |
 | `desk_ui/policy.py` | 股票清單與標的規則的唯一來源 |
 | `desk_ui/news.py`、`muse.py`、`guide.py` | 進站更新提醒、導覽、新手說明 |
 
-`chip-data` 與 `strategy-data` 由排程自動寫入，不要手動修改。六策略模擬帳本從 2026-12-28 開始，只能往後加，不可重算或清除。
+`chip-data`、`strategy-data` 與 `paper-data` 由排程自動寫入，不要手動修改。六策略與微台模擬帳本都從 2026-12-28 開始，只能往後加，不可重算或清除。
 
 ## 6. AI 分析的共同規則
 

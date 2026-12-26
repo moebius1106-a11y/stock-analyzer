@@ -1,0 +1,68 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#F7F7F5;--sf:#fff;--sub:#F1F2EE;--ink:#14171A;--ink2:#525A65;--line:#E2E5E9;--up:#C4243D;--dn:#0C7A59;--ac:#0F5C6E;--acs:#E5F1F4;--warn:#A15C07;--on:#fff}
+.dark{--bg:#0E1217;--sf:#151B23;--sub:#1B232D;--ink:#F0F3F6;--ink2:#A9B4C2;--line:#2A3440;--up:#FF6B7F;--dn:#2FC79A;--ac:#4FB3CC;--acs:#17313A;--warn:#E9B45C;--on:#0E1217}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:2px 0 10px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--sf)}
+button{font:inherit;color:var(--ink);background:var(--sf);border:1px solid var(--line);border-radius:8px;min-height:40px;padding:6px 12px;cursor:pointer;touch-action:manipulation}
+.seg button{border:0;border-radius:0}button[aria-pressed=true],#play{background:var(--ac);color:var(--on);font-weight:700}
+button:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.now{font-weight:700;font-variant-numeric:tabular-nums}
+input[type=range]{flex:1 1 180px;min-width:140px;min-height:32px;accent-color:var(--ac)}
+label{display:inline-flex;gap:5px;align-items:center;color:var(--ink2);font-size:13px;min-height:32px}label i{width:14px;height:3px;border-radius:2px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px}
+.card{background:var(--sf);border:1px solid var(--line);border-top:3px solid var(--c);border-radius:10px;padding:10px 10px 6px;min-width:0}
+.top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}.top b{font-size:15px}
+.tag{font-size:12px;font-weight:700;padding:1px 8px;border-radius:6px;background:var(--sub);color:var(--ink2);margin-left:6px;white-space:nowrap}.tag.on{background:var(--acs);color:var(--ac)}
+.r{text-align:right;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.25;white-space:nowrap}.r big{font-size:18px}.r small{display:block}
+.sub{color:var(--ink2);font-size:12.5px;font-variant-numeric:tabular-nums}
+canvas{width:100%;height:210px;display:block;margin-top:4px}
+.up{color:var(--up)}.dn{color:var(--dn)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:10px;margin-top:10px}
+.box{background:var(--sf);border:1px solid var(--line);border-radius:10px;padding:10px;min-width:0}.scr{overflow:auto;max-height:290px}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}th{color:var(--ink2);font-weight:600;position:sticky;top:0;background:var(--sf)}
+th,td{padding:6px 8px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}th:first-child,td:first-child{text-align:left}td i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+</style><body>
+<div class="bar"><button id="play">▶ 播放</button><button id="zero">從頭</button><span class="seg" id="spd" role="group" aria-label="速度"></span><span class="seg" id="tf" role="group" aria-label="K 線週期"></span><span class="now" id="now" aria-live="off"></span></div>
+<div class="bar"><input id="pos" type="range" aria-label="時間軸"><span id="emas" class="bar" style="margin:0"></span></div>
+<div class="grid" id="grid"></div>
+<div class="two"><div class="box"><b>每日盈虧</b> <span class="sub">元，含未平倉</span><div class="scr"><table id="daily"></table></div></div>
+<div class="box"><b>最近成交</b> <span class="sub">模擬，非真實委託</span><div class="scr"><table id="log"></table></div></div></div>
+<script>
+const D=__DATA__;const $=s=>document.querySelector(s);if(D.dark)document.body.classList.add('dark');
+const css=n=>getComputedStyle(document.body).getPropertyValue(n).trim(),B=54,N=D.days.length*B,S=D.start*B;
+const O=[],H=[],L=[],C=[];D.days.forEach(d=>{for(let i=0;i<B;i++){O.push(d[1][i*4]);H.push(d[1][i*4+1]);L.push(d[1][i*4+2]);C.push(d[1][i*4+3])}});
+const px=[];let lp=0;for(let i=0;i<N;i++){if(C[i]!=null)lp=C[i];px.push(lp)}
+const E=[30,60,100,200],EC=D.dark?['#6FA8FF','#F0A35E','#5CCBA0','#D9C24A']:['#2F6BD8','#D2691E','#1B9A6C','#A08000'];
+const tm=i=>{const m=540+(i%B)*5+5;return String(m/60|0).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+const to=i=>{const m=540+(i%B)*5;return String(m/60|0).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};const md=i=>D.days[i/B|0][0].slice(5).replace('-','/');const f0=v=>Math.round(v).toLocaleString('en-US'),sg=v=>(v>0?'+':'')+f0(v),cl=v=>v>0?'up':v<0?'dn':'';
+// 每個策略逐根 5 分 K 的口數、均價、淨值：只由成交單推算
+D.st.forEach((s,k)=>{s.f=D.fills.filter(f=>f[1]==k);s.eq=[];s.ps=[];s.av=[];let c=0,p=0,a=0,j=0;for(let i=0;i<N;i++){while(j<s.f.length&&s.f[j][0]==i){const [,,sd,q,x,fee]=s.f[j++];if(sd>0)a=(a*p+x*q)/(p+q);c-=sd*q*x*10+fee;p+=sd*q;if(!p)a=0}s.eq.push(c+p*px[i]*10);s.ps.push(p);s.av.push(a)}});
+const TF={};function group(tf){if(TF[tf])return TF[tf];const g=tf/5,q=[];for(let d=0;d<D.days.length;d++)for(let k=0;k<B;k+=g){const a=d*B+k,b=Math.min(a+g,(d+1)*B)-1;q.push([a,b])}
+const em=E.map(n=>{let v=null,c=0;const A=2/(n+1);return q.map(([a,b])=>{const x=px[b];v=v==null?x:v+A*(x-v);return ++c>=n?v:null})});return TF[tf]={q,em}}
+let t=N-1,tf=15,run=0,spd=1;const show=[1,1,0,0],SP=[['慢',1],['中',3],['快',9]];
+function cndl(a,b){let o=null,h=-1e9,l=1e9,c=null;for(let i=a;i<=b;i++)if(C[i]!=null){if(o==null)o=O[i];h=Math.max(h,H[i]);l=Math.min(l,L[i]);c=C[i]}return o==null?null:[o,h,l,c]}
+function draw(s,cv){const r=Math.min(2,devicePixelRatio||1),w=cv.clientWidth,h=cv.clientHeight;if(!w)return;if(cv.width!=w*r){cv.width=w*r;cv.height=h*r}const g=cv.getContext('2d');g.setTransform(r,0,0,r,0,0);g.clearRect(0,0,w,h);
+const {q,em}=group(tf);let e=q.findIndex(x=>x[1]>=t);if(e<0)e=q.length-1;const n=Math.max(30,Math.min(80,(w-52)/6|0)),b=Math.max(0,e-n+1),R=w-50,T=h-18,cs=[];let hi=-1e9,lo=1e9;
+for(let i=b;i<=e;i++){const c=cndl(q[i][0],Math.min(q[i][1],t));cs.push(c);if(c){hi=Math.max(hi,c[1]);lo=Math.min(lo,c[2])}}if(hi<lo)return;const pad=(hi-lo)*.1+5;hi+=pad;lo-=pad;const Y=v=>6+(hi-v)/(hi-lo)*(T-6),bw=R/n,X=i=>(i-b+.5)*bw;
+g.font='11px system-ui';g.fillStyle=css('--ink2');g.strokeStyle=css('--line');g.lineWidth=1;const st=[50,100,200,250,500,1000,2000].find(x=>(hi-lo)/x<6)||5000;g.textAlign='left';for(let v=Math.ceil(lo/st)*st;v<hi;v+=st){g.beginPath();g.moveTo(0,Y(v));g.lineTo(R,Y(v));g.stroke();g.fillText(v,R+5,Y(v)+4)}
+g.textAlign='center';let ld=-1,lx=-99;for(let i=b;i<=e;i++){const d=q[i][0]/B|0;if(d!=ld){ld=d;if(X(i)-lx>42&&X(i)>16&&X(i)<R-14){g.fillText(md(q[i][0]),X(i),h-4);lx=X(i)}}}
+const U=css('--up'),W=css('--dn');cs.forEach((c,j)=>{if(!c)return;const x=(j+.5)*bw,u=c[3]>=c[0];g.strokeStyle=g.fillStyle=u?U:W;g.beginPath();g.moveTo(x,Y(c[1]));g.lineTo(x,Y(c[2]));g.stroke();const y1=Y(Math.max(c[0],c[3])),y2=Y(Math.min(c[0],c[3]));g.fillRect(x-bw*.32,y1,Math.max(1.5,bw*.64),Math.max(1,y2-y1))});
+E.forEach((_,m)=>{if(!show[m])return;g.strokeStyle=EC[m];g.lineWidth=1.4;g.beginPath();let on=0;for(let i=b;i<=e;i++){const v=q[i][1]<=t?em[m][i]:null;if(v==null||v>hi||v<lo){on=0;continue}on?g.lineTo(X(i),Y(v)):g.moveTo(X(i),Y(v));on=1}g.stroke()});
+if(s.ps[t]){const a=s.av[t],y=Math.max(10,Math.min(T-4,Y(a)));g.setLineDash([4,3]);g.strokeStyle=css('--ac');g.lineWidth=1;g.beginPath();g.moveTo(0,y);g.lineTo(R,y);g.stroke();g.setLineDash([]);g.fillStyle=css('--ac');g.fillRect(R,y-8,50,16);g.fillStyle=css('--on');g.textAlign='left';g.fillText('均'+Math.round(a),R+3,y+4)}
+g.textAlign='center';g.font='700 11px system-ui';const used={};s.f.forEach(f=>{if(f[0]>t||f[0]<q[b][0])return;const i=q.findIndex(x=>x[1]>=f[0]);if(i<b||i>e)return;const c=cs[i-b];if(!c)return;const buy=f[2]>0,key=i+(buy?'b':'s'),k=used[key]=(used[key]||0)+1,y=Math.max(9,Math.min(T-2,buy?Y(c[2])+12*k+1:Y(c[1])-12*k+8));g.fillStyle=buy?U:css('--ink');g.fillText((buy?'▲':'▼')+({'碰到停損':'停','單日虧損上限':'限','緊急停止':'急'}[f[6]]||f[6].slice(0,1)),X(i),y)});}
+const cards=D.st.map((s,k)=>{const d=document.createElement('section');d.className='card';d.style.setProperty('--c',s.c);d.innerHTML=`<div class="top"><div><b>${s.n}</b><span class="tag"></span><div class="sub"></div></div><div class="r"></div></div><canvas role="img"></canvas>`;$('#grid').append(d);return d});
+function paint(){const d0=Math.max(S,(t/B|0)*B);$('#now').textContent=`${md(t)} ${tm(t)}　指數 ${f0(px[t])}`;$('#pos').value=t;
+D.st.forEach((s,k)=>{const c=cards[k],e=s.eq[t],p=s.ps[t],base=d0>S?s.eq[d0-1]:0,day=e-base;c.querySelector('.tag').textContent=p?`多 ${p} 口`:'空手';c.querySelector('.tag').classList.toggle('on',!!p);
+const un=p?(px[t]-s.av[t])*p*10:0,n=s.f.filter(f=>f[0]<=t).length;c.querySelector('.r').innerHTML=`<big class="${cl(e)}">${(e/D.cap*100>0?'+':'')+(e/D.cap*100).toFixed(2)}%</big><small class="${cl(e)}">${sg(e)} 元</small>`;
+c.querySelector('.sub').innerHTML=`${s.tf} 分・做多・成交 ${n}<br>今日 <span class="${cl(day)}">${sg(day)}</span>　未平倉 ${p?`<span class="${cl(un)}">${sg(un)}</span>`:'—'}`;const cv=c.querySelector('canvas');cv.setAttribute('aria-label',`${s.n} K 線，${p?`持有 ${p} 口`:'空手'}，累計 ${sg(e)} 元`);draw(s,cv)});
+const dn=t/B|0,ds=[];for(let d=Math.max(D.start,dn-4);d<=dn;d++)ds.push(d);$('#daily').innerHTML='<tr><th>策略</th>'+ds.map(d=>`<th>${md(d*B)}</th>`).join('')+'</tr>'+D.st.map(s=>`<tr><td><i style="background:${s.c}"></i>${s.n}</td>`+ds.map(d=>{const v=s.eq[Math.min(t,(d+1)*B-1)]-(d*B>S?s.eq[d*B-1]:0);return `<td class="${cl(v)}">${sg(v)}</td>`}).join('')+'</tr>').join('')+'<tr><td><b>合計</b></td>'+ds.map(d=>{const v=D.st.reduce((a,s)=>a+s.eq[Math.min(t,(d+1)*B-1)]-(d*B>S?s.eq[d*B-1]:0),0);return `<td class="${cl(v)}"><b>${sg(v)}</b></td>`}).join('')+'</tr>';
+const lg=D.fills.filter(f=>f[0]<=t).slice(-14).reverse();$('#log').innerHTML='<tr><th>時間</th><th>策略</th><th>動作</th><th>口</th><th>價格</th></tr>'+(lg.map(f=>`<tr><td>${md(f[0])} ${to(f[0])}</td><td><i style="background:${D.st[f[1]].c}"></i>${D.st[f[1]].n}</td><td>${f[6]}（${f[2]>0?'買':'賣'}）</td><td>${f[3]}</td><td>${f0(f[4])}</td></tr>`).join('')||'<tr><td colspan="5">還沒有成交</td></tr>')}
+const press=(box,arr,cur,fn)=>arr.forEach(([n,v])=>{const b=document.createElement('button');b.textContent=n;b.setAttribute('aria-pressed',v==cur);b.onclick=()=>{[...box.children].forEach(x=>x.setAttribute('aria-pressed',x==b));fn(v);paint()};box.append(b)});
+press($('#spd'),SP,3,v=>spd=v);spd=3;press($('#tf'),[['5 分',5],['15 分',15],['30 分',30],['60 分',60]],15,v=>tf=v);
+E.forEach((n,m)=>{const l=document.createElement('label');l.innerHTML=`<input type="checkbox" ${show[m]?'checked':''}><i style="background:${EC[m]}"></i>EMA${n}`;l.firstChild.onchange=e=>{show[m]=e.target.checked;paint()};$('#emas').append(l)});
+const P=$('#pos');P.min=S;P.max=N-1;P.oninput=()=>{t=+P.value;stop();paint()};let id=0;const btn=$('#play');function stop(){run=0;clearInterval(id);btn.textContent='▶ 播放'}
+btn.onclick=()=>{if(run)return stop();if(t>=N-1)t=S;run=1;btn.textContent='⏸ 暫停';id=setInterval(()=>{t=Math.min(N-1,t+spd);paint();if(t>=N-1)stop()},120)};$('#zero').onclick=()=>{t=S;stop();paint()};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});let rz=0;addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(paint,80)});paint();
+</script></body></html>
