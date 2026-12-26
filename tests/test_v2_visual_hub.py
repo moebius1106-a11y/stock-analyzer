@@ -61,7 +61,7 @@ def test_visual_hub_html_components_light_and_dark():
         dp = vh.discipline_progress_html(4, 6, dark=dark)
         assert "4 / 6" in dp
 
-    assert vh.REFRESH_REVISION == "11120-r162"
+    assert vh.REFRESH_REVISION == "11120-r163"
 
 
 def test_visual_hub_all_plotly_charts_and_empty_safety():

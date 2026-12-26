@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.hypothesis/
+.env*
+.streamlit/secrets.toml
+secrets.toml
+user_settings*.json
+*.sqlite
+*.sqlite3
+*.db
+*.pem
+*.key

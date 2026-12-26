@@ -32,7 +32,7 @@ import gemini_client
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
 
-REFRESH_REVISION = "11120-r162"
+REFRESH_REVISION = "11120-r163"
 
 
 def _safe_float(val, default=0.0):
@@ -524,6 +524,17 @@ def _research_cached(api_key: str, model_name: str, system_role: str, prompt: st
     return gemini_client.generate(prompt, api_key, requested=model_name, discovered=discovered, system=system_role)
 
 
+def ask_gemini(api_key: str, model_name: str, system_role: str, prompt: str) -> tuple:
+    """AI 研究總部與一鍵戰報共用的入口：同一套模型挑選、紀律規則與 30 分鐘快取。失敗丟 GeminiError。"""
+    discovered = ()
+    if not model_name or "自動" in str(model_name):
+        try:
+            discovered = tuple(_discover_modern_gemini_models(api_key))
+        except gemini_client.GeminiError:
+            pass   # 查不到清單就用預設模型
+    return _research_cached(api_key, str(model_name or ""), system_role, prompt, discovered)
+
+
 def run_gemini_research_agent(
     api_key: str,
     model_name: str,
@@ -541,14 +552,8 @@ def run_gemini_research_agent(
     if user_extra_input and user_extra_input.strip():
         prompt += f"【使用者補充輸入與研究問題】\n{user_extra_input.strip()}\n\n"
     prompt += "請使用繁體中文（台灣金融慣用語），以條列清晰的 Markdown 格式輸出完整研究分析報告。"
-    discovered = ()
-    if not model_name or "自動" in str(model_name):
-        try:
-            discovered = tuple(_discover_modern_gemini_models(api_key))
-        except gemini_client.GeminiError:
-            pass   # 查不到清單就用預設模型
     try:
-        used, text = _research_cached(api_key, str(model_name or ""), spec["system_role"], prompt, discovered)
+        used, text = ask_gemini(api_key, model_name, spec["system_role"], prompt)
     except gemini_client.GeminiError as exc:
         return False, f"⚠️ AI 研究員暫時無法完成（{exc}）。所有 Python 確定性量化數據仍可正常檢視。"
     return True, f"*(由 `{used}` 產出・30 分鐘內重複使用同一結果・研究輔助用途，不保證獲利)*\n\n{text}"

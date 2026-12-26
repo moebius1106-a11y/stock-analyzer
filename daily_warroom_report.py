@@ -70,7 +70,7 @@ WALL_STREET_TARGETS: list[tuple[str, str, str]] = [
     ("TNX", "^TNX", "10Y美債"),
     ("DXY", "DX-Y.NYB", "美元指數"),
     ("EUR", "EURUSD=X", "歐元兌美元"),
-    ("US2Y", "2YY=F", "2Y美債"),
+    ("US2Y", "UST-2Y", "2Y美債"),            # 美國財政部官方每日殖利率；Yahoo 的 2YY=F 幾乎沒有成交
     ("JPY", "JPY=X", "美元兌日圓"),
     ("TWD", "TWD=X", "美元兌台幣"),
     ("GOLD", "GC=F", "黃金期貨"),
@@ -434,6 +434,68 @@ def _fetch_single_quote_raw(sym: str) -> dict[str, Any]:
         }
     except Exception:
         return {"ok": False, "symbol": sym}
+
+
+TREASURY_CSV = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/"
+                "{0}/all?type=daily_treasury_yield_curve&field_tdr_date_value={0}&page&_format=csv")
+
+
+def parse_treasury_2y(text: str, today) -> dict[str, Any]:
+    """財政部 CSV → 2 年期殖利率；超過 7 天沒更新、缺值或格式不符都回傳 ok=False。"""
+    import csv
+    import io
+    rows = []
+    for r in csv.DictReader(io.StringIO(text or "")):
+        v = _safe_f(r.get("2 Yr"))
+        try:
+            day = datetime.strptime(str(r.get("Date")), "%m/%d/%Y").date()
+        except ValueError:
+            continue
+        if v and 0 < v < 30:
+            rows.append((day, v))
+    rows.sort()
+    if len(rows) < 2 or not 0 <= (today - rows[-1][0]).days <= 7:
+        return {"ok": False, "symbol": "UST-2Y"}
+    (_, c0), (day, c1) = rows[-2:]
+    return {"ok": True, "symbol": "UST-2Y", "price": c1, "prev": c0, "diff": c1 - c0, "pct": round((c1 / c0 - 1) * 100, 2),
+            "last_date": day.isoformat(), "source": "美國財政部"}
+
+
+def _fetch_us2y(now: datetime | None = None) -> dict[str, Any]:
+    import requests
+    today = (now or datetime.now(TAIPEI_TZ)).date()
+    for year in (today.year, today.year - 1):      # 年初還沒有兩筆資料時改讀前一年
+        try:
+            r = requests.get(TREASURY_CSV.format(year), timeout=(2.0, 6.0), headers={"User-Agent": "Mozilla/5.0"})
+            got = parse_treasury_2y(r.text if r.status_code == 200 else "", today)
+        except Exception:
+            continue
+        if got["ok"]:
+            return got
+    return {"ok": False, "symbol": "UST-2Y"}
+
+
+def next_session_base(index, now_tw: datetime) -> bool:
+    """盤前、收盤後到下一次開盤之間，最近一個交易日的收盤就是下一交易日的基準。
+    開盤後還停在前一日，或中間缺了交易日，都不能當基準。"""
+    from stock_analysis_v117 import _is_tw_trading_day, missed_trading_days
+    if not index or index.get("status") != "前次收盤":
+        return False
+    if _is_tw_trading_day(now_tw.date()) and now_tw.strftime("%H:%M") >= "09:00":
+        return False
+    return missed_trading_days(index["day"], now_tw.date()) == 0
+
+
+def light_reason(vix_px, spx_px, jpy_px) -> str:
+    """燈號是哪一條規則觸發的。"""
+    out = []
+    if vix_px is not None and vix_px >= 20:
+        out.append(f"VIX {vix_px:.2f} 達 {'25' if vix_px >= 25 else '20'} 以上")
+    if spx_px is not None and spx_px < 7000:
+        out.append(f"標普 {spx_px:,.0f} 跌破 7,000")
+    if jpy_px is not None and jpy_px >= 160:
+        out.append(f"美元兌日圓 {jpy_px:.2f} 達 160 警戒線")
+    return "、".join(out)
 
 
 def taifex_session(now: datetime) -> str:
@@ -943,7 +1005,7 @@ def fetch_full_warroom_bundle(extra_symbols: tuple = ()) -> dict[str, Any]:
     # R4：海外報價、三檔深度波浪與自選股日線同時開始；日線下載不需要等開盤偏向
     with ThreadPoolExecutor(max_workers=len(WALL_STREET_TARGETS) + 4) as ex:
         fut_hist = ex.submit(_fetch_watchlist_histories, wl_specs)
-        fut_us = {k: ex.submit(_fetch_taifex_quote) if k == "WTX" else ex.submit(_fetch_single_quote_raw, sym)
+        fut_us = {k: ex.submit(_fetch_taifex_quote) if k == "WTX" else ex.submit(_fetch_us2y) if k == "US2Y" else ex.submit(_fetch_single_quote_raw, sym)
                   for k, sym, _ in WALL_STREET_TARGETS}
         fut_tw = ex.submit(_fetch_leader_deep_pack, "^TWII")
         fut_2330 = ex.submit(_fetch_leader_deep_pack, "2330.TW")
@@ -1332,7 +1394,7 @@ def split_line_memo_parts(
         ftr = (
             f"\n{DIVIDER}\n⬇️ 請接續複製【第 {idx + 1} 篇／共 {total_parts} 篇】"
             if idx < total_parts
-            else (f"\n{DIVIDER}\n✅ V11.12.0 R16.2 一鍵戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
+            else (f"\n{DIVIDER}\n✅ V11.12.0 R16.3 一鍵戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
                   f"\n{DISCLAIMER_LINE}")
         )
         part_txt = hdr + "\n" + "\n".join(ch_lines) + ftr
@@ -1381,9 +1443,12 @@ def build_warroom_report_parts(
 
     tw_base = 0.0
     tw_base_pct = 0.0
+    base_note = ""
     if direct:
-        if index and index["usable"]:
+        if index and (index["usable"] or next_session_base(index, now_tw)):
             tw_base, tw_base_pct = index["price"], index["pct"]
+            if not index["usable"]:
+                base_note = f"（{index['day'][5:].replace('-', '/')} 收盤）"
     elif twse_dash and _safe_f(twse_dash.get("twii_price")) and float(twse_dash["twii_price"]) > 1000:
         tw_base = float(twse_dash["twii_price"])
         tw_base_pct = float(twse_dash.get("twii_pct", 0.0))
@@ -1405,6 +1470,8 @@ def build_warroom_report_parts(
     if not us.get("TWD", {}).get("ok") and fx:
         twd_text = f"{fx['price']:.3f}（{fx['status']}，{fx['day'][5:].replace('-', '/')} {fx['time'][:5]}）"
 
+    _u2 = us.get("US2Y", {})
+    us2y_text = _q_str("US2Y", ".2f", "%", False) + (f"（財政部 {_u2['last_date'][5:].replace('-', '/')}）" if _u2.get("ok") and _u2.get("source") else "")
     vix_px = us.get("VIX", {}).get("price") if us.get("VIX", {}).get("ok") else None
     spx_px = us.get("SPX", {}).get("price") if us.get("SPX", {}).get("ok") else None
     jpy_px = us.get("JPY", {}).get("price") if us.get("JPY", {}).get("ok") else None
@@ -1422,6 +1489,7 @@ def build_warroom_report_parts(
         light_tag = "🟢 綠燈穩健"
         cash_band = "25%～30%"
 
+    why_light = light_reason(vix_px, spx_px, jpy_px)
     open_up_prob = max(25, min(95, int(round(56 + lead_bias * 18))))
     close_up_prob = max(28, min(85, int(round(52 + lead_bias * 13))))
     close_dn_prob = 100 - close_up_prob
@@ -1456,7 +1524,7 @@ def build_warroom_report_parts(
     wtx_note = f"［{_wq['session']} {_wq['time']}］" if _wq.get("ok") and _wq.get("session") else ""
     sec1 = "\n".join([
         f"🚨【一、防禦燈號・現金水位・美股與台指夜盤實核（{session_phase}）】",
-        f"- 當前燈號：{light_tag}（VIX {vix_disp}｜跨市領先動能 {lead_bias:+.2f}%｜華爾街費半 {_q_str('SOX', ',.1f')}）。",
+        f"- 當前燈號：{light_tag}（{'觸發原因：' + why_light + '｜' if why_light else ''}VIX {vix_disp}｜跨市領先動能 {lead_bias:+.2f}%｜華爾街費半 {_q_str('SOX', ',.1f')}）。",
         f"- 防禦現金水位：建議保留 {cash_band} 防禦現金（已扣 T+2 交割款）。",
         "- 升級 🔴 紅燈觸發條件：若標普 500 有效跌破 7,000 點，或 VIX 重新站上 25，立即升格紅燈（現金拉高至 35%～40%、暫停進場）。",
         f"- 美股最新（{us_phase}）：道瓊 {_q_str('DJI', ',.0f')}｜標普 {_q_str('SPX', ',.1f')}｜那指 {_q_str('IXIC', ',.0f')}｜費半 {_q_str('SOX', ',.1f')}",
@@ -1483,7 +1551,7 @@ def build_warroom_report_parts(
         f"- 原油與黃金：WTI {_q_str('WTI', '.2f', '$')}｜布蘭特 {_q_str('BRENT', '.2f', '$')}｜黃金 {_q_str('GOLD', ',.1f', '$')}",
         f"- 外匯：DXY {_q_str('DXY', '.2f', '', False)}｜美元兌台幣 {twd_text}"
         f"｜美元兌日圓 {_q_str('JPY', '.2f', '', False)}｜歐元兌美元 {_q_str('EUR', '.4f', '', False)}",
-        f"- 美債殖利率：10Y {_q_str('TNX', '.2f', '%', False)}｜2Y {_q_str('US2Y', '.2f', '%', False)}｜VIX {vix_disp}｜BTC {_q_str('BTC', ',.0f', '$')}",
+        f"- 美債殖利率：10Y {_q_str('TNX', '.2f', '%', False)}｜2Y {us2y_text}｜VIX {vix_disp}｜BTC {_q_str('BTC', ',.0f', '$')}",
         f"1. 衝擊集中度：{shock_d}",
         f"2. 利率油價背離：{div_d}",
         f"3. 資金避險象限：{flow_d}",
@@ -1509,7 +1577,7 @@ def build_warroom_report_parts(
 
         o_mid = max(-1.8, min(2.2, lead_bias * 0.85))
         sec3 = "\n".join([
-            f"🔮【三、{target_wd_str} 台股開盤／收盤漲跌機率與四大劇本（規則式情境估算，未經回測校準｜基準 {tw_base:,.2f} / {tw_base_pct:+.2f}%）】",
+            f"🔮【三、{target_wd_str} 台股開盤／收盤漲跌機率與四大劇本（規則式情境估算，未經回測校準｜基準 {tw_base:,.2f} / {tw_base_pct:+.2f}%{base_note}）】",
             f"- 大盤 60 日波浪費波防線（區間 {lo60:,.1f}～{hi60:,.1f}｜月線 20MA {ma20_tw:,.1f}）：",
             f"  - 上檔反壓：0.236 {f236:,.0f} ➔ 0.382 {f382:,.0f} ➔ 0.500 中軸 {f500:,.0f}",
             f"  - 下檔防守：{lo60:,.0f}（60日低點鐵底）➔ 2.0×ATR 防插針 {tw_base - 2*tw_pack['atr14']:,.0f}",
@@ -1585,7 +1653,9 @@ def build_warroom_report_parts(
         if compact_mode
         else f"📌【五之二、{target_wd_str} 全 {len(wl67)} 檔自選股短線買賣點總表】"
     )
-    sections.append(wl_header_title + "\n格式：代號 名稱（現/收 價 / 漲跌%）燈號 漲機率｜買點（ROD）｜停利｜防守價｜位階")
+    sections.append(wl_header_title + "\n格式：代號 名稱（現/收 價 / 漲跌%）燈號 漲機率｜買點（ROD）｜停利｜防守價｜位階"
+                    "\n（漲機率是「跨市動能＋是否站上月線」的規則估算，未經回測；條件相同的股票數字會一樣"
+                    + ("" if model_ready else "；目前跨市資料不足，只反映月線位置") + "）")
 
     shown = 0
     for grp_key, grp_title in target_groups:
@@ -1641,7 +1711,7 @@ def build_warroom_report_parts(
                  f"｜台指期：{wtx_str}｜台股紅漲綠跌")
     if direct:
         meta_line = (f"{context98}｜個股查詢 {live_at}｜背景資料 {bundle['generated_at']}｜台股紅漲綠跌")
-    report_title = f"V11.12.0 R16.2 一鍵戰報｜燈號 ✕ 總經 ✕ 54時段 ✕ Top8 ✕ 全{len(wl67)}檔買賣點（{target_wd_str}）"
+    report_title = f"V11.12.0 R16.3 一鍵戰報｜燈號 ✕ 總經 ✕ 54時段 ✕ Top8 ✕ 全{len(wl67)}檔買賣點（{target_wd_str}）"
 
     parts = split_line_memo_parts(
         report_title=report_title,
@@ -1659,6 +1729,9 @@ def build_warroom_report_parts(
         "target_wd_str": target_wd_str,
         "session_phase": session_phase,
         "light_tag": light_tag,
+        "light_reason": why_light,
+        "ai_picks": [(r, plan["text"]) for r, plan in top6],
+        "base_note": base_note,
         "cash_band": cash_band,
         "vix_px": vix_px,
         "tw_base": tw_base,
@@ -1695,6 +1768,7 @@ def render_daily_warroom_report_mode(
     extra_symbols: list[tuple[str, str]] | None = None,
     stock_names: dict[str, str] | None = None,
     market_fn=None,
+    ai_key_fn: Callable[[], str] | None = None,
 ) -> None:
     """渲染一鍵戰報：內建清單＋自選股＋行動自選卡＋庫存＋手動追加，盤中以證交所成交價覆蓋日線收盤."""
     _inject_warroom_css()
@@ -1739,7 +1813,7 @@ def render_daily_warroom_report_mode(
     @st.fragment(run_every=20 if auto else None)
     def _refresh_report():
         return _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
-                                   fetch_twse_dashboard_fn, market_fn)
+                                   fetch_twse_dashboard_fn, market_fn, ai_key_fn)
     pending = _refresh_report()
     if pending is None and st.session_state.pop("wr_fill_need", False):
         symbols = tuple(s[1] for s in specs if s[0] not in RESTRICTED_CODES)
@@ -1770,7 +1844,7 @@ def render_daily_warroom_report_mode(
         _finish_report()
 
 
-REFRESH_REVISION = "11120-r162"
+REFRESH_REVISION = "11120-r163"
 FILL_TRIES = 3
 FILL_EVERY = 4
 
@@ -1929,7 +2003,7 @@ def _render_daily_levels(built, rows) -> None:
                                        for c in ("現價", "R1", "R2", "S1", "S2")}})
 
 
-def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn, fetch_twse_dashboard_fn, market_fn):
+def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn, fetch_twse_dashboard_fn, market_fn, ai_key_fn=None):
     from concurrent.futures import wait
     import market_live as market
     job = warroom_bundle_job(specs)
@@ -2080,6 +2154,9 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
     )
 
     _render_daily_levels(built, bundle["watchlist_67"])
+
+    from desk_ui import warroom_ai
+    warroom_ai.render(bundle, built, twse_dash, ai_key_fn)
 
     for idx, part_txt in enumerate(parts, 1):
         char_len = len(part_txt)
