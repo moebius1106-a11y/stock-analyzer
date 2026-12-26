@@ -208,7 +208,7 @@ def test_report_keeps_the_outlook_before_the_open(monkeypatch, now, shown):
             return datetime(*now, tzinfo=T)
     monkeypatch.setattr(W, "datetime", Clock)
     idx = dict(price=38040.02, pct=2.06, prev=37271.13, day="2026-12-24", time="13:33:00", status="前次收盤", usable=False, source="證交所")
-    b = bundle()
+    b = bundle(watchlist_67=[])
     b["us_quotes"]["US2Y"] = W.parse_treasury_2y(CSV, datetime(2026, 12, 26).date())
     built = W.build_warroom_report_parts(bundle=b, twse_dash={"market98": True, "index": idx, "fx": None})
     text = "\n".join(built["parts"])
