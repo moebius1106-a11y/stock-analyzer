@@ -13,7 +13,7 @@ import streamlit as st
 
 from . import chips, chips_plus, policy
 
-REFRESH_REVISION = "11120-r161"
+REFRESH_REVISION = "11120-r162"
 BASE = "https://raw.githubusercontent.com/moebius1106-a11y/stock-analyzer/chip-data/"
 TAIPEI = ZoneInfo("Asia/Taipei")
 NA = "★待核對"
@@ -26,8 +26,8 @@ CSS = """<style>
 .cp-up{color:var(--qt-up)}.cp-dn{color:var(--qt-dn)}
 .cp-tags{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 12px}
 .cp-pill{display:inline-flex;align-items:center;gap:4px;font-size:.78rem;font-weight:600;padding:3px 9px;border-radius:999px;border:1px solid var(--qt-line);background:var(--qt-subtle);color:var(--qt-ink);white-space:nowrap;font-variant-numeric:tabular-nums}
-.cp-pill-up{background:rgba(196,36,61,.11);border-color:rgba(196,36,61,.32);color:var(--qt-up)}
-.cp-pill-dn{background:rgba(12,122,89,.11);border-color:rgba(12,122,89,.32);color:var(--qt-dn)}
+.cp-pill-up{background:rgba(196,36,61,.05);border-color:rgba(196,36,61,.32);color:var(--qt-up)}
+.cp-pill-dn{background:rgba(12,122,89,.05);border-color:rgba(12,122,89,.32);color:var(--qt-dn)}
 .cp-pill-ac{background:var(--qt-accent-soft);border-color:var(--qt-accent);color:var(--qt-accent-ink)}
 .cp-list{border:1px solid var(--qt-line);border-radius:12px;background:var(--qt-surface);margin:6px 0 14px;padding:2px 16px}
 .cp-ask{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;padding:12px 0;border-top:1px solid var(--qt-line);color:var(--qt-ink)}
@@ -238,7 +238,7 @@ def panels(x, parts, dark, key, height=165):
 def style(fig, c, height):
     fig.update_layout(height=height, showlegend=False, margin=dict(l=4, r=4, t=30, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", dragmode=False,
                       font=dict(color=c["soft"], size=12), bargap=.25, hoverlabel=dict(font_size=13))
-    fig.update_xaxes(type="category", nticks=6, showgrid=False, fixedrange=True, color=c["soft"])
+    fig.update_xaxes(type="category", nticks=6, showgrid=False, fixedrange=True, color=c["soft"], automargin=True)
     fig.update_yaxes(gridcolor=c["grid"], fixedrange=True, color=c["soft"], automargin=True, nticks=5, tickformat=",.10~g")
     for a in fig.layout.annotations:
         a.update(x=0, xanchor="left", font=dict(color=c["ink"], size=13))
@@ -621,7 +621,7 @@ def _profit(stock, x, etf, price, dark):
         m_head, m_rows = chips_plus.statement_matrix(stock, mode=mode_key, max_quarters=8)
         if m_head:
             st.markdown(table(m_head, m_rows), unsafe_allow_html=True)
-            st.caption("比率類科目（三率、ROE、負債比）於季增率／年增率模式下以百分點差（pp）呈現，避免百分比再取百分比造成失真。")
+            st.caption("比率類科目（三率、ROE、負債比）於季增率／年增率模式下以百分點差（pp）呈現，避免百分比再取百分比造成失真。增減達 10 倍以上代表對照期數字太小，只標「基期過低」。")
     if z["gm"] is None:
         st.caption("銀行、保險等金融業沒有毛利與營業利益，這兩欄會空著，不是資料錯誤。")
 
@@ -742,11 +742,14 @@ def _kline(stock, x, etf, price, dark):
             fig.update_yaxes(zeroline=True, zerolinecolor=c["soft"], zerolinewidth=1, row=r_idx, col=1)
 
     span = max(h) - min(l) if h and l else 0
-    marks = []
+    marks, rows_at = [], []             # rows_at：每一排最後一個編號的位置，太近就往下一排放
+    apart = max(1, round(len(days) * .09))
     for i, e in enumerate(ev, 1):
         at = next((j for j, a in enumerate(days) if a >= e["day"]), None)
         if at is not None:
-            marks.append((lab[at], min(l) - span * .07, str(i), e["text"]))
+            line = next((r for r, p in enumerate(rows_at) if at - p >= apart), len(rows_at))
+            rows_at[line:line + 1] = [at]
+            marks.append((lab[at], min(l) - span * (.07 + .11 * line), str(i), e["text"]))
     if marks:
         fig.add_trace(go.Scatter(x=[m[0] for m in marks], y=[m[1] for m in marks], mode="markers+text", text=[m[2] for m in marks], textfont=dict(color="#FFFFFF" if not dark else "#0E1217", size=11),
                                  marker=dict(size=19, color=c["ink"] if not dark else c["soft"]), customdata=[m[3] for m in marks], hovertemplate="%{customdata}<extra></extra>", name="事件"), row=1, col=1)
@@ -839,10 +842,10 @@ def _portfolio_health(index, dark):
     d_col1, d_col2 = st.columns([1.0, 1.5])
     with d_col1:
         fig = go.Figure(go.Pie(
-            labels=list(dist.keys()),
-            values=[max(v["count"], 0) for v in dist.values()],
+            labels=[k for k, v in dist.items() if v["count"]],       # 0 檔的不畫，標籤才不會被切掉
+            values=[v["count"] for v in dist.values() if v["count"]],
             hole=0.62,
-            marker=dict(colors=[c["b"], c["a"], c["up"], c["grid"]]),
+            marker=dict(colors=[col for col, v in zip((c["b"], c["a"], c["up"], c["grid"]), dist.values()) if v["count"]]),
             textinfo="label+percent",
             hovertemplate="%{label}：%{value} 檔 (%{percent})<extra></extra>",
         ))

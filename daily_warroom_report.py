@@ -1332,7 +1332,7 @@ def split_line_memo_parts(
         ftr = (
             f"\n{DIVIDER}\n⬇️ 請接續複製【第 {idx + 1} 篇／共 {total_parts} 篇】"
             if idx < total_parts
-            else (f"\n{DIVIDER}\n✅ V11.12.0 R16.1 一鍵戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
+            else (f"\n{DIVIDER}\n✅ V11.12.0 R16.2 一鍵戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
                   f"\n{DISCLAIMER_LINE}")
         )
         part_txt = hdr + "\n" + "\n".join(ch_lines) + ftr
@@ -1399,6 +1399,11 @@ def build_warroom_report_parts(
         if show_pct:
             return f"{px_s}（{item['pct']:+.2f}%）"
         return px_s
+
+    # 週末或報價過久時，判斷仍視為沒有即時匯率；文字則列出最後報價與時間，和頁首一致
+    twd_text = _q_str("TWD", ".3f", "", False)
+    if not us.get("TWD", {}).get("ok") and fx:
+        twd_text = f"{fx['price']:.3f}（{fx['status']}，{fx['day'][5:].replace('-', '/')} {fx['time'][:5]}）"
 
     vix_px = us.get("VIX", {}).get("price") if us.get("VIX", {}).get("ok") else None
     spx_px = us.get("SPX", {}).get("price") if us.get("SPX", {}).get("ok") else None
@@ -1476,7 +1481,7 @@ def build_warroom_report_parts(
     sec2 = "\n".join([
         "🌍【二、全球全維度總經重點（原油・黃金・外匯・美債・外電・央行・休市）】",
         f"- 原油與黃金：WTI {_q_str('WTI', '.2f', '$')}｜布蘭特 {_q_str('BRENT', '.2f', '$')}｜黃金 {_q_str('GOLD', ',.1f', '$')}",
-        f"- 外匯：DXY {_q_str('DXY', '.2f', '', False)}｜美元兌台幣 {_q_str('TWD', '.3f', '', False)}"
+        f"- 外匯：DXY {_q_str('DXY', '.2f', '', False)}｜美元兌台幣 {twd_text}"
         f"｜美元兌日圓 {_q_str('JPY', '.2f', '', False)}｜歐元兌美元 {_q_str('EUR', '.4f', '', False)}",
         f"- 美債殖利率：10Y {_q_str('TNX', '.2f', '%', False)}｜2Y {_q_str('US2Y', '.2f', '%', False)}｜VIX {vix_disp}｜BTC {_q_str('BTC', ',.0f', '$')}",
         f"1. 衝擊集中度：{shock_d}",
@@ -1636,7 +1641,7 @@ def build_warroom_report_parts(
                  f"｜台指期：{wtx_str}｜台股紅漲綠跌")
     if direct:
         meta_line = (f"{context98}｜個股查詢 {live_at}｜背景資料 {bundle['generated_at']}｜台股紅漲綠跌")
-    report_title = f"V11.12.0 R16.1 一鍵戰報｜燈號 ✕ 總經 ✕ 54時段 ✕ Top8 ✕ 全{len(wl67)}檔買賣點（{target_wd_str}）"
+    report_title = f"V11.12.0 R16.2 一鍵戰報｜燈號 ✕ 總經 ✕ 54時段 ✕ Top8 ✕ 全{len(wl67)}檔買賣點（{target_wd_str}）"
 
     parts = split_line_memo_parts(
         report_title=report_title,
@@ -1765,7 +1770,7 @@ def render_daily_warroom_report_mode(
         _finish_report()
 
 
-REFRESH_REVISION = "11120-r161"
+REFRESH_REVISION = "11120-r162"
 FILL_TRIES = 3
 FILL_EVERY = 4
 

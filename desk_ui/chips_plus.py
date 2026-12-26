@@ -20,7 +20,7 @@ from typing import Any
 
 from . import chips
 
-REFRESH_REVISION = "11120-r161"
+REFRESH_REVISION = "11120-r162"
 
 TDCC_TIERS: tuple[tuple[int, str, str], ...] = (
     (1, "1～999 股（零股）", "散戶"),
@@ -196,8 +196,9 @@ def is_active_etf(code: str) -> bool:
     return str(code).startswith("00") and str(code).endswith("A")
 
 
-def quality_grade(roe: float | None, rev3: float | None, eps: float | None, nonop_pct: float | None = None, debt_pct: float | None = None, etf: bool = False, active: bool = False) -> tuple[str, str]:
-    """回傳 (公司體質評級: 優良|普通|留意|★待核對, tone)。ETF 沒有公司體質，只標示類型。"""
+def quality_grade(roe: float | None, rev3: float | None, eps: float | None, nonop_pct: float | None = None, debt_pct: float | None = None, etf: bool = False, active: bool = False, warned: bool = False) -> tuple[str, str]:
+    """回傳 (公司體質評級: 優良|普通|留意|★待核對, tone)。ETF 沒有公司體質，只標示類型。
+    warned：有任何一項財務警示（虧損、業外過高、負債過高、配息過高）時，最高只給普通。"""
     if etf and active:
         return ("主動式 ETF", "na")
     if etf:
@@ -219,11 +220,25 @@ def quality_grade(roe: float | None, rev3: float | None, eps: float | None, nono
         pts -= 1
     if debt_pct is not None and debt_pct >= 70:
         pts -= 1
-    if pts >= 3:
+    if pts >= 3 and not warned:
         return ("優良", "up")
     if pts >= 1:
         return ("普通", "na")
     return ("留意", "dn")
+
+
+def money_flags(q: dict, payout: float | None) -> list[str]:
+    """財務警示（不含籌碼面）。只要有一項，體質評級最高為普通。"""
+    out = []
+    if q.get("ttm_eps") is not None and q["ttm_eps"] <= 0:
+        out.append(f"近四季每股盈餘為負（{q['ttm_eps']:.2f} 元），處於虧損狀態")
+    if q.get("nonop_pct") is not None and q["nonop_pct"] >= 50:
+        out.append(f"業外占稅前淨利達 {q['nonop_pct']:.0f}%，本業獲利純度偏低")
+    if q.get("debt_pct") is not None and q["debt_pct"] >= 70:
+        out.append(f"負債比達 {q['debt_pct']:.0f}%（一般製造與科技業宜留意財務槓桿）")
+    if payout is not None and payout > 85:
+        out.append(f"配息率達 {payout:.0f}%，" + ("配出去的現金比賺的多，要留意能不能持續" if payout > 100 else "大部分盈餘都配出去，保留給未來的不多"))
+    return out
 
 
 def health_check(stock: dict, price: dict | None, x: dict, etf: bool = False) -> dict[str, Any]:
@@ -242,19 +257,11 @@ def health_check(stock: dict, price: dict | None, x: dict, etf: bool = False) ->
     val = x.get("val") or {}
     q = x.get("q") or {}
     v_word, v_tone = valuation_grade(val.get("pe"), val.get("pe_rank"), x.get("peer_pe"), val.get("pb"))
-    q_word, q_tone = quality_grade(q.get("roe"), x.get("rev3"), q.get("ttm_eps"), q.get("nonop_pct"), q.get("debt_pct"), etf=etf, active=is_active_etf(stock.get("code", "")))
+    money = [] if etf else money_flags(q, x.get("payout"))
+    q_word, q_tone = quality_grade(q.get("roe"), x.get("rev3"), q.get("ttm_eps"), q.get("nonop_pct"), q.get("debt_pct"), etf=etf, active=is_active_etf(stock.get("code", "")), warned=bool(money))
 
     # 五項財務與籌碼掃雷
-    flags: list[str] = []
-    if not etf:
-        if q.get("ttm_eps") is not None and q["ttm_eps"] <= 0:
-            flags.append(f"近四季每股盈餘為負（{q['ttm_eps']:.2f} 元），處於虧損狀態")
-        if q.get("nonop_pct") is not None and q["nonop_pct"] >= 50:
-            flags.append(f"業外占稅前淨利達 {q['nonop_pct']:.0f}%，本業獲利純度偏低")
-        if q.get("debt_pct") is not None and q["debt_pct"] >= 70:
-            flags.append(f"負債比達 {q['debt_pct']:.0f}%（一般製造與科技業宜留意財務槓桿）")
-        if x.get("payout") is not None and x["payout"] > 85:
-            flags.append(f"配息率達 {x['payout']:.0f}%，現金股利高於本業盈餘留存比例")
+    flags: list[str] = list(money)
     if x.get("mg20") is not None and x.get("px20") is not None and x["mg20"] >= 10 and x["px20"] < 0:
         flags.append(f"近 20 日股價回檔 {x['px20']:+.1f}% 但融資逆勢增加 {x['mg20']:+.1f}%，散戶攤平籌碼凌亂")
 
@@ -427,7 +434,8 @@ def index_row_style(r: dict) -> dict[str, Any]:
     scores = {"波段價值": avg(sv), "長期存股": avg(lt), "短線價差": avg(st_list)}
     ranked = sorted(((k, v) for k, v in scores.items() if v is not None), key=lambda kv: kv[1], reverse=True)
     v_word, v_tone = valuation_grade(r.get("pe"), r.get("pe_rank"), r.get("peer_pe"), r.get("pb"))
-    q_word, q_tone = quality_grade(r.get("roe"), r.get("rev3"), r.get("eps"), etf=etf, active=str(r.get("name", "")).startswith("主動"))
+    q_word, q_tone = quality_grade(r.get("roe"), r.get("rev3"), r.get("eps"), etf=etf, active=str(r.get("name", "")).startswith("主動"),
+                                   warned=not etf and bool(money_flags({"ttm_eps": r.get("eps")}, r.get("payout"))))
     done = r.get("style")
     if done:                       # 與個股頁同一份結果；下方只在舊資料還沒有時才用
         scores = done["scores"]
@@ -646,6 +654,9 @@ def revenue_seasonal(stock: dict, max_years: int = 4) -> dict[int, list[float | 
     return {y: by_year[y] for y in years}
 
 
+LOW_BASE, LOW_BASE_PCT = "基期過低", 1000.0      # 對照期太小時，百分比沒有比較意義
+
+
 def statement_matrix(stock: dict, mode: str = "金額", max_quarters: int = 8) -> tuple[list[str], list[list[Any]]]:
     """直式財報科目 × 橫向季度矩陣。mode: '金額' | '季增率' | '年增率'。金額單位：億元。"""
     qs = chips.quarters(stock)
@@ -694,7 +705,7 @@ def statement_matrix(stock: dict, mode: str = "金額", max_quarters: int = 8) -
                     line.append(None if diff is None else (diff, f"{diff:+.1f} pp"))
                 else:
                     g = chips.pct(cur, ref) if (ref is not None and ref > 0) else None
-                    line.append(None if g is None else (g, f"{g:+.1f}%"))
+                    line.append(None if g is None else LOW_BASE if abs(g) >= LOW_BASE_PCT else (g, f"{g:+.1f}%"))
         rows_out.append(line)
     return head, rows_out
 

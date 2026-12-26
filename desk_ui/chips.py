@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from statistics import median
 
-REFRESH_REVISION = "11120-r161"
+REFRESH_REVISION = "11120-r162"
 DAILY = ("f", "t", "s", "fr", "mg", "ms", "dt", "sl")
 FIN = ("q", "rev", "gross", "op", "pretax", "nonop", "net", "eps", "equity", "debt")
 RULES = dict(foreign=1.0, trust=.5, ratio=.3, margin_up=10.0, margin_dn=-5.0, big=.2, day=40.0, rev=10.0, margin_pp=1.0, nonop=50.0,
