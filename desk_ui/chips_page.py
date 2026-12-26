@@ -13,7 +13,7 @@ import streamlit as st
 
 from . import chips, chips_plus, policy
 
-REFRESH_REVISION = "11120-r160"
+REFRESH_REVISION = "11120-r161"
 BASE = "https://raw.githubusercontent.com/moebius1106-a11y/stock-analyzer/chip-data/"
 TAIPEI = ZoneInfo("Asia/Taipei")
 NA = "★待核對"
@@ -319,7 +319,7 @@ def _health_and_style(stock, x, etf, price, dark):
     """六維度綜合體質健診・財務掃雷 ＋ 三維投資屬性適配雷達（長期存股 × 波段價值 × 短線價差）。"""
     import plotly.graph_objects as go
     hc = chips_plus.health_check(stock, price, x, etf)
-    prof = chips_plus.style_profile(stock, price, x, etf)
+    prof = chips_plus.shared_profile(stock, price, x, etf)
     c = colors(dark)
 
     say("體質健檢與投資屬性適配度", f"綜合評語：{hc['verdict']}")
@@ -392,7 +392,7 @@ def _health_and_style(stock, x, etf, price, dark):
     dim = st.radio("檢視單一屬性的計分特徵明細", ["波段價值", "長期存股", "短線價差"], horizontal=True, key="chips_style_dim")
     det_rows = [[r["name"], r["value"], NA if r["score"] is None else f"{r['score']} 分"] for r in prof["details"][dim]]
     st.markdown(table(["評估特徵", "這檔表現", "單項得分（0～100）"], det_rows), unsafe_allow_html=True)
-    st.caption("屬性分數依公開財報、配息填息、估值百分位與近期價量籌碼換算，僅協助辨識股票性格，不是未來報酬預測。")
+    st.caption(f"屬性分數以 {(prof.get('day') or x['day'] or NA).replace('-', '/')} 收盤資料計算，與「持股體檢」同一份。" "依公開財報、配息填息、估值百分位與近期價量籌碼換算，僅協助辨識股票性格，不是未來報酬預測。")
 
 
 def _institutions(stock, x, etf, price, dark):
@@ -723,7 +723,8 @@ def _kline(stock, x, etf, price, dark):
     o, h, l, k = (p_tf[q][-n:] for q in ("open", "high", "low", "close"))
     fig.add_trace(go.Candlestick(x=lab, open=o, high=h, low=l, close=k, name=f"{tf} K", increasing=dict(line_color=c["up"], fillcolor=c["up"]), decreasing=dict(line_color=c["dn"], fillcolor=c["dn"])), row=1, col=1)
     s = pd.Series(p_tf["close"])
-    ma_specs = ((5, "5MA", "#9887EF", "dot"), (20, "20MA", c["a"], "solid"), (60, "60MA", c["b"], "dash"))
+    ma_names = ("5MA", "20MA（月線）", "60MA（季線）") if tf == "日" else tuple(f"{n_} {tf}均線" for n_ in (5, 20, 60))
+    ma_specs = ((5, ma_names[0], "#9887EF", "dot"), (20, ma_names[1], c["a"], "solid"), (60, ma_names[2], c["b"], "dash"))
     for w, name, col, dash in ma_specs:
         if len(s) >= w:
             fig.add_trace(go.Scatter(x=lab, y=s.rolling(w).mean().iloc[-len(days):], mode="lines", name=name, line=dict(color=col, width=1.8 if w == 5 else 2.0, dash=dash), hovertemplate=name + " %{y:,.2f}<extra></extra>"), row=1, col=1)
@@ -753,7 +754,9 @@ def _kline(stock, x, etf, price, dark):
     fig.update_layout(xaxis_rangeslider_visible=False, showlegend=False)
     fig.update_xaxes(tickangle=0)
     st.plotly_chart(fig, width="stretch", theme=None, key="chips_fig_k", config=dict(displayModeBar=False, scrollZoom=False))
-    st.markdown(f'<p class="cp-how"><b style="color:#9887EF">┈┈</b> 5MA　<b style="color:{c["a"]}">━</b> 20MA（月線）　<b style="color:{c["b"]}">╍</b> 60MA（季線）</p>', unsafe_allow_html=True)
+    st.markdown(f'<p class="cp-how"><b style="color:#9887EF">┈┈</b> {ma_names[0]}　<b style="color:{c["a"]}">━</b> {ma_names[1]}　<b style="color:{c["b"]}">╍</b> {ma_names[2]}</p>', unsafe_allow_html=True)
+    if tf != "日":
+        st.caption(f"法人買賣超、融資增減與當沖是整{tf}加總，最近一根算到 {x['day'][5:].replace('-', '/')}；期間內缺任何一天就留空，不用部分天數代替。最左邊一根可能不是完整的一{tf if tf == '週' else '個月'}。")
 
     if ev:
         st.markdown(table(["編號", "日期", "事件"], [[i, e["day"][5:].replace("-", "/"), e["text"]] for i, e in enumerate(ev, 1)]).replace('class="cp-wrap"', 'class="cp-wrap cp-text"'), unsafe_allow_html=True)
@@ -817,7 +820,7 @@ def _lists(index, code, dark):
 
 
 def _portfolio_health(index, dark):
-    """持股速配度圓環 ＋ 持股體檢（評價 × 體質 × 法人動向 × 週月季年還原報酬）。"""
+    """持股風格契合度圓環 ＋ 持股體檢（評價 × 體質 × 法人動向 × 週月季年還原報酬）。"""
     import plotly.graph_objects as go
     rows = index["rows"]
     mine = [c for c in held_codes() if c in rows]
@@ -828,7 +831,7 @@ def _portfolio_health(index, dark):
     pref = c2.selectbox("您的投資風格偏好", ["波段價值", "長期存股", "短線價差"], key="chips_pf_pref")
 
     suite = chips_plus.portfolio_suite(rows, picked or default_codes, pref=pref)
-    say(f"風格速配程度：{suite['match_pct']:.0f}%（共檢視 {suite['count']} 檔）",
+    say(f"風格契合度：{suite['match_pct']:.0f}%（共檢視 {suite['count']} 檔）",
         "自動比對每檔股票的『波段價值・長期存股・短線價差』三維得分與您的偏好是否契合，並列出歷史評價位階、體質評級與四期還原報酬。")
 
     c = colors(dark)
@@ -1100,7 +1103,7 @@ def header(code, name, price, x, now, *, stock=None, etf=False) -> str:
     if x.get("group"):
         badges.append(pill(_clean(x["group"]), "na"))
     if stock is not None and x.get("day"):
-        prof = chips_plus.style_profile(stock, price, x, etf)
+        prof = chips_plus.shared_profile(stock, price, x, etf)
         if prof["best_score"] is not None:
             badges.append(pill(f"屬性：{prof['best']} {prof['best_score']}%", "ac"))
         hc = chips_plus.health_check(stock, price, x, etf)
@@ -1148,7 +1151,7 @@ def summary(code: str, price: dict | None, key: str, timeout=0.0) -> None:
         good, bad = (sum(r["state"] == s for r in rows) for s in ("good", "bad"))
         late = lag(x["day"], now)
         hc = chips_plus.health_check(stock, price, x, etf)
-        prof = chips_plus.style_profile(stock, price, x, etf)
+        prof = chips_plus.shared_profile(stock, price, x, etf)
         rep = chips_plus.chip_daily_report(stock, price, window=5)
         quick_pills = []
         if prof["best_score"] is not None:

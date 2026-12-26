@@ -10,7 +10,7 @@
 7. 月營收歷年 1～12 月同月季節性疊圖矩陣
 8. 季報完整損益與資產負債直式矩陣（金額／季增率 QoQ／年增率 YoY）
 9. 多副圖連動 K 線技術與籌碼序列（日／週／月 K 重取樣、14 種副圖對齊、區間分價量 POC 與 70% 核心密集區）
-10. 清單與持股分析套件（持股速配度圓環・持股體檢矩陣・多維度報酬與籌碼看板）
+10. 清單與持股分析套件（持股風格契合度圓環・持股體檢矩陣・多維度報酬與籌碼看板）
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from typing import Any
 
 from . import chips
 
-REFRESH_REVISION = "11120-r160"
+REFRESH_REVISION = "11120-r161"
 
 TDCC_TIERS: tuple[tuple[int, str, str], ...] = (
     (1, "1～999 股（零股）", "散戶"),
@@ -191,8 +191,15 @@ def valuation_grade(pe: float | None, pe_rank: float | None, peer_pe: float | No
     return ("★待核對", "na")
 
 
-def quality_grade(roe: float | None, rev3: float | None, eps: float | None, nonop_pct: float | None = None, debt_pct: float | None = None, etf: bool = False) -> tuple[str, str]:
-    """回傳 (公司體質評級: 優良|普通|留意|★待核對, tone)。"""
+def is_active_etf(code: str) -> bool:
+    """主動式 ETF 的代號以 A 結尾（例如 00981A）；由經理人選股，不追蹤指數。"""
+    return str(code).startswith("00") and str(code).endswith("A")
+
+
+def quality_grade(roe: float | None, rev3: float | None, eps: float | None, nonop_pct: float | None = None, debt_pct: float | None = None, etf: bool = False, active: bool = False) -> tuple[str, str]:
+    """回傳 (公司體質評級: 優良|普通|留意|★待核對, tone)。ETF 沒有公司體質，只標示類型。"""
+    if etf and active:
+        return ("主動式 ETF", "na")
     if etf:
         return ("指數分散", "up")
     if roe is None and eps is None and rev3 is None:
@@ -235,7 +242,7 @@ def health_check(stock: dict, price: dict | None, x: dict, etf: bool = False) ->
     val = x.get("val") or {}
     q = x.get("q") or {}
     v_word, v_tone = valuation_grade(val.get("pe"), val.get("pe_rank"), x.get("peer_pe"), val.get("pb"))
-    q_word, q_tone = quality_grade(q.get("roe"), x.get("rev3"), q.get("ttm_eps"), q.get("nonop_pct"), q.get("debt_pct"), etf=etf)
+    q_word, q_tone = quality_grade(q.get("roe"), x.get("rev3"), q.get("ttm_eps"), q.get("nonop_pct"), q.get("debt_pct"), etf=etf, active=is_active_etf(stock.get("code", "")))
 
     # 五項財務與籌碼掃雷
     flags: list[str] = []
@@ -371,8 +378,19 @@ def style_profile(stock: dict, price: dict | None, x: dict, etf: bool = False) -
     )
 
 
+def snapshot(stock: dict, price: dict | None, x: dict, etf: bool = False) -> dict[str, Any]:
+    """每晚收盤後算好的一份屬性與體質。個股頁與持股體檢共用，兩頁不會各算各的。"""
+    return dict(day=x.get("day"), **style_profile(stock, price, x, etf), quality_badge=list(health_check(stock, price, x, etf)["quality_badge"]))
+
+
+def shared_profile(stock: dict, price: dict | None, x: dict, etf: bool = False) -> dict[str, Any]:
+    """優先用每晚算好的那一份；清單外的股票或尚未產生時才當場計算。"""
+    s = stock.get("style")
+    return s if s and s.get("day") and s["day"] == x.get("day") else style_profile(stock, price, x, etf)
+
+
 def index_row_style(r: dict) -> dict[str, Any]:
-    """由 index.json 單列快速計算三維屬性、評價膠囊與體質評級（供 98 檔持股速配度與體檢使用）。"""
+    """由 index.json 單列快速計算三維屬性、評價膠囊與體質評級（供 清單持股風格契合度與體檢使用）。"""
     etf = bool(r.get("etf"))
     lt = [
         _lerp_score(r.get("div_years"), [(0, 10), (3, 45), (5, 72), (10, 96)]),
@@ -409,7 +427,12 @@ def index_row_style(r: dict) -> dict[str, Any]:
     scores = {"波段價值": avg(sv), "長期存股": avg(lt), "短線價差": avg(st_list)}
     ranked = sorted(((k, v) for k, v in scores.items() if v is not None), key=lambda kv: kv[1], reverse=True)
     v_word, v_tone = valuation_grade(r.get("pe"), r.get("pe_rank"), r.get("peer_pe"), r.get("pb"))
-    q_word, q_tone = quality_grade(r.get("roe"), r.get("rev3"), r.get("eps"), etf=etf)
+    q_word, q_tone = quality_grade(r.get("roe"), r.get("rev3"), r.get("eps"), etf=etf, active=str(r.get("name", "")).startswith("主動"))
+    done = r.get("style")
+    if done:                       # 與個股頁同一份結果；下方只在舊資料還沒有時才用
+        scores = done["scores"]
+        ranked = [(done["best"], done["best_score"])] if done["best_score"] is not None else []
+        q_word, q_tone = done["quality_badge"]
     chip_word, chip_tone = (
         ("★待核對", "na") if inst5 is None else
         ("大買", "up") if inst5 >= 6 else
@@ -677,6 +700,64 @@ def statement_matrix(stock: dict, mode: str = "金額", max_quarters: int = 8) -
 
 
 # ---------------------------------------------------------------- 9. 多副圖 K 線、重取樣與區間分價量
+def period_key(day: str, tf: str) -> str:
+    if tf == "月":
+        return day[:7]
+    y, w, _ = chips.date.fromisoformat(day).isocalendar()
+    return f"{y}-W{w:02d}"
+
+
+def period_subpanel(stock: dict, p_tf: dict, view_days: list[str], kind: str) -> tuple[str, str, list[float | None], str] | None:
+    """週 K／月 K 的籌碼副圖。買賣超、融資增減與當沖要整段加總；餘額與持股比率取期末值。
+
+    期間內缺任何一天就回 None，不用部分天數冒充整段；最近一根算到最新籌碼日為止。
+    """
+    d, tf, spans = stock["d"], p_tf["tf"], p_tf["spans"]
+    dates = d["dates"]
+    if not dates:
+        return None
+    pos = {day: i for i, day in enumerate(dates)}
+    chip_days: dict[str, list[str]] = {}
+    for day in dates:
+        chip_days.setdefault(period_key(day, tf), []).append(day)
+    first_price = next(iter(spans.values()))[0]
+    # 日線與籌碼都從同一段中間開始時，無法確認前面有沒有缺，不計算
+    unsure = first_price if first_price == period_key(dates[0], tf) else None
+
+    def days_of(view: str) -> list[int] | None:
+        key, traded = spans[view]
+        need = sorted({*(a for a in traded if a <= dates[-1]), *chip_days.get(key, [])})
+        return None if key == unsure or not need or any(a not in pos for a in need) else [pos[a] for a in need]
+
+    def total(arr) -> list[float | None]:
+        out = []
+        for view in view_days:
+            ix = days_of(view)
+            vals = [arr[i] for i in ix] if ix else [None]
+            out.append(None if None in vals else sum(vals))
+        return out
+
+    def last(arr) -> list[float | None]:
+        return [arr[pos[chip_days[k][-1]]] if (k := spans[view][0]) in chip_days else None for view in view_days]
+
+    three = [None if None in v else sum(v) for v in zip(d["f"], d["t"], d["s"])]
+    flows = {"三大法人": ("三大法人買賣超", three), "外資買賣超": ("外資買賣超", d["f"]), "投信買賣超": ("投信買賣超", d["t"]), "自營商買賣超": ("自營商買賣超", d["s"]),
+             "融資增減": ("融資增減", [None, *(b - a if None not in (a, b) else None for a, b in zip(d["mg"], d["mg"][1:]))])}
+    if kind in flows:
+        name, arr = flows[kind]
+        return (f"{name}（張，{tf}合計）", "bar", total(arr), "張")
+    if kind == "當沖比重":
+        vols = [p_tf["day_volume"].get(day) for day in dates]
+        return (f"當沖占成交量（%，{tf}平均）", "vbar", [a / v * 100.0 if a is not None and v else None for a, v in zip(total(d["dt"]), total(vols))], "%")
+    ratio = [s / m * 100.0 if s is not None and m else None for m, s in zip(d["mg"], d["ms"])]
+    ends = {"外資持股比率": ("外資持股比率", d["fr"], "%"), "融資餘額": ("融資餘額", d["mg"], "張"), "融券餘額": ("融券餘額", d["ms"], "張"),
+            "券資比": ("券資比", ratio, "%"), "借券賣出餘額": ("借券賣出餘額", d["sl"], "張")}
+    if kind in ends:
+        name, arr, unit = ends[kind]
+        return (f"{name}（{unit}，{tf}底）", "line", last(arr), unit)
+    return None
+
+
 def resample_price(price: dict | None, tf: str = "日") -> dict | None:
     """將日線重取樣為『日』『週』『月』OHLCV（張）。"""
     if not price or not price.get("days"):
@@ -685,25 +766,22 @@ def resample_price(price: dict | None, tf: str = "日") -> dict | None:
         return price
     buckets: list[tuple[str, list[int]]] = []
     for idx, d in enumerate(price["days"]):
-        if tf == "週":
-            y, w, _ = chips.date.fromisoformat(d).isocalendar()
-            key = f"{y}-W{w:02d}"
-        else:
-            key = d[:7]
+        key = period_key(d, tf)
         if not buckets or buckets[-1][0] != key:
             buckets.append((key, [idx]))
         else:
             buckets[-1][1].append(idx)
-    days, op, hi, lo, cl, vol = [], [], [], [], [], {}
-    for _, idxs in buckets:
+    days, op, hi, lo, cl, vol, spans = [], [], [], [], [], {}, {}
+    for key, idxs in buckets:
         last_d = price["days"][idxs[-1]]
+        spans[last_d] = (key, [price["days"][i] for i in idxs])
         days.append(last_d)
         op.append(price["open"][idxs[0]])
         hi.append(max(price["high"][i] for i in idxs))
         lo.append(min(price["low"][i] for i in idxs))
         cl.append(price["close"][idxs[-1]])
         vol[last_d] = sum(price["volume"].get(price["days"][i], 0.0) for i in idxs)
-    return dict(days=days, open=op, high=hi, low=lo, close=cl, volume=vol)
+    return dict(days=days, open=op, high=hi, low=lo, close=cl, volume=vol, tf=tf, spans=spans, day_volume=price["volume"])
 
 
 SUBPANEL_OPTIONS: tuple[str, ...] = (
@@ -727,6 +805,10 @@ SUBPANEL_OPTIONS: tuple[str, ...] = (
 
 def kline_subpanel(stock: dict, full_price: dict, view_days: list[str], kind: str) -> tuple[str, str, list[float | None], str]:
     """對齊 K 線日期回傳 (標題, 圖種 bar|vbar|line, 數值序列, 單位)。"""
+    if full_price.get("spans"):
+        got = period_subpanel(stock, full_price, view_days, kind)
+        if got:
+            return got
     d = stock["d"]
     c_idx = {dt: i for i, dt in enumerate(d["dates"])}
     p_days = full_price["days"]
@@ -882,9 +964,9 @@ def volume_by_price(price: dict | None, n_days: int = 60, bins: int = 14) -> dic
     )
 
 
-# ---------------------------------------------------------------- 10. 持股速配度與體檢套件
+# ---------------------------------------------------------------- 10. 持股風格契合度與體檢套件
 def portfolio_suite(index_rows: dict, codes: list[str] | None = None, pref: str = "波段價值", market_values: dict[str, float] | None = None) -> dict[str, Any]:
-    """針對使用者持股或觀察子集計算『持股速配度圓環』與『評價×體質×籌碼×四期報酬體檢表』。"""
+    """針對使用者持股或觀察子集計算『持股風格契合度圓環』與『評價×體質×籌碼×四期報酬體檢表』。"""
     if not index_rows:
         return dict(rows=[], match_pct=0.0, dist={}, count=0)
     pick = [c for c in (codes or []) if c in index_rows]

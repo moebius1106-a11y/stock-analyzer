@@ -36,7 +36,7 @@ NY_TZ = pytz.timezone('America/New_York')
 EDGE_R2 = 0.02            # 樣本外 R² 至少 2% 才稱為有解釋力
 EDGE_MIN_COUNT = 100
 FEATURES = ("tsm_ret", "soxx_ret", "nq_ret", "tnx_bp")
-REFRESH_REVISION = "11120-r160"
+REFRESH_REVISION = "11120-r161"
 # R12.3 重驗（2017～2026，標準先寫定、最後 20% 只看一次）
 VALIDATION_NOTE = ("歷史重驗（2025/6～2026/12，369 日）：樣本外 R² 0.28、方向命中 71%；"
                    "其中多數漲跌在開盤跳空時就已反映，開盤後的 R² 只剩約 0.09。")

@@ -11,6 +11,7 @@ on:
     paths:
       - desk_ui/chips.py
       - desk_ui/chips_job.py
+      - desk_ui/chips_plus.py
       - .github/workflows/chip_data.yml
 
 permissions:

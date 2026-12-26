@@ -13,7 +13,7 @@ from html import escape
 
 import streamlit as st
 
-REFRESH_REVISION = "11120-r160"
+REFRESH_REVISION = "11120-r161"
 
 JOURNEYS: tuple[tuple[str, str, str, str], ...] = (
     ("1", "今日 30 秒總覽", "大盤安不安全・101 檔速覽", "daily_warroom_report"),

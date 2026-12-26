@@ -13,10 +13,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from desk_ui import chips, policy
+from desk_ui import chips, chips_plus, policy
 from desk_ui.classic_job import SKIP, _num
 
-REFRESH_REVISION = "11120-r160"
+REFRESH_REVISION = "11120-r161"
 TAIPEI = timezone(timedelta(hours=8))
 KEEP_DAYS, PE_MONTHS, KEEP_WEEKS = 120, 36, 104
 FUND_CALLS = 270                  # FinMind 免費額度每小時 300 次，留餘裕
@@ -567,6 +567,10 @@ def build_index(stocks, meta, frames, today: date, now: datetime, bad, alerts=No
                        **price_facts(frames.get(c)))
     for c, r in rows.items():
         r["peer_pe"] = chips.peer_pe(rows, c, r["group"])
+        st = stocks[c]             # 個股頁與持股體檢共用同一份屬性與體質
+        price = as_price(frames.get(c))
+        st["style"] = chips_plus.snapshot(st, price, chips.facts(st, price, today), r["etf"])
+        r["style"] = {k: st["style"][k] for k in ("scores", "best", "best_score", "quality_badge")}
         for k, v in r.items():
             if isinstance(v, float):
                 r[k] = round(v, 2)
