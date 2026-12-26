@@ -54,7 +54,7 @@ def test_buffer_meter_and_speedometer_fail_closed_with_star_wait():
 
 
 def test_glossary_cards_and_revision_alignment():
-    assert clarity.REFRESH_REVISION == "11120-r170"
+    assert clarity.REFRESH_REVISION == "11120-r171"
     for dark in (False, True):
         html = clarity.glossary_cards_html(dark=dark)
         assert "主防守價" in html and "VIX" in html and "MA20" in html and "★待核對" in html

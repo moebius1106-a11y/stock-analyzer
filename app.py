@@ -43,7 +43,7 @@ def _align_release():
                      "desk_ui.warroom_ai", "desk_ui.paper", "desk_ui.paper_job", "desk_ui.paper_page", "desk_ui.chips_plus",
                      "desk_ui.chips", "desk_ui.chips_job", "desk_ui.chips_page", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r170":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r171":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 

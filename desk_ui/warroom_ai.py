@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 import streamlit as st
 
-REFRESH_REVISION = "11120-r170"
+REFRESH_REVISION = "11120-r171"
 TAIPEI = timezone(timedelta(hours=8))
 NA = "★待核對"
 QUOTES = (("SPX", "標普500"), ("IXIC", "那斯達克"), ("DJI", "道瓊"), ("SOX", "費半"), ("NQ", "那指期"), ("TSM", "台積電ADR"), ("NVDA", "輝達"), ("MU", "美光"),

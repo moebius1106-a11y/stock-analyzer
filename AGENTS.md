@@ -1,6 +1,6 @@
 # 股期決策站：協作與同步規則
 
-目前版本：V11.12.0 R17.0
+目前版本：V11.12.0 R17.1
 （這一行由 `tools/sync.py bump` 自動更新，不要手改）
 
 這份檔案給所有協作的 AI 工具閱讀：Muse、Antigravity、Codex、Claude。Muse 與 Codex 會自動讀取它；其他工具請在開始前主動讀完。

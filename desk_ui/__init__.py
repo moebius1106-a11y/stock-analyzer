@@ -11,7 +11,7 @@ import streamlit as st
 from stock_analysis_v117 import TAIPEI_TZ, compute_series, regular_trade, missed_trading_days
 
 BASE = Path(__file__).parent
-REFRESH_REVISION = "11120-r170"
+REFRESH_REVISION = "11120-r171"
 
 
 def _asset(name):

@@ -13,7 +13,7 @@ import streamlit as st
 
 from . import muse
 
-REFRESH_REVISION = "11120-r170"
+REFRESH_REVISION = "11120-r171"
 
 # 新的放最上面。kind：新功能／改版／修正；new＝新手怎麼用；pro＝老手重點；mode＝前往的頁面
 UPDATES = [

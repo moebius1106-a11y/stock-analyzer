@@ -12,7 +12,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-REFRESH_REVISION = "11120-r170"
+REFRESH_REVISION = "11120-r171"
 LIVE_ENABLED = False                 # 固定關閉；本專案沒有任何券商連線可以打開
 POINT = 10                           # 微型臺指每點 10 元
 FEE, TAX, SLIP = 20, 0.00002, 1      # 每口單邊手續費（假設值）、期交稅率、滑價點數
@@ -37,14 +37,13 @@ def clean_days(days) -> list:
     """[[日期, [開,高,低,收]*54]]；整數點位，缺的那根四個值都是 None。日期不遞增、長度或高低關係不符就丟例外。"""
     out, last = [], ""
     for d, v in days:
-        date.fromisoformat(d)
-        if d <= last or len(v) != BARS * 4:
+        if date.fromisoformat(d).isoformat() != d or d <= last or len(v) != BARS * 4:
             raise ValueError("bars")
         for i in range(0, len(v), 4):
             q = v[i:i + 4]
             if q == [None] * 4:
                 continue
-            if None in q or not 0 < q[2] <= min(q[0], q[3]) <= max(q[0], q[3]) <= q[1]:
+            if any(type(x) is not int for x in q) or not 0 < q[2] <= min(q[0], q[3]) <= max(q[0], q[3]) <= q[1]:
                 raise ValueError("ohlc")
         out.append([d, list(v)])
         last = d
@@ -106,7 +105,7 @@ def signals(f: dict, key: str, p: dict | None = None) -> dict:
         go, off = q.c > q.h.rolling(18).max().shift(), q.c < q.l.rolling(9).min().shift()
         cut = q.c < ema(q.c, 10)
     ready = atr.notna() & q.full
-    return {int(e): (bool(g and r), bool(x and r), bool(k and r), float(t) if t == t else 0.0, float(c))
+    return {int(e): (bool(g and r), bool(x and r), bool(k and r), float(t) if r else 0.0, float(c))
             for e, g, x, k, t, c, r in zip(q.end, go.fillna(False), off.fillna(False), cut.fillna(False), atr, q.c, ready)}
 
 
@@ -127,10 +126,12 @@ class PaperBroker:
         self.orders[oid] = dict(id=oid, k=key, i=i, side=side, q=qty, kind=kind, why=why, st="已送出", at=None, px=None, fee=0)
         return self.orders[oid]
 
-    def fill(self, o, i, px):
+    def fill(self, o, i, px, *, multiplier=1):
         if o["st"] != "已送出":
             raise ValueError("order state")
-        o.update(st="成交", at=i, px=int(px), fee=cost(px, o["q"]))
+        fee = cost(px, o["q"]) * multiplier
+        commission = FEE * o["q"] * multiplier
+        o.update(st="成交", at=i, px=int(px), fee=fee, commission=commission, tax=fee - commission)
 
     def close(self, o, state, note):
         if o["st"] == "已送出":
@@ -141,38 +142,122 @@ def cost(px, qty) -> int:
     return int(qty * (FEE + round(px * POINT * TAX)))
 
 
-def reconcile(orders, accounts) -> list[str]:
-    """用成交單重算每個帳戶的口數與現金，和帳上比對；不一致就列出來。"""
-    bad = []
-    for key, a in accounts.items():
-        pos, cash = 0, a["capital"]
+def _priority(key):
+    return list(STRATEGIES).index(key) if key in STRATEGIES else len(STRATEGIES)
+
+
+def _execution_order(o):
+    # 開盤的市價單先執行，再處理盤中停損。同一階段依策略原始順序分配。
+    return o["at"], o["kind"] == "停損", _priority(o["k"])
+
+
+def reconcile(orders, accounts, *, multiplier=1) -> list[str]:
+    """由委託簿重建每筆成交後的狀態。單號含取消與擋下的單，不允許跳號。"""
+    try:
+        seq = dict.fromkeys(accounts, 0)
+        fills_only = []
         for o in orders:
-            if o["k"] == key and o["st"] == "成交":
-                pos += o["side"] * o["q"]
-                cash -= o["side"] * o["q"] * o["px"] * POINT + o["fee"]
-        if pos != a["pos"] or abs(cash - a["cash"]) > .5:
-            bad.append(f"{key}：帳上 {a['pos']} 口，成交單算出 {pos} 口")
-        if not 0 <= pos <= MAX_EACH:
-            bad.append(f"{key}：口數 {pos} 超出範圍")
-    if sum(a["pos"] for a in accounts.values()) > MAX_ALL:
-        bad.append("合計口數超過上限")
-    return bad
+            k = o["k"]
+            if k not in accounts:
+                return ["未知策略的委託"]
+            seq[k] += 1
+            if (o["id"] != f"{k}-{seq[k]:05d}" or type(o["side"]) is not int or o["side"] not in (-1, 1)
+                    or type(o["q"]) is not int or not 1 <= o["q"] <= MAX_EACH
+                    or type(o["i"]) is not int or o["i"] < 0 or o["kind"] not in ("市價", "停損")):
+                return [f"{k}：委託編號、方向、時間或口數異常"]
+            if o["st"] == "成交":
+                if (type(o["at"]) is not int or o["at"] < o["i"] or type(o["px"]) is not int or o["px"] <= 0
+                        or type(o["fee"]) is not int or o["fee"] != cost(o["px"], o["q"]) * multiplier
+                        or o["commission"] != FEE * o["q"] * multiplier or o["tax"] != o["fee"] - o["commission"]):
+                    return [f"{o['id']}：成交時間、價或費用異常"]
+                fills_only.append(o)
+            elif o["st"] not in ("取消", "已送出", "擋下") or o["at"] is not None or o["px"] is not None or o["fee"] != 0:
+                return [f"{o['id']}：委託狀態異常"]
+
+        pos, avg, paid, count = (dict.fromkeys(accounts, 0) for _ in range(4))
+        cash = {k: a["capital"] for k, a in accounts.items()}
+        for o in sorted(fills_only, key=_execution_order):
+            k, qty, px = o["k"], o["side"] * o["q"], o["px"]
+            if qty > 0:
+                avg[k] = (pos[k] * avg[k] + qty * px) / (pos[k] + qty)
+            pos[k] += qty
+            if not pos[k]:
+                avg[k] = 0
+            cash[k] -= qty * px * POINT + o["fee"]
+            paid[k] += o["fee"]
+            if not 0 <= pos[k] <= MAX_EACH or sum(pos.values()) > MAX_ALL or (qty > 0 and cash[k] < 0):
+                return [f"{o['id']}：成交後超出口數或資金限制"]
+            row = accounts[k]["journal"][count[k]]
+            count[k] += 1
+            realized = cash[k] + avg[k] * pos[k] * POINT - accounts[k]["capital"]
+            if (row["order"] != o or row["realized"] != realized
+                    or (row["pos"], row["avg"], row["cash"], row["paid"]) != (pos[k], avg[k], cash[k], paid[k])):
+                return [f"{o['id']}：逐筆對帳不符"]
+        for k, a in accounts.items():
+            if (seq[k] != a["order_count"] or count[k] != len(a["journal"])
+                    or (pos[k], avg[k], cash[k], paid[k]) != (a["pos"], a["avg"], a["cash"], a["paid"])):
+                return [f"{k}：委託數、成交數、口數、均價、現金或費用不符"]
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError):
+        return ["委託簿或帳戶格式錯誤，已停止對帳"]
+    return []
 
 
-def recover(published: list[dict], rerun: list[dict]) -> list[str]:
-    """斷線或重新啟動後，用同一份行情重跑；已公布的成交必須逐筆相同，否則停下來人工檢查。"""
-    if len(rerun) < len(published):
-        return [f"重跑只有 {len(rerun)} 筆，已公布 {len(published)} 筆"]
-    for a, b in zip(published, rerun):
-        if any(a[c] != b[c] for c in ("id", "side", "q", "px", "t")):
-            return [f"{a['id']} 和已公布的紀錄不同"]
+def recover(published: list[dict], rerun: list[dict], *, published_days=None, rerun_days=None) -> list[str]:
+    """核對已公布的完整交易日（含零成交日）。只有公布日之後才允許新增成交。"""
+    try:
+        if (published_days is None) != (rerun_days is None):
+            return ["交易日清單不完整"]
+        if published_days is not None:
+            for dates in (published_days, rerun_days):
+                if (not isinstance(dates, list) or dates != sorted(set(dates))
+                        or any(date.fromisoformat(d).isoformat() != d for d in dates)):
+                    return ["交易日重複、順序或格式異常"]
+            if published_days != rerun_days[:len(published_days)]:
+                return ["已公布的交易日缺漏或變更"]
+        for rows, dates in ((published, published_days), (rerun, rerun_days)):
+            seen, last = set(), ""
+            valid = set(dates) if dates is not None else None
+            if not isinstance(rows, list):
+                return ["成交清單格式錯誤"]
+            for x in rows:
+                oid, t = x["id"], x["t"]
+                if (not isinstance(oid, str) or not oid or oid in seen or t < last
+                        or any(type(x[k]) is not int for k in ("i", "side", "q", "px", "fee"))
+                        or x["i"] < 0 or x["side"] not in (-1, 1) or not 1 <= x["q"] <= MAX_EACH
+                        or x["px"] <= 0 or x["fee"] != cost(x["px"], x["q"])
+                        or not isinstance(x["why"], str) or not oid.startswith(x["k"] + "-")
+                        or t != date.fromisoformat(t[:10]).isoformat() + " " + bar_time(x["i"])
+                        or (valid is not None and t[:10] not in valid)):
+                    return [f"{oid}：成交編號重複、日期或成交內容異常"]
+                seen.add(oid)
+                last = t
+        if published_days is not None:
+            cutoff = published_days[-1] if published_days else ""
+        else:
+            cutoff = published[-1]["t"][:10] if published else ""
+        prior = [x for x in rerun if x["t"][:10] <= cutoff]
+        if len(prior) != len(published):
+            return [f"已公布期間重跑有 {len(prior)} 筆，原有 {len(published)} 筆"]
+        for a, b in zip(published, prior):
+            if a != b:
+                return [f"{a['id']} 和已公布的紀錄不同"]
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError):
+        return ["成交紀錄格式錯誤，需人工核對"]
     return []
 
 
 # ------------------------------------------------------------ 模擬
-def simulate(f: dict, start: str, end: str | None = None, keys=None, *, capital: float = CAPITAL, stopped=(), custom: dict | None = None) -> dict:
-    """stopped：緊急停止的日期集合；那幾天開盤就全部平倉，不送新單。"""
-    keys = list(keys or STRATEGIES)
+def simulate(f: dict, start: str, end: str | None = None, keys=None, *, capital: float = CAPITAL, stopped=(), custom: dict | None = None,
+             scenario: str = "base") -> dict:
+    """緊急停止日開盤平倉，不送新單。預設採原成本與下一根開盤成交。
+    cost_x2 將每口費用、依原算法取整的稅及滑價加倍。
+    delay_1 將策略委託再延後一根，停損、緊急停止與單日虧損上限照常執行。
+    """
+    if scenario not in ("base", "cost_x2", "delay_1"):
+        raise ValueError("未知壓力測試")
+    multiplier = 2 if scenario == "cost_x2" else 1
+    slip = SLIP * multiplier
+    keys = sorted(keys or STRATEGIES, key=_priority)
     dates = f["dates"]
     days = [n for n, d in enumerate(dates) if d >= start and (end is None or d <= end)]
     sig = {k: signals(f, k, custom if k == "mine" else None) for k in keys}
@@ -180,7 +265,7 @@ def simulate(f: dict, start: str, end: str | None = None, keys=None, *, capital:
     atr_n = {k: (custom or {}).get("stop", STOP_ATR) if k == "mine" else STOP_ATR for k in keys}
     step = {k: STEP.get(k, 1.5) for k in keys}
     br = PaperBroker()
-    acc = {k: dict(capital=capital, cash=capital, pos=0, avg=0.0, stop=None, last=None, base=capital, blocked=False, equity=[], trips=[], paid=0.0) for k in keys}
+    acc = {k: dict(capital=capital, cash=capital, pos=0, avg=0.0, stop=None, last=None, base=capital, blocked=False, equity=[], trips=[], paid=0, journal=[], order_count=0) for k in keys}
     queue = {k: None for k in keys}
     risk_log, total_base, all_block = [], capital * len(keys), False
     mark = None
@@ -190,7 +275,8 @@ def simulate(f: dict, start: str, end: str | None = None, keys=None, *, capital:
 
     def settle(k, o, i, px):
         a = acc[k]
-        br.fill(o, i, px)
+        br.fill(o, i, px, multiplier=multiplier)
+        a["paid"] += o["fee"]
         a["cash"] -= o["side"] * o["q"] * o["px"] * POINT + o["fee"]
         if o["side"] > 0:
             if a["pos"] == 0:
@@ -207,9 +293,12 @@ def simulate(f: dict, start: str, end: str | None = None, keys=None, *, capital:
             if a["pos"] == 0:
                 a["trips"].append(dict(a.pop("trip"), out=i, out_px=o["px"], why=o["why"]))
                 a.update(avg=0.0, stop=None, last=None)
+        a["journal"].append(dict(order=o.copy(), pos=a["pos"], avg=a["avg"], cash=a["cash"], paid=a["paid"],
+                                 realized=a["cash"] + a["avg"] * a["pos"] * POINT - a["capital"]))
 
     def send(k, i, side, qty, why, atr=0.0, kind="市價"):
         o = br.submit(br.new_id(k), k, i, side, qty, why, kind)
+        acc[k]["order_count"] += 1
         o["atr"] = atr
         return o
 
@@ -221,7 +310,8 @@ def simulate(f: dict, start: str, end: str | None = None, keys=None, *, capital:
         for i in range(n * BARS, (n + 1) * BARS):
             if halted and i % BARS == 0:
                 for k in keys:
-                    if queue[k] and queue[k]["side"] > 0:
+                    if queue[k] and (queue[k]["side"] > 0 or queue[k]["q"] < acc[k]["pos"]
+                                     or scenario == "delay_1"):
                         br.close(queue[k], "取消", "緊急停止")
                         queue[k] = None
                     if acc[k]["pos"] and not queue[k]:
@@ -233,23 +323,34 @@ def simulate(f: dict, start: str, end: str | None = None, keys=None, *, capital:
                         queue[k] = None
                 continue
             o_, l_, c_ = f["o"][i], f["l"][i], f["c"][i]
+            # 開盤只看開盤價。任何策略都不能拿到同一根盤中停損才會釋出的額度。
             for k in keys:
                 a, q = acc[k], queue[k]
-                if q:
-                    queue[k] = None
-                    if q["side"] > 0:
-                        px = int(o_) + SLIP
-                        room = min(MAX_EACH - a["pos"], MAX_ALL - sum(x["pos"] for x in acc.values()))
-                        if room < q["q"]:
-                            br.close(q, "擋下", "合計口數已達上限")
-                        elif (a["pos"] + q["q"]) * px * POINT > equity(a, px):
-                            br.close(q, "擋下", "契約總值會超過帳戶淨值")
-                        else:
-                            settle(k, q, i, px)
+                if not q:
+                    continue
+                if scenario == "delay_1" and q["why"] not in ("緊急停止", "單日虧損上限") and i < q["i"] + 2:
+                    continue
+                queue[k] = None
+                if q["side"] > 0:
+                    px = int(o_) + slip
+                    room = min(MAX_EACH - a["pos"], MAX_ALL - sum(x["pos"] for x in acc.values()))
+                    if a["stop"] is not None and o_ <= a["stop"]:
+                        br.close(q, "取消", "開盤已碰到停損")
+                    elif room < q["q"]:
+                        br.close(q, "擋下", "合計口數已達上限")
+                    elif q["q"] * px * POINT + cost(px, q["q"]) * multiplier > a["cash"]:
+                        br.close(q, "擋下", "契約總值會超過帳戶淨值")
                     else:
-                        settle(k, q, i, max(1, int(o_) - SLIP))
+                        settle(k, q, i, px)
+                else:
+                    settle(k, q, i, max(1, int(o_) - slip))
+            for k in keys:
+                a = acc[k]
                 if a["pos"] and a["stop"] is not None and l_ <= a["stop"]:
-                    settle(k, send(k, i, -1, a["pos"], "碰到停損", kind="停損"), i, max(1, int(min(o_, a["stop"])) - SLIP))
+                    if queue[k]:
+                        br.close(queue[k], "取消", "已觸發停損")
+                        queue[k] = None
+                    settle(k, send(k, i, -1, a["pos"], "碰到停損", kind="停損"), i, max(1, int(min(o_, a["stop"])) - slip))
             mark = c_
             # 單日虧損：單一策略與全部合計各看一次，達 5% 就平倉並停到隔天
             tot = sum(equity(a, c_) for a in acc.values())
@@ -263,6 +364,9 @@ def simulate(f: dict, start: str, end: str | None = None, keys=None, *, capital:
                     risk_log.append(dict(i=i, k=k, why=f"單日虧損達 {DAY_LOSS:.0%}"))
                 if (hit or all_block) and not a["blocked"]:
                     a["blocked"] = True
+                    if queue[k]:
+                        br.close(queue[k], "取消", "單日虧損上限")
+                        queue[k] = None
                     if a["pos"]:
                         queue[k] = send(k, i, -1, a["pos"], "單日虧損上限")
                 s = sig[k].get(i)
@@ -284,7 +388,7 @@ def simulate(f: dict, start: str, end: str | None = None, keys=None, *, capital:
             a["equity"].append(a["base"])
         total_base = sum(a["base"] for a in acc.values())
     orders = list(br.orders.values())
-    return dict(days=[dates[n] for n in days], accounts=acc, orders=orders, risk=risk_log, pending={k: v for k, v in queue.items() if v}, mark=mark, issues=reconcile(orders, acc))
+    return dict(days=[dates[n] for n in days], accounts=acc, orders=orders, risk=risk_log, pending={k: v for k, v in queue.items() if v}, mark=mark, issues=reconcile(orders, acc, multiplier=multiplier))
 
 
 def when(f, i, end=False) -> str:
@@ -293,7 +397,7 @@ def when(f, i, end=False) -> str:
 
 def fills(f, r) -> list[dict]:
     got = [o for o in r["orders"] if o["st"] == "成交"]
-    return [dict(id=o["id"], k=o["k"], t=when(f, o["at"]), i=o["at"], side=o["side"], q=o["q"], px=o["px"], fee=o["fee"], why=o["why"].split("；")[0]) for o in sorted(got, key=lambda o: (o["at"], list(STRATEGIES).index(o["k"]) if o["k"] in STRATEGIES else 9))]
+    return [dict(id=o["id"], k=o["k"], t=when(f, o["at"]), i=o["at"], side=o["side"], q=o["q"], px=o["px"], fee=o["fee"], why=o["why"].split("；")[0]) for o in sorted(got, key=_execution_order)]
 
 
 def stats(a: dict) -> dict:

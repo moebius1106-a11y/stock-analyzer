@@ -29,6 +29,7 @@ concurrency:
 
 jobs:
   simulate:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -38,23 +39,28 @@ jobs:
           python-version: '3.12'
       - name: 準備結果分支
         run: |
-          if git ls-remote --exit-code origin refs/heads/paper-data; then
-            git fetch origin paper-data && git worktree add out paper-data
-          else
-            git worktree add --detach out && cd out && git checkout --orphan paper-data && git rm -rfq .
-          fi
+          git fetch origin refs/heads/paper-data
+          git worktree add --detach out FETCH_HEAD
       - name: 安裝套件
         run: pip install -q "streamlit==1.68.0" "yfinance>=0.2.54" pandas numpy scipy requests
       - name: 執行
+        id: run_paper
         env:
           ACTION: ${{ inputs.action || 'run' }}
         run: python -m desk_ui.paper_job --out out --action "$ACTION"
       - name: 發布結果（即使行情失敗，停止狀態也要保存）
-        if: always()
+        if: always() && (steps.run_paper.outcome == 'success' || (steps.run_paper.outcome == 'failure' && inputs.action == 'stop'))
+        env:
+          RESULT: ${{ steps.run_paper.outcome }}
         run: |
           cd out
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for f in control.json bars.json latest.json; do if [ -f "$f" ]; then git add "$f"; fi; done
+          if [ "$RESULT" = success ]; then
+            git add -- control.json bars.json latest.json
+          else
+            # 行情或對帳失敗，僅保留站長明示的停止，不發布新帳本或恢復指示。
+            git add -- control.json
+          fi
           git diff --cached --quiet || git commit -qm "微台模擬 $(TZ=Asia/Taipei date +%F)"
           git push origin HEAD:paper-data

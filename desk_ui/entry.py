@@ -15,7 +15,7 @@ from html import escape
 import numpy as np
 import pandas as pd
 
-REFRESH_REVISION = "11120-r170"
+REFRESH_REVISION = "11120-r171"
 
 OK, WARN, BAD, INFO, NA = "ok", "warn", "bad", "info", "na"
 

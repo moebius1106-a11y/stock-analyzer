@@ -12,7 +12,7 @@ import streamlit as st
 from . import paper as P
 from .classic_page import CSS, NA, _colored, table
 
-REFRESH_REVISION = "11120-r170"
+REFRESH_REVISION = "11120-r171"
 TAIPEI = timezone(timedelta(hours=8))
 BASE = "https://raw.githubusercontent.com/moebius1106-a11y/stock-analyzer/paper-data/"
 ACTIONS = "https://github.com/moebius1106-a11y/stock-analyzer/actions/workflows/paper_sim.yml"
