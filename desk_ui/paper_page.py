@@ -7,13 +7,14 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
+from time import monotonic
 
 import streamlit as st
 
 from . import paper as P
 from .classic_page import CSS, NA, _colored, table
 
-REFRESH_REVISION = "11120-r175"
+REFRESH_REVISION = "11120-r176"
 TAIPEI = timezone(timedelta(hours=8))
 BASE = "https://raw.githubusercontent.com/moebius1106-a11y/stock-analyzer/paper-data/"
 ACTIONS = "https://github.com/moebius1106-a11y/stock-analyzer/actions/workflows/paper_sim.yml"
@@ -43,8 +44,24 @@ def valid(d) -> bool:
         return False
 
 
+_SYNC_RETRY = 30
+_SYNC_WARNING = f"{NA}：行情檔尚未同步"
+
+
+def _bars_pending(d, days) -> bool:
+    """只比正式行情與已公布的末日。中間缺日仍交給 recover 核對。"""
+    published = (d or {}).get("live", {}).get("days")
+    if not isinstance(published, list) or not published:
+        return False
+    try:
+        last = date.fromisoformat(published[-1]).isoformat()
+    except (TypeError, ValueError):
+        return False  # 末日格式有誤，保留原本的對帳檢查
+    return last == published[-1] and (not days or days[-1][0] < last)
+
+
 @st.cache_data(ttl=600, show_spinner=False)
-def load():
+def _snapshot():
     d, b = _get("latest.json"), _get("bars.json")
     if not valid(d) or b.get("schema") != 1:
         raise ValueError("unexpected format")
@@ -54,10 +71,28 @@ def load():
         d["status"] = None
     b["days"] = P.clean_days(b["days"])
     from .paper_job import history
-    return d, history(b)            # 中間有缺日時只用缺口之後的行情，不跨過缺口計算
+    return d, history(b), monotonic()
 
 
-def health(d: dict | None, now: datetime) -> dict:
+def _status_behind(d) -> bool:
+    """帳本已公布新的一天，狀態檔還是前一次的成功紀錄。"""
+    s, done = d.get("status"), d["live"]["days"][-1:]
+    return bool(done) and isinstance(s, dict) and s.get("state") == "ok" and str(s.get("ledger_day") or "") < str(done[0])
+
+
+def load():
+    d, days, fetched = _snapshot()
+    # 幾個檔案可能在不同時間更新。只讓這組落後的快取提前失效。
+    if (_bars_pending(d, days) or _status_behind(d)) and monotonic() - fetched >= _SYNC_RETRY:
+        _snapshot.clear()
+        try:
+            d, days, _ = _snapshot()
+        except Exception:
+            pass                    # 重抓失敗先留著原本的內容，畫面繼續待核對並自動重試
+    return d, days
+
+
+def health(d: dict | None, now: datetime, days: list | None = None) -> dict:
     """帳本能不能信：對帳異常、排程失敗、資料落後都要說清楚；讀不到狀態時不可當作正常。"""
     if d is None:
         return dict(level="unknown", text=f"{NA}：讀不到帳本，無法確認對帳結果。")
@@ -70,6 +105,8 @@ def health(d: dict | None, now: datetime) -> dict:
         return dict(level="error", text=f"對帳異常：{bad[0]}。{until}在站長檢查完成前，以下模擬帳戶數字請勿採用。")
     if s.get("state") == "error":
         return dict(level="error", text=f"排程停止更新：{s.get('reason') or '原因不明'}。{until}")
+    if days is not None and _bars_pending(d, days):
+        return dict(level="unknown", text=_SYNC_WARNING)
     due = [x for x in _calendar_days((now.date() - timedelta(days=1)).isoformat()) if x not in (s.get("closed") or [])]
     if due and (done is None or done < due[-1]):
         return dict(level="late", text=f"資料落後：應該更新到 {due[-1]}。{until}")
@@ -105,6 +142,9 @@ _CONTROL_WARNING = f"{NA}：讀不到站長的停止紀錄，暫停顯示即時�
 
 def current(d: dict, days: list, pressed: str | None = None) -> dict:
     """模擬帳戶現況。站長停止照排程規則，從下一個交易日生效；本畫面的停止從按下後的下一根 K 棒生效。"""
+    # 盤中暫估不可補上尚未讀到的正式交易日。
+    if _bars_pending(d, days):
+        return dict(sync_pending=True, warning=_SYNC_WARNING, issues=[])
     from .paper_job import stop_days
     try:
         ev = load_control()
@@ -345,7 +385,9 @@ def _tab_live(d, days, pressed):
     except _ControlUnavailable:
         st.warning(_CONTROL_WARNING)
         return
-    trust = health(d, datetime.now(TAIPEI))["level"] == "ok" and s.get("days", [])[-1:] == d["live"]["days"][-1:] and not s.get("issues")
+    if s.get("sync_pending"):
+        return  # 頁首已顯示待核對，不能用空帳戶代替
+    trust = health(d, datetime.now(TAIPEI), days)["level"] == "ok" and s.get("days", [])[-1:] == d["live"]["days"][-1:] and not s.get("issues")
     basis = "盤中暫估（Yahoo 延遲行情，收盤後以正式檔重算，成交可能不同）" if s.get("provisional") else "已用正式行情計算並對帳" if trust and not pressed else "正式行情試算，尚未確認對帳"
     if not s:
         st.info(f"模擬帳戶從 {d['live_start']} 開盤起算，目前五個策略都空手。開盤後這裡每分鐘更新一次；收盤後用正式行情重算並對帳。")
@@ -471,7 +513,9 @@ def _tab_ready(d, days, pressed, stopped):
     except _ControlUnavailable:
         st.warning(_CONTROL_WARNING)
         return
-    st.markdown(pipeline(s, d, stopped, health(d, datetime.now(TAIPEI))["level"]), unsafe_allow_html=True)
+    if s.get("sync_pending"):
+        return
+    st.markdown(pipeline(s, d, stopped, health(d, datetime.now(TAIPEI), days)["level"]), unsafe_allow_html=True)
     for x in [*(s.get("issues") or []), *d["live"]["issues"]]:
         st.error(f"對帳異常：{x}。新進場已停止採用，請站長檢查。")
     if s.get("orders"):
@@ -546,6 +590,14 @@ def _tab_rules(d):
         st.markdown(f"到 [GitHub 的每日排程頁]({ACTIONS})，按 **Run workflow**，選 `stop`、`resume` 或 `run`。只有這個網站的 GitHub 擁有者能操作。")
 
 
+@st.fragment(run_every=_SYNC_RETRY)
+def _wait_for_bars(started: float, last_bar: str, last_day: str):
+    # 即時分頁的定時刷新會沿用舊參數，須由外層重新取得兩份檔案。
+    if monotonic() - started >= _SYNC_RETRY:
+        st.rerun()
+    st.warning(f"{_SYNC_WARNING}。正式行情{last_bar}，帳本到 {last_day}。暫停試算，{_SYNC_RETRY} 秒後自動重試。")
+
+
 def render(dark: bool | None = None) -> None:
     if dark is None:
         theme = str((st.session_state.get("user_data") or {}).get("ui_theme", ""))
@@ -556,6 +608,7 @@ def render(dark: bool | None = None) -> None:
         d, days = load()
     except Exception:
         d, days = None, []
+    pending = _bars_pending(d, days)
     ev, known = [], True
     try:
         ev = load_control()
@@ -571,7 +624,8 @@ def render(dark: bool | None = None) -> None:
         if d is None:
             st.warning(f"{NA}：讀不到行情檔。可能是第一次排程還沒跑完，請稍後重新整理。")
         else:
-            st.caption(f"行情 {d['first']}～{d['last']}（{d['count']} 天）｜更新於 {d['generated_at'][:16].replace('T', ' ')}｜下單：未連線（本站沒有這項功能）")
+            label = "回測報告" if pending else "行情"
+            st.caption(f"{label} {d['first']}～{d['last']}（{d['count']} 天）｜更新於 {d['generated_at'][:16].replace('T', ' ')}｜下單：未連線（本站沒有這項功能）")
     if remote:
         since = f"{ev[-1]['date']} 之後的" if ev else ""
         st.markdown(f'<div class="cs-card cs-stop" style="margin-bottom:1.25rem">🛑 <b>站長已停止每日排程</b>　從{since}下一個交易日開盤起平倉、不送新單；停止當天已發生的成交不變。</div>', unsafe_allow_html=True)
@@ -579,8 +633,12 @@ def render(dark: bool | None = None) -> None:
         st.markdown(f'<div class="cs-card cs-stop" style="margin-bottom:1.25rem">🛑 <b>緊急停止中</b>　只影響你的畫面。{pressed[5:16].replace("T", " ")} 按下，從下一根 5 分 K 起平倉、不送新單；之前的成交不變。</div>', unsafe_allow_html=True)
     if not known:
         st.warning(_CONTROL_WARNING)
-    hs = health(d, datetime.now(TAIPEI))
-    if known or hs["level"] != "ok":
+    hs = health(d, datetime.now(TAIPEI), days)
+    if pending:
+        _wait_for_bars(monotonic(), f"到 {days[-1][0]}" if days else "尚無完整資料", d["live"]["days"][-1])
+        if hs["level"] == "error":
+            st.error(hs["text"])
+    elif known or hs["level"] != "ok":
         {"error": st.error, "late": st.warning, "unknown": st.warning, "waiting": st.info}.get(hs["level"], st.caption)(hs["text"])
     tab = st.segmented_control("微台模擬分頁", TABS, default=TABS[0], key="paper_tab", label_visibility="collapsed") or TABS[0]
     if tab == TABS[5]:
