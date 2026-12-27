@@ -253,7 +253,8 @@ def test_reports_are_not_fetched_again_every_night():
 def test_charts_are_readable_in_dark():
     """框架預設樣式會把字色改回深色；自己的圖要關掉它，全站再由深色樣式補強。"""
     import re
-    root = P.__file__.rsplit("/", 1)[0]
+    from pathlib import Path
+    root = Path(P.__file__).resolve().parent
     for name in ("chips_page.py", "classic_page.py"):
         calls = re.findall(r"st\.plotly_chart\(.*", open(f"{root}/{name}", encoding="utf8").read())
         assert calls and all("theme=None" in c for c in calls)

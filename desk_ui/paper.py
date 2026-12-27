@@ -12,7 +12,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-REFRESH_REVISION = "11120-r171"
+REFRESH_REVISION = "11120-r172"
 LIVE_ENABLED = False                 # 固定關閉；本專案沒有任何券商連線可以打開
 POINT = 10                           # 微型臺指每點 10 元
 FEE, TAX, SLIP = 20, 0.00002, 1      # 每口單邊手續費（假設值）、期交稅率、滑價點數
@@ -235,7 +235,10 @@ def recover(published: list[dict], rerun: list[dict], *, published_days=None, re
             cutoff = published_days[-1] if published_days else ""
         else:
             cutoff = published[-1]["t"][:10] if published else ""
-        prior = [x for x in rerun if x["t"][:10] <= cutoff]
+        # 同一根 K 棒內的排列順序不是帳務內容；依時間與編號排序後，每個欄位仍須完全相同。
+        by_id = lambda x: (x["i"], x["id"])
+        published = sorted(published, key=by_id)
+        prior = sorted((x for x in rerun if x["t"][:10] <= cutoff), key=by_id)
         if len(prior) != len(published):
             return [f"已公布期間重跑有 {len(prior)} 筆，原有 {len(published)} 筆"]
         for a, b in zip(published, prior):
@@ -248,8 +251,9 @@ def recover(published: list[dict], rerun: list[dict], *, published_days=None, re
 
 # ------------------------------------------------------------ 模擬
 def simulate(f: dict, start: str, end: str | None = None, keys=None, *, capital: float = CAPITAL, stopped=(), custom: dict | None = None,
-             scenario: str = "base") -> dict:
-    """緊急停止日開盤平倉，不送新單。預設採原成本與下一根開盤成交。
+             scenario: str = "base", halt_at: int | None = None) -> dict:
+    """緊急停止日開盤平倉，不送新單。halt_at 是盤中停止：從那一根 5 分 K 起平倉並停用，之前的成交不變。
+    預設採原成本與下一根開盤成交。
     cost_x2 將每口費用、依原算法取整的稅及滑價加倍。
     delay_1 將策略委託再延後一根，停損、緊急停止與單日虧損上限照常執行。
     """
@@ -303,12 +307,13 @@ def simulate(f: dict, start: str, end: str | None = None, keys=None, *, capital:
         return o
 
     for n in days:
-        halted = dates[n] in stopped
+        halted = dates[n] in stopped or (halt_at is not None and n * BARS > halt_at)
         all_block = False
         for a in acc.values():
             a["blocked"] = False
         for i in range(n * BARS, (n + 1) * BARS):
-            if halted and i % BARS == 0:
+            if (halted and i % BARS == 0) or i == halt_at:
+                halted = True
                 for k in keys:
                     if queue[k] and (queue[k]["side"] > 0 or queue[k]["q"] < acc[k]["pos"]
                                      or scenario == "delay_1"):

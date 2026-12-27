@@ -14,7 +14,7 @@ from pathlib import Path
 from desk_ui import paper as P
 from desk_ui.classic_job import apply_action, read_control
 
-REFRESH_REVISION = "11120-r171"
+REFRESH_REVISION = "11120-r172"
 SCHEMA = 1
 TAIPEI = timezone(timedelta(hours=8))
 FIRST = "2024-07-29"            # 微型臺指上市日
@@ -81,11 +81,12 @@ def parse_tmf(data: list[dict]) -> dict:
 def read_bars(path) -> dict:
     p = Path(path)
     if not p.exists():
-        return dict(schema=SCHEMA, days=[], tmf={}, tries={})
+        return dict(schema=SCHEMA, days=[], tmf={}, tries={}, closed=[])
     b = json.loads(p.read_text(encoding="utf-8"))
     if b["schema"] != SCHEMA:
         raise ValueError("schema")
     b["days"] = P.clean_days(b["days"])
+    b.setdefault("closed", [])
     return b
 
 
@@ -102,6 +103,7 @@ def refresh(b: dict, now: datetime, minutes: float, get=_get, sleep=time.sleep) 
             notes.append(f"微台日線 {s}：{type(x).__name__}")
             break
         s = e + timedelta(days=1)
+    _confirm_closed(b, get, notes)
     done = {d for d, _ in b["days"]}
     fails = 0
     for d in sorted((d for d in b["tmf"] if d not in done and (d >= LIVE_WARM or b["tries"].get(d, 0) < 6)), reverse=True):
@@ -129,18 +131,47 @@ def refresh(b: dict, now: datetime, minutes: float, get=_get, sleep=time.sleep) 
     return notes
 
 
+def _calendar_days(last: str) -> list[str]:
+    from stock_analysis_v117 import TW_CALENDAR_YEARS, _is_tw_trading_day
+    out, cur = [], date.fromisoformat(LIVE_START)
+    while cur.isoformat() <= last and cur.year in TW_CALENDAR_YEARS:
+        if _is_tw_trading_day(cur):
+            out.append(cur.isoformat())
+        cur += timedelta(days=1)
+    return out
+
+
+def _confirm_closed(b: dict, get, notes: list) -> None:
+    """臨時休市：微台日線已有更晚的日期、卻沒有這一天，且 5 秒檔也明確回覆沒有資料，才認定休市。"""
+    for d in _calendar_days(max(b["tmf"], default="")):
+        if d in b["tmf"] or d in b["closed"]:
+            continue
+        try:
+            if rows(get(API.format(k="TaiwanVariousIndicators5Seconds", s=d) + f"&end_date={d}")):
+                notes.append(f"{d}：只有一個來源有資料，維持停下")
+            else:
+                b["closed"].append(d)
+                notes.append(f"{d}：兩個來源都沒有資料，認定臨時休市")
+        except Exception as x:
+            notes.append(f"{d} 休市確認：{type(x).__name__}")
+
+
+def history(b: dict) -> list:
+    """回測只用最新一段連續且完整的行情；中間缺日就停在缺口之後，不跨過缺口計算。"""
+    have, out = dict(b["days"]), []
+    for d in sorted(set(b["tmf"]) | set(have), reverse=True):
+        if d not in have or d not in b["tmf"] or None in have[d]:
+            break
+        out.append([d, have[d]])
+    return out[::-1]
+
+
 def _missing_days(b: dict, through: str = "") -> list[str]:
     """微台日線為主，起算後再用站內行事曆交叉檢查兩份資料同時缺日。"""
-    from stock_analysis_v117 import TW_CALENDAR_YEARS, _is_tw_trading_day
-
     have = {d for d, _ in b["days"]}
     expected = {d for d in b["tmf"] if d >= LIVE_WARM}
     last = max(expected | have | {through})
-    cur = date.fromisoformat(LIVE_START)
-    while cur.isoformat() <= last and cur.year in TW_CALENDAR_YEARS:
-        if _is_tw_trading_day(cur):
-            expected.add(cur.isoformat())
-        cur += timedelta(days=1)
+    expected |= set(_calendar_days(last)) - set(b.get("closed", []))
     # 中斷的暫估行情可在記憶體演練，正式資料必須整天完整才可公布。
     invalid = {d for d, v in b["days"] if d >= LIVE_WARM and (None in v or d not in b["tmf"])}
     return sorted((expected - have) | invalid)
@@ -232,15 +263,11 @@ def build(b: dict, control: dict, now: datetime, old: dict | None = None) -> dic
     out = dict(schema=SCHEMA, generated_at=now.isoformat(timespec="seconds"), live_start=LIVE_START, frozen=P.FROZEN, count=len(b["days"]), wanted=len(b["tmf"]),
                first=b["days"][0][0] if b["days"] else None, last=b["days"][-1][0] if b["days"] else None, basis=basis(b),
                control=dict(stopped=bool(control["events"]) and control["events"][-1]["action"] == "stop"), live=book, strategies={}, bench=None, stress={}, walk=[])
-    if b["days"]:
-        dates = {d for d, _ in b["days"]}
-        expected = {d for d in b["tmf"] if out["first"] <= d <= out["last"]}
-        if expected != dates or any(None in v for _, v in b["days"]):
-            out["issues"] = ["歷史區間缺少交易日或未滿 54 根有效 K 棒，停止產生回測"]
-            return out
-    if len(b["days"]) > WARM_DAYS + 20:
-        f = P.frame(b["days"])
-        full = P.simulate(f, b["days"][WARM_DAYS][0])
+    use = history(b)
+    out["history"] = dict(used=len(use), start=use[0][0] if use else None, waiting=len(set(b["tmf"]) - {d for d, _ in use}))
+    if len(use) > WARM_DAYS + 20:
+        f = P.frame(use)
+        full = P.simulate(f, use[WARM_DAYS][0])
         bench = P.hold(f, full["days"])
         clean = 0 if book["issues"] else len(book["days"])
         out["bench"], out["window"], out["risk"] = bench, [full["days"][0], full["days"][-1], len(full["days"])], len(full["risk"])
@@ -250,7 +277,7 @@ def build(b: dict, control: dict, now: datetime, old: dict | None = None) -> dic
             st, sg = P.stats(a), P.segments(a, full["days"])
             out["strategies"][k] = dict(stats=st, segments=sg, gates=P.gates(st, sg, bench, len(book["days"]), clean), curve=[round(e) for e in a["equity"]])
         out["curve_days"] = full["days"]
-        _validation(b["days"], f, out)
+        _validation(use, f, out)
     return out
 
 
@@ -266,42 +293,63 @@ def main(argv=None) -> int:
         print("缺少停止紀錄，停止更新")
         return 1
     previous = read_control(out / "control.json")
-    if previous.get("broken"):
-        print("停止紀錄無法讀取，停止更新")
-        return 1
-    control = apply_action(previous, a.action, now.date().isoformat())
+    today = now.date().isoformat()
 
     def dump(name, x):
         tmp = out / (name + ".tmp")
         tmp.write_text(json.dumps(x, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
         tmp.replace(out / name)
 
+    closed: list = []
+
+    def finish(state, reason=""):
+        """不論成敗都留下狀態，網站才分得出「正常」「等資料」「異常」。"""
+        try:
+            last = json.loads((out / "latest.json").read_text(encoding="utf-8"))["live"]["days"][-1:]
+        except Exception:
+            last = []
+        dump("status.json", dict(at=now.isoformat(timespec="seconds"), state=state, reason=reason, ledger_day=last[0] if last else None, closed=closed))
+        if reason:
+            print(reason)
+        return 0 if state == "ok" else 1
+
+    if previous.get("broken") and a.action != "stop":
+        return finish("error", "停止紀錄無法讀取，維持停止，需人工確認")
+    # 紀錄損壞時仍要能停；重建成「從起算日就停止」最安全，恢復須人工處理。
+    control = apply_action(previous, a.action, today)
     if a.action == "stop":
-        dump("control.json", control)
+        dump("control.json", dict(events=control["events"]))
     if not all((out / name).is_file() for name in ("latest.json", "bars.json")):
-        print("缺少既有帳本或行情，停止更新")
-        return 1
+        return finish("error", "缺少既有帳本或行情，停止更新")
     old = json.loads((out / "latest.json").read_text(encoding="utf-8"))
     if not isinstance(old, dict) or old.get("schema") != SCHEMA:
-        print("帳本格式異常，停止更新")
-        return 1
+        return finish("error", "帳本格式異常，停止更新")
     b = read_bars(out / "bars.json")
     for line in refresh(b, now, a.minutes):
         print(line)
+    closed += b["closed"]
     # 收盤後應有的最後一天若兩個來源都沒回傳，也不能宣告對帳成功。
     through = now.date() if (now.hour, now.minute) >= (13, 30) else now.date() - timedelta(days=1)
     missing = _missing_days(b, through.isoformat())
     if missing:
-        print(f"{missing[0]} 行情缺漏，保留原帳本並停止更新")
-        return 1
+        # 帳本不動；缺口以前、已通過檢查的行情與重試次數先保存，下次才不用從頭再補。
+        hole = missing[0]
+        ledger = _checked_book(dict(b, days=[x for x in b["days"] if x[0] < hole], tmf={d: v for d, v in b["tmf"].items() if d < hole}), control, old)
+        if ledger["issues"]:
+            return finish("error", f"對帳異常，保留原帳本：{ledger['issues'][0]}")
+        dump("bars.json", dict(b, days=[x for x in b["days"] if x[0] < hole]))
+        if a.action == "resume":
+            dump("control.json", control)
+        wait = missing == [through.isoformat()]
+        return finish("waiting" if wait else "error", f"{hole} 行情{'尚未公布，等下次更新' if wait else '缺漏，保留原帳本並停止推進'}")
     res = build(b, control, now, old)
     if res["live"]["issues"] or res.get("issues"):
-        print("行情或對帳異常，保留原帳本並停止更新", res["live"]["issues"] or res["issues"])
-        return 1
+        return finish("error", f"行情或對帳異常，保留原帳本：{(res['live']['issues'] or res['issues'])[0]}")
     dump("bars.json", b)
     dump("latest.json", res)
     if a.action == "resume":
         dump("control.json", control)
+    finish("ok")
     print(f"行情 {res['count']}／{res['wanted']} 天，{res['first']}～{res['last']}；模擬帳戶 {len(res['live']['days'])} 天、成交 {len(res['live']['fills'])} 筆；對帳 {res['live']['issues'] or '無誤'}")
     return 0
 
