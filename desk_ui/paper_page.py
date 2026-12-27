@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import json
+import math
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
 
@@ -12,7 +13,7 @@ import streamlit as st
 from . import paper as P
 from .classic_page import CSS, NA, _colored, table
 
-REFRESH_REVISION = "11120-r174"
+REFRESH_REVISION = "11120-r175"
 TAIPEI = timezone(timedelta(hours=8))
 BASE = "https://raw.githubusercontent.com/moebius1106-a11y/stock-analyzer/paper-data/"
 ACTIONS = "https://github.com/moebius1106-a11y/stock-analyzer/actions/workflows/paper_sim.yml"
@@ -72,16 +73,34 @@ def health(d: dict | None, now: datetime) -> dict:
     due = [x for x in _calendar_days((now.date() - timedelta(days=1)).isoformat()) if x not in (s.get("closed") or [])]
     if due and (done is None or done < due[-1]):
         return dict(level="late", text=f"資料落後：應該更新到 {due[-1]}。{until}")
-    if not s.get("state"):
+    if s.get("state") not in ("ok", "waiting"):
         return dict(level="unknown", text=f"{NA}：讀不到排程狀態，無法確認最近一次更新與對帳是否成功。{until}")
     if s["state"] == "waiting":
         return dict(level="waiting", text=f"{s.get('reason') or '等待今天的正式行情'}。{until}")
+    if s.get("ledger_day") != done:
+        return dict(level="unknown", text=f"{NA}：排程對帳日期與帳本不一致。{until}")
     return dict(level="ok", text=f"最近一次排程正常，{'已對帳到 ' + done if done else '帳本尚未開始'}。")
 
 
 @st.cache_data(ttl=300, show_spinner=False)
 def load_control() -> list:
-    return [dict(date=e["date"], action=e["action"]) for e in _get("control.json")["events"]]
+    events = _get("control.json")["events"]
+    if not isinstance(events, list):
+        raise ValueError("停止紀錄格式異常")
+    clean = []
+    for e in events:
+        day = date.fromisoformat(e["date"]).isoformat()
+        if e["action"] not in ("stop", "resume") or (clean and day < clean[-1]["date"]):
+            raise ValueError("停止紀錄內容異常")
+        clean.append(dict(date=day, action=e["action"]))
+    return clean
+
+
+class _ControlUnavailable(Exception):
+    """無法核實停止狀態，暫停畫面的帳戶試算。"""
+
+
+_CONTROL_WARNING = f"{NA}：讀不到站長的停止紀錄，暫停顯示即時口數與委託，請稍後重新整理。"
 
 
 def current(d: dict, days: list, pressed: str | None = None) -> dict:
@@ -89,11 +108,18 @@ def current(d: dict, days: list, pressed: str | None = None) -> dict:
     from .paper_job import stop_days
     try:
         ev = load_control()
-    except Exception:
-        ev = []
+    except Exception as exc:
+        raise _ControlUnavailable from exc
     extra = load_today()
     use = [x[0] for x in days] + [x[0] for x in extra if x[0] > days[-1][0]]
-    return live_state(days, extra, d["live_start"], tuple(sorted(stop_days({"events": ev}, use))), pressed)
+    state = live_state(days, extra, d["live_start"], tuple(sorted(stop_days({"events": ev}, use))), pressed)
+    published = d.get("live")
+    if state and published and not pressed:
+        # 使用者自行按停的試算會刻意偏離帳本。其他情形須核實已公布期間的每筆成交。
+        issues = P.recover(published["fills"], state["fills"], published_days=published["days"], rerun_days=state["days"])
+        if issues:
+            return dict(state, issues=[*state["issues"], *issues])
+    return state
 
 
 def halt_index(dates: list[str], pressed: str | None) -> int | None:
@@ -165,13 +191,88 @@ def replay(days: list, n: int, custom: dict | None = None) -> dict:
     return dict(days=use[cut:], start=len(use) - n - cut, fills=sorted(fl, key=lambda x: x["i"]), risk=risk, issues=issues, stats={k: P.stats(a) for k, a in r["accounts"].items()}, mine=mine)
 
 
+def _number(value):
+    """保留零，排除布林、無限大與非數字。"""
+    if type(value) in (int, float) and abs(value) <= 2**53 - 1 and math.isfinite(value):
+        return value
+    return None
+
+
+def _mapping(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _period(row):
+    row = _mapping(row)
+    try:
+        start, end = (date.fromisoformat(row[key]) for key in ("start", "end"))
+        days = row["days"]
+        if type(days) is int and 0 < days <= (end - start).days + 1:
+            return dict(start=start.isoformat(), end=end.isoformat(), days=days)
+    except (KeyError, ValueError, TypeError):
+        pass
+    return {}
+
+
+def _validation_data(d, dark):
+    """只讀排程輸出。空格保留位置，缺一個策略或時段不影響其他格。"""
+    strategies = _mapping(d.get("strategies"))
+    stress = _mapping(d.get("stress"))
+    rows = []
+    for key, info in P.STRATEGIES.items():
+        base = _mapping(strategies.get(key)).get("stats")
+        tests = [_mapping(stress.get(s)).get(key) for s in ("cost_x2", "delay_1")]
+        cases = []
+        for raw in [base, *tests]:
+            stats = {f: _number(_mapping(raw).get(f)) for f in ("ret", "pnl", "mdd", "n", "win", "pf", "avg")}
+            if type(stats["n"]) is not int or stats["n"] < 0:
+                stats["n"] = None
+            if stats["mdd"] is not None and stats["mdd"] < 0:
+                stats["mdd"] = None
+            cases.append(stats)
+        rows.append(dict(name=info["name"], cases=cases))
+
+    walk = d.get("walk")
+    walk = walk if isinstance(walk, list) else []
+    periods = []
+    # 可用日期與回測交易日定位缺段，避免第 4 段被錯標為第 3 段。
+    dates = d.get("curve_days")
+    calendar = (isinstance(dates, list) and len(dates) >= 5 and all(isinstance(x, str) for x in dates)
+                and dates == sorted(set(dates)))
+    if not calendar:
+        # 沒有日期索引時，必須湊齊五個有序且不重疊的時段，才能依序定位。
+        spans = [_period(x) for x in walk] if len(walk) == 5 else []
+        if not all(spans) or not spans or any(a["end"] >= b["start"] for a, b in zip(spans, spans[1:])):
+            walk = []
+    for i in range(5):
+        row = _mapping(walk[i]) if i < len(walk) else {}
+        if calendar:
+            lo, hi = i * len(dates) // 5, (i + 1) * len(dates) // 5
+            matches = [_mapping(x) for x in walk if _mapping(x).get("start") == dates[lo]]
+            row = matches[0] if len(matches) == 1 else {}
+            if row.get("end") != dates[hi - 1] or row.get("days") != hi - lo:
+                row = {}
+        period = _period(row)
+        values = _mapping(row.get("ret")) if period else {}
+        periods.append(dict(**period, values=[_number(values.get(key)) for key in P.STRATEGIES]))
+    return dict(dark=bool(dark), rows=rows, periods=periods)
+
+
+def _paper_html(data, *, validation=False):
+    # 兩種介面共用色票，僅傳送當前頁的內容與腳本。
+    template = Path(__file__).with_name("paper_view.html").read_text(encoding="utf-8")
+    common, views = template.split("<!-- views -->")
+    replay_html, report_html = views.split("<!-- validation -->")
+    text = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
+    return common + (report_html if validation else replay_html).replace("__DATA__", text)
+
+
 def view_html(rp: dict, dark: bool, custom: dict | None = None) -> str:
     keys = [*P.STRATEGIES, *(["mine"] if custom else [])]
     info = {**P.STRATEGIES, "mine": dict(name="我的策略", tf=(custom or {}).get("tf", 30))}
     data = dict(days=rp["days"], start=rp["start"], dark=dark, cap=P.CAPITAL, st=[dict(n=info[k]["name"], tf=info[k]["tf"], c=COLORS[k]) for k in keys],
                 fills=[[x["i"], keys.index(x["k"]), x["side"], x["q"], x["px"], x["fee"], x["why"]] for x in rp["fills"]])
-    text = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
-    return (Path(__file__).parent / "paper_view.html").read_text(encoding="utf-8").replace("__DATA__", text)
+    return _paper_html(data)
 
 
 @st.cache_data(ttl=45, max_entries=8, show_spinner=False)
@@ -234,12 +335,16 @@ def _tab_replay(days, dark):
         s = rp["mine"]
         body.append(["我的策略", (s["ret"], "pct"), f'{s["pnl"]:+,.0f}', f'{s["mdd"]:.1f}%', s["n"], NA if s["win"] is None else f'{s["win"]:.0f}%' if s["n"] >= 10 else "筆數太少"])
     st.markdown("**策略比較**")
-    st.markdown(table(["策略", "報酬", "損益（元）", "最大回撤", "完成筆數", "勝率"], body), unsafe_allow_html=True)
+    st.markdown(_comparison(["策略", "報酬", "損益（元）", "最大回撤", "完成筆數", "勝率"], body), unsafe_allow_html=True)
 
 
 @st.fragment(run_every="60s")
 def _tab_live(d, days, pressed):
-    s = current(d, days, pressed)
+    try:
+        s = current(d, days, pressed)
+    except _ControlUnavailable:
+        st.warning(_CONTROL_WARNING)
+        return
     trust = health(d, datetime.now(TAIPEI))["level"] == "ok" and s.get("days", [])[-1:] == d["live"]["days"][-1:] and not s.get("issues")
     basis = "盤中暫估（Yahoo 延遲行情，收盤後以正式檔重算，成交可能不同）" if s.get("provisional") else "已用正式行情計算並對帳" if trust and not pressed else "正式行情試算，尚未確認對帳"
     if not s:
@@ -260,29 +365,90 @@ def _tab_live(d, days, pressed):
     st.markdown(table(["時間", "策略", "動作", "口數", "價格"], [[x["t"][5:], P.STRATEGIES[x["k"]]["name"], f'{x["why"]}（{"買" if x["side"] > 0 else "賣"}）', x["q"], f'{x["px"]:,}'] for x in s["fills"][-15:][::-1]] or [["還沒有成交", "", "", "", ""]]), unsafe_allow_html=True)
 
 
+def _validation(data):
+    complete = sum(all(s[k] is not None for k in ("ret", "pnl", "mdd", "n"))
+                   and (s["n"] == 0 or (s["win"] is not None and s["avg"] is not None))
+                   for row in data["rows"] for s in row["cases"])
+    cells = sum(v is not None for p in data["periods"] for v in p["values"])
+    if complete != 15 or cells != 25:
+        missing = []
+        if complete != 15:
+            missing.append(f"壓力測試 {complete}/15 組（含原始）")
+        if cells != 25:
+            missing.append(f"分段表現 {cells}/25 格")
+        st.warning(f"{NA}｜{'、'.join(missing)}。排程尚未發布完整數值或分段日期有缺漏，缺項不計為零。")
+    if cells or any(s[k] is not None for r in data["rows"] for s in r["cases"][1:] for k in ("ret", "pnl", "mdd")):
+        st.iframe(_paper_html(data, validation=True), height="content")
+
+
+def _comparison(headers, rows):
+    # 狹窄畫面改成策略名稱加欄名／數字，免去左右來回滑動對照。
+    name = f"paper-list-{len(headers)}"
+    html = table(headers, rows)
+    labels = "".join(f'.{name} td:nth-child({i})::before{{content:"{h}"}}'
+                     for i, h in enumerate(headers, 1) if i > 1)
+    style = """
+    .paper-list {container-type:inline-size}
+    @container (max-width:740px) {
+      .paper-list .cs-wrap table,.paper-list tbody,.paper-list tr{display:block}
+      .paper-list thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+      .paper-list tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr))}
+      .paper-list .cs-wrap td{white-space:normal;overflow-wrap:anywhere;text-align:left}
+      .paper-list td:first-child{grid-column:1/-1;background:var(--qt-subtle);font-weight:bold}
+      .paper-list td::before{display:block;color:var(--qt-ink-2);font-size:.8rem}
+    """
+    return f'<div class="paper-list {name}"><style>{style}{labels}}}</style>{html}</div>'
+
+
 def _tab_backtest(d, dark):
     if not d["strategies"]:
-        st.info(f"歷史行情還在補（{d['count']}／{d['wanted']} 天），補到足夠天數才計算回測。")
+        st.info(f"{NA}｜歷史行情還在補（{d['count']}／{d['wanted']} 天），尚不足以計算回測、壓力測試與分段表現。")
         return
     a, b, n = d["window"]
-    st.markdown(f"**{a}～{b}，{n} 個交易日**，扣手續費、期交稅與滑價。對照組是一直抱 {P.MAX_EACH} 口：{d['bench']['pnl']:+,.0f} 元。")
-    if d["count"] < d["wanted"]:
-        st.caption(f"歷史行情還在補：{d['count']}／{d['wanted']} 天，補齊後數字會變。")
+    st.markdown(f"**{a}～{b} · {n} 個交易日**　加權指數 5 分 K 模擬，已扣手續費、期交稅與滑價。")
+    coverage = "歷史行情還在補，補齊後數字會變" if d["count"] < d["wanted"] else "已收齊預計行情"
+    waiting = _mapping(d.get("history")).get("waiting", 0)
+    extra = f" · {waiting} 天因缺口未納入" if waiting else ""
+    st.caption(f"{coverage}（{d['count']}／{d['wanted']} 天）{extra}。非微台實際成交價，過去績效不代表未來。")
+    data = _validation_data(d, dark)
+    _validation(data)
+    bench = _number(_mapping(d.get("bench")).get("pnl"))
+    amount = f"{bench:+,.0f} 元" if bench is not None else NA
+    st.markdown(f"**原始績效**　對照組是一直抱 {P.MAX_EACH} 口，損益為 {amount}。")
     names = {k: s["name"] for k, s in P.STRATEGIES.items()}
-    st.markdown(table(["策略", "報酬", "損益（元）", "最大回撤", "完成筆數", "勝率", "賺賠比"], [[names[k], (s["stats"]["ret"], "pct"), f'{s["stats"]["pnl"]:+,.0f}', f'{s["stats"]["mdd"]:.1f}%', s["stats"]["n"],
-                NA if s["stats"]["win"] is None else f'{s["stats"]["win"]:.0f}%', NA if s["stats"]["pf"] is None else f'{s["stats"]["pf"]:.2f}'] for k, s in d["strategies"].items()]), unsafe_allow_html=True)
+    rows = []
+    for row in data["rows"]:
+        stats = row["cases"][0]
+        rows.append([row["name"], (stats["ret"], "pct"),
+                     NA if stats["pnl"] is None else f'{stats["pnl"]:+,.0f}',
+                     NA if stats["mdd"] is None else f'{stats["mdd"]:.1f}%', stats["n"],
+                     NA if stats["win"] is None else f'{stats["win"]:.0f}%',
+                     NA if stats["pf"] is None else f'{stats["pf"]:.2f}'])
+    st.markdown(_comparison(["策略", "報酬", "損益（元）", "最大回撤", "完成筆數", "勝率", "賺賠比"], rows), unsafe_allow_html=True)
     st.markdown("**分三段看：前面賺、最後一段賠，多半是規則剛好適合過去**")
-    head = [x["name"] for x in next(iter(d["strategies"].values()))["segments"]]
-    st.markdown(table(["策略", *head], [[names[k], *[(x["ret"], "pct") for x in s["segments"]]] for k, s in d["strategies"].items()]), unsafe_allow_html=True)
+    st.caption("三段沿用同一條資產曲線，按 60%、20%、20% 切分。五段按交易日平均分組，每段重新從空手開始。")
+    head = ["前 60%", "中間 20%", "最後 20%"]
+    rows = []
+    for key, name in names.items():
+        segments = _mapping(d["strategies"].get(key)).get("segments") or []
+        by_name = {x["name"]: _number(x.get("ret")) for x in segments if isinstance(x, dict) and x.get("name") in head}
+        rows.append([name, *[(by_name.get(h), "pct") for h in head]])
+    st.markdown(_comparison(["策略", *head], rows), unsafe_allow_html=True)
     import plotly.graph_objects as go
     ink, grid = ("#F0F3F6", "#2A3440") if dark else ("#14171A", "#E2E5E9")
     fig = go.Figure()
-    for k, s in d["strategies"].items():
-        fig.add_scatter(x=d["curve_days"], y=[(v / P.CAPITAL - 1) * 100 for v in s["curve"]], name=names[k], line=dict(color=COLORS[k], width=2))
+    for k, name in names.items():
+        curve = _mapping(d["strategies"].get(k)).get("curve")
+        if isinstance(curve, list) and curve and isinstance(d.get("curve_days"), list) and len(curve) == len(d["curve_days"]):
+            fig.add_scatter(x=d["curve_days"], y=[(v / P.CAPITAL - 1) * 100 if _number(v) is not None else None for v in curve],
+                            name=name, line=dict(color=COLORS[k], width=2))
+    if len(fig.data) < len(names):
+        st.caption(f"{NA}｜部分策略缺少完整的資產曲線。")
     fig.update_layout(height=320, margin=dict(l=8, r=8, t=10, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font=dict(color=ink), legend=dict(orientation="h", y=-.2, font=dict(color=ink)), hovermode="x unified")
     fig.update_yaxes(title="累計報酬 %", gridcolor=grid, automargin=True)
     fig.update_xaxes(gridcolor=grid, automargin=True)
-    st.plotly_chart(fig, width="stretch", theme=None, config={"displayModeBar": False}, key="paper_curve")
+    if fig.data:
+        st.plotly_chart(fig, width="stretch", theme=None, config={"displayModeBar": False}, key="paper_curve")
     st.caption(f"期間因合計口數或足額限制擋下 {d['blocked']} 張買單，觸發單日虧損停止 {d['risk']} 次。過去績效不代表未來。")
 
 
@@ -300,7 +466,11 @@ def pipeline(s: dict, d: dict, stopped: bool, state: str = "unknown") -> str:
 
 
 def _tab_ready(d, days, pressed, stopped):
-    s = current(d, days, pressed)
+    try:
+        s = current(d, days, pressed)
+    except _ControlUnavailable:
+        st.warning(_CONTROL_WARNING)
+        return
     st.markdown(pipeline(s, d, stopped, health(d, datetime.now(TAIPEI))["level"]), unsafe_allow_html=True)
     for x in [*(s.get("issues") or []), *d["live"]["issues"]]:
         st.error(f"對帳異常：{x}。新進場已停止採用，請站長檢查。")
@@ -391,7 +561,7 @@ def render(dark: bool | None = None) -> None:
         ev = load_control()
         remote = bool(ev) and ev[-1]["action"] == "stop"
     except Exception:
-        remote, known = bool(d and d["control"]["stopped"]), False
+        remote, known = False, False
     c1, c2 = st.columns([3, 1.2], vertical_alignment="center")
     local = c2.toggle("🛑 緊急停止", key="paper_halt", help="只影響你的畫面：從按下後的下一根 5 分 K 平倉並停用，之前的成交不變。要停掉每日排程，請到「規則與影片拆解」最下方。")
     if not local:
@@ -408,13 +578,14 @@ def render(dark: bool | None = None) -> None:
     if local:
         st.markdown(f'<div class="cs-card cs-stop" style="margin-bottom:1.25rem">🛑 <b>緊急停止中</b>　只影響你的畫面。{pressed[5:16].replace("T", " ")} 按下，從下一根 5 分 K 起平倉、不送新單；之前的成交不變。</div>', unsafe_allow_html=True)
     if not known:
-        st.warning(f"{NA}：讀不到站長的停止紀錄，下面的口數與停止狀態可能不是最新。")
+        st.warning(_CONTROL_WARNING)
     hs = health(d, datetime.now(TAIPEI))
-    {"error": st.error, "late": st.warning, "unknown": st.warning, "waiting": st.info}.get(hs["level"], st.caption)(hs["text"])
+    if known or hs["level"] != "ok":
+        {"error": st.error, "late": st.warning, "unknown": st.warning, "waiting": st.info}.get(hs["level"], st.caption)(hs["text"])
     tab = st.segmented_control("微台模擬分頁", TABS, default=TABS[0], key="paper_tab", label_visibility="collapsed") or TABS[0]
     if tab == TABS[5]:
         _tab_rules(d)
-    elif not days:
+    elif not days or (not known and tab in (TABS[1], TABS[3])):
         return
     elif tab == TABS[0]:
         _tab_replay(days, dark)
