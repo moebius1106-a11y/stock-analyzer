@@ -140,7 +140,7 @@ def test_holdings_shortcut(monkeypatch):
 
 def test_visitors_are_told():
     u = news.UPDATES[0]
-    assert u["ver"] == "R17.0" == news.NEWS_ID and u["mode"] == "paper_futures" and u["kind"] == "新功能"
+    assert u["ver"] == "R17.4" == news.NEWS_ID and u["mode"] == "ai_team" and u["kind"] == "新功能"
     steps = muse.TOURS["news"][2]
     assert [s[0] for s in steps[:2]] == ["chips", "chips"] and [s[2][0] for s in steps] == list("①②③④⑤⑥⑦")
 

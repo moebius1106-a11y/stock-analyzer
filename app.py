@@ -40,10 +40,10 @@ def _align_release():
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
                      "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel",
                      "desk_ui.classic", "desk_ui.classic_job", "desk_ui.classic_guide", "desk_ui.classic_page",
-                     "desk_ui.warroom_ai", "desk_ui.paper", "desk_ui.paper_job", "desk_ui.paper_page", "desk_ui.chips_plus",
+                     "desk_ui.warroom_ai", "desk_ui.paper", "desk_ui.paper_job", "desk_ui.paper_page", "desk_ui.chips_plus", "desk_ui.team", "desk_ui.team_page",
                      "desk_ui.chips", "desk_ui.chips_job", "desk_ui.chips_page", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r172":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r174":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -4914,6 +4914,8 @@ if st.session_state.pop("_mqd_news_save", False):
     _store_cmd["seen_news"] = _news.NEWS_ID
 _mqd_stored = _muse.store(**_store_cmd)
 _mylist.restore_from_browser(_mqd_stored)
+from desk_ui import team_page as _team_page
+_team_page.restore(_mqd_stored)
 # R12.5：最上層的美股即時時段（23 小時交易），全站每頁都有；純時間推算，不連網
 @st.fragment(run_every=20)
 def _us_session_bar():
@@ -5007,6 +5009,7 @@ _NAV_GROUPS = {
         ("⚡ 101檔DCF", "quant_suite"),
         ("🔎 全市場選股", "twse_screener"),
         ("🏛️ 跨市研究台", "research_desk"),
+        ("🧑‍🔬 AI選股團隊", "ai_team"),
         ("🧠 AI研究總部", "ai_agents"),
         ("💎 體質雷達", "market"),
         ("🧪 經典策略", "classic_strategies"),
@@ -6421,6 +6424,15 @@ with _primary_workspace:
     elif st.session_state.main_mode == "chips":
         from desk_ui.chips_page import render as _render_chips
         _render_chips()
+
+    # ================= 模式 23：🧑‍🔬 R17.4 AI 選股團隊（白話選股、分工研究、多空辯論；不給買賣建議） =================
+    elif st.session_state.main_mode == "ai_team":
+        def _team_to_diag(code: str) -> None:
+            from desk_ui import policy as _pol
+            _sym = next((s for c, s, *_ in _pol.WATCHLIST if c == code), f"{code}.TW")
+            st.session_state.update(tw_ticker_field=_sym, selected_tw_ticker=_sym, analysis_cache_tw=None, auto_run_tw=True, main_mode="tw_stock")
+
+        _team_page.render(key_fn=get_gemini_api_key, news_fn=lambda q: fetch_categorized_news(q, max_items=5), on_diag=_team_to_diag)
 
     # ================= 模式 22：🤖 R17.0 微台自動交易模擬（只模擬、沒有券商連線） =================
     elif st.session_state.main_mode == "paper_futures":

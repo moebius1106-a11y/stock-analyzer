@@ -1,6 +1,6 @@
 # 股期決策站：協作與同步規則
 
-目前版本：V11.12.0 R17.2
+目前版本：V11.12.0 R17.4
 （這一行由 `tools/sync.py bump` 自動更新，不要手改）
 
 這份檔案給所有協作的 AI 工具閱讀：Muse、Antigravity、Codex、Claude。Muse 與 Codex 會自動讀取它；其他工具請在開始前主動讀完。
@@ -76,6 +76,7 @@ Windows 上若 `check` 回報大量檔案檢查碼不符，代表是較早取得
 | `desk_ui/chips.py`、`chips_plus.py`、`chips_page.py` | 籌碼財報的計算與畫面 |
 | `desk_ui/chips_job.py`、`classic_job.py` | GitHub Actions 每晚執行，寫到 `chip-data`、`strategy-data` 分支 |
 | `desk_ui/paper.py`、`paper_job.py`、`paper_page.py`、`paper_view.html` | 微台模擬：引擎與風控、每日排程（寫到 `paper-data`）、頁面、可播放圖表。`LIVE_ENABLED` 固定為 False，不得加入券商連線 |
+| `desk_ui/team.py`、`team_page.py` | AI 選股團隊：白話條件解析、分析師、多空辯論、研究順序、追蹤。規則核心不連網、不呼叫模型；看不懂的字要列出來，不可猜 |
 | `desk_ui/policy.py` | 股票清單與標的規則的唯一來源 |
 | `desk_ui/news.py`、`muse.py`、`guide.py` | 進站更新提醒、導覽、新手說明 |
 

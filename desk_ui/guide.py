@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from html import escape
 
-REFRESH_REVISION = "11120-r172"
+REFRESH_REVISION = "11120-r174"
 
 # 每一步：標題、何時看、新手看什麼、怎麼讀、老手加看、在哪裡、前往的頁面
 STEPS = [
@@ -77,6 +77,7 @@ MODE_STEP = {
     "classic_strategies": (4, "先看哪些策略通過驗證，再看今日模擬計畫；未通過的只當參考。"),
     "paper_futures": (4, "先看重播，再看回測最後 20% 有沒有賺錢；沒過關的策略只當教材。"),
     "research_desk": (4, "先看跨市結論，再看支撐這個結論的資料。"),
+    "ai_team": (4, "先確認條件有沒有被看懂，再看研究順序；進出場仍看個股頁的主結論與防守價。"),
     "ai_agents": (4, "先看結論，再逐項核對資料來源與時間。"),
     "market": (4, "先看體質分數，再看拖累分數的項目。"),
     "tradermonty_suite": (5, "先設定防守價，再依單筆風險算出部位。"),

@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from statistics import median
 
-REFRESH_REVISION = "11120-r172"
+REFRESH_REVISION = "11120-r174"
 DAILY = ("f", "t", "s", "fr", "mg", "ms", "dt", "sl")
 FIN = ("q", "rev", "gross", "op", "pretax", "nonop", "net", "eps", "equity", "debt")
 RULES = dict(foreign=1.0, trust=.5, ratio=.3, margin_up=10.0, margin_dn=-5.0, big=.2, day=40.0, rev=10.0, margin_pp=1.0, nonop=50.0,
@@ -219,6 +219,31 @@ def facts(st, price=None, today: date | None = None) -> dict:
     for n in (20, 60):
         x[f"ma{n}"] = sum(c[-n:]) / n if len(c) >= n else None
     return x
+
+
+def growth_years(stock: dict) -> int | None:
+    """近四季淨利合計，連續幾年比前一年高（最多 4 年）。資料不夠回 None；最近一年沒賺錢算 0。"""
+    q = quarters(stock)
+    net = []
+    for back in range(5):
+        four = q[len(q) - 4 * (back + 1):len(q) - 4 * back] if len(q) >= 4 * (back + 1) else []
+        if len(four) < 4 or not _consecutive(four) or any(x["net"] is None for x in four):
+            break
+        net.append(sum(x["net"] for x in four))
+    if len(net) < 2:
+        return None
+    n = 0
+    for a, b in zip(net, net[1:]):
+        if a <= 0 or a <= b:
+            break
+        n += 1
+    return n
+
+
+def extra_fields(stock: dict, x: dict) -> dict:
+    """每晚整理清單時多存的欄位，給白話選股用。"""
+    q = x.get("q") or {}
+    return dict(grow=growth_years(stock), gm=q.get("gm"), om=q.get("om"), debt=q.get("debt_pct"), rev_run=x.get("rev_run") if x.get("rev") else None)
 
 
 def lots(v, sign=True):

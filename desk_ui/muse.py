@@ -4,7 +4,7 @@
   深空底、玻璃卡片、流光邊框、青紫互動色。預設主題仍為亮白（使用者決定）。
 - 粒子流場：四檔（關／低／中／高），預設低。particles() 可接受上漲比例與燈號，本版尚未接行情：紅綠各半、固定流速，僅為背景氛圍。
 - 導覽三路徑（新手 6 步／進階 4 步／老手 3 步）、白話名詞字典 12 詞、每頁三段提示列。
-- 瀏覽器保存：localStorage 前綴 mqd_（mqd_fx 粒子、mqd_guideDone 導覽、mqd_seenNews 看過的更新、mqd_watch 我的清單）。
+- 瀏覽器保存：localStorage 前綴 mqd_（mqd_fx 粒子、mqd_guideDone 導覽、mqd_seenNews 看過的更新、mqd_watch 我的清單、mqd_team 選股技能與追蹤）。
 
 紅漲綠跌；只用 transform／opacity／filter 做動畫；prefers-reduced-motion 時動畫近乎停用、粒子預設低。
 """
@@ -14,7 +14,7 @@ from html import escape
 
 import streamlit as st
 
-REFRESH_REVISION = "11120-r172"
+REFRESH_REVISION = "11120-r174"
 THEME = "深空曜石・Muse 玻璃流光"
 FX_LEVELS = ["關閉", "低", "中", "高"]
 
@@ -168,13 +168,14 @@ export default function({data, setStateValue}){
   const W = window;
   if (data && data.watch) { try { localStorage.setItem('mqd_watch', data.watch); } catch (e) {} }
   if (data && data.clear_watch) { try { localStorage.removeItem('mqd_watch'); } catch (e) {} }
+  if (data && data.team) { try { localStorage.setItem('mqd_team', data.team); } catch (e) {} }
   if (data && data.guide_done) { try { localStorage.setItem('mqd_guideDone', 'true'); } catch (e) {} }
   if (data && data.seen_news) { try { localStorage.setItem('mqd_seenNews', data.seen_news); } catch (e) {} }
   if (!W.__mqdStoreReported) {
     W.__mqdStoreReported = true;
-    let watch = null, done = false, news = null;
-    try { watch = localStorage.getItem('mqd_watch'); done = localStorage.getItem('mqd_guideDone') === 'true'; news = localStorage.getItem('mqd_seenNews'); } catch (e) {}
-    setStateValue('stored', {watch: watch, guide_done: done, seen_news: news});
+    let watch = null, done = false, news = null, team = null;
+    try { watch = localStorage.getItem('mqd_watch'); done = localStorage.getItem('mqd_guideDone') === 'true'; news = localStorage.getItem('mqd_seenNews'); team = localStorage.getItem('mqd_team'); } catch (e) {}
+    setStateValue('stored', {watch: watch, guide_done: done, seen_news: news, team: team});
   }
 }
 """
@@ -209,8 +210,8 @@ def particles(level, *, muse, up_ratio=None, light=""):
     return getattr(res, "fx", None)
 
 
-def store(*, watch_json=None, clear_watch=False, guide_done=False, seen_news=None):
-    res = _store(data=dict(watch=watch_json, clear_watch=clear_watch, guide_done=guide_done, seen_news=seen_news), key="mqd_store_c",
+def store(*, watch_json=None, clear_watch=False, guide_done=False, seen_news=None, team_json=None):
+    res = _store(data=dict(watch=watch_json, clear_watch=clear_watch, guide_done=guide_done, seen_news=seen_news, team=team_json), key="mqd_store_c",
                  height=0, on_stored_change=lambda: None)
     return getattr(res, "stored", None)
 
@@ -263,6 +264,7 @@ HINTS3 = {
     "quant_suite": ("101 檔估值與量化篩選", "先看 DCF 總表的低估與待核對，再看 VCP、CANSLIM", "回撤熔斷與部位試算"),
     "twse_screener": ("28 種選股法掃全市場，或用估值與外資連買篩選", "先看方法績效，再選條件看候選", "把候選帶到台股診斷看主結論與防守價"),
     "research_desk": ("跨市場研究：先看天氣、再看潮水、最後看船", "先看總經與資金流，再看個股", "相對大盤報酬與估值"),
+    "ai_team": ("用一句話選股，再由五位分析師分工、多空互相質疑", "先看它把你的話理解成哪些條件，再看風險管理員排的研究順序", "差一項的名單、反方質疑裡要再查的事，以及追蹤後贏不贏 0050"),
     "ai_agents": ("AI 研究員的判讀摘要（須核對資料時間）", "先看結論與依據，再看反方審查", "回測與日誌復盤"),
     "market": ("體質雷達：獲利、成長、財務、估值、籌碼", "先看哪個角最弱", "與同族群比較"),
     "tradermonty_suite": ("下單前最後一道門，過不了就不下", "先逐項勾紀律閘門，全過才考慮", "移動保護線與回撤熔斷"),

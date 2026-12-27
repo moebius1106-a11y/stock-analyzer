@@ -16,7 +16,7 @@ from pathlib import Path
 from desk_ui import chips, chips_plus, policy
 from desk_ui.classic_job import SKIP, _num
 
-REFRESH_REVISION = "11120-r172"
+REFRESH_REVISION = "11120-r174"
 TAIPEI = timezone(timedelta(hours=8))
 KEEP_DAYS, PE_MONTHS, KEEP_WEEKS = 120, 36, 104
 FUND_CALLS = 270                  # FinMind 免費額度每小時 300 次，留餘裕
@@ -564,6 +564,7 @@ def build_index(stocks, meta, frames, today: date, now: datetime, bad, alerts=No
         rows[c] = dict(name=name, group=group, etf=etf, day=x["day"], f5=x["f5"], t5=x["t5"], f5v=x["f5_vol"], t5v=x["t5_vol"], fr=x["fr"], fr20=x["fr20"], mg20=x["mg20"], day5=x["day5"],
                        rev3=x["rev3"], yoy=(x["rev"] or {}).get("yoy"), roe=q.get("roe"), eps=q.get("ttm_eps"), pe=v.get("pe"), pe_rank=v.get("pe_rank"), pb=v.get("pb"), dy=v.get("dy"),
                        f_turn=x["f_turn"], div_years=x["div_years"], payout=x["payout"], fill=x["fill"].get("rate") if x["fill"].get("n", 0) >= 3 else None, turn60=x["turn60"],
+                       **chips.extra_fields(st, x),
                        **price_facts(frames.get(c)))
     for c, r in rows.items():
         r["peer_pe"] = chips.peer_pe(rows, c, r["group"])
