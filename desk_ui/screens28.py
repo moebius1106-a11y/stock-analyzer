@@ -19,7 +19,7 @@ import streamlit as st
 
 from desk_ui import policy
 
-REFRESH_REVISION = "11120-r172"
+REFRESH_REVISION = "11120-r173"
 BASE = "https://xang1234.github.io/stock-screener/static-data/"
 SOURCE = "https://github.com/xang1234/stock-screener"
 MAX_BYTES = 30_000_000

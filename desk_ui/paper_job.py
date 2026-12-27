@@ -14,7 +14,7 @@ from pathlib import Path
 from desk_ui import paper as P
 from desk_ui.classic_job import apply_action, read_control
 
-REFRESH_REVISION = "11120-r172"
+REFRESH_REVISION = "11120-r173"
 SCHEMA = 1
 TAIPEI = timezone(timedelta(hours=8))
 FIRST = "2024-07-29"            # 微型臺指上市日

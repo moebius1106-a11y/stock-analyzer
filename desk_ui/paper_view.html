@@ -1,4 +1,5 @@
 <!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>微台模擬｜回測與重播</title>
 <style>
 :root{--bg:#F7F7F5;--sf:#fff;--sub:#F1F2EE;--ink:#14171A;--ink2:#525A65;--line:#E2E5E9;--up:#C4243D;--dn:#0C7A59;--ac:#0F5C6E;--acs:#E5F1F4;--warn:#A15C07;--on:#fff}
 .dark{--bg:#0E1217;--sf:#151B23;--sub:#1B232D;--ink:#F0F3F6;--ink2:#A9B4C2;--line:#2A3440;--up:#FF6B7F;--dn:#2FC79A;--ac:#4FB3CC;--acs:#17313A;--warn:#E9B45C;--on:#0E1217}
@@ -23,12 +24,38 @@ canvas{width:100%;height:210px;display:block;margin-top:4px}
 .box{background:var(--sf);border:1px solid var(--line);border-radius:10px;padding:10px;min-width:0}.scr{overflow:auto;max-height:290px}
 table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}th{color:var(--ink2);font-weight:600;position:sticky;top:0;background:var(--sf)}
 th,td{padding:6px 8px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}th:first-child,td:first-child{text-align:left}td i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
-</style><body>
+body{display:flow-root;padding-inline:env(safe-area-inset-left) env(safe-area-inset-right);overflow-wrap:anywhere}
+button,input[type=range],label{min-height:44px}
+.seg{flex-wrap:wrap;max-width:100%}
+.seg button:focus-visible{outline:3px double currentColor;outline-offset:-4px}
+.top{flex-wrap:wrap}
+.scr:focus-visible{outline:2px solid var(--ac)}
+</style>
+<script>
+// 高度應跟隨內容收合。整份文件的 scrollHeight 至少等於舊視窗高度。
+// 首次載入時父頁可能仍在掛載，補送一次尺寸。只傳尺寸，不讀取父頁。
+addEventListener('load', () => {
+  if (parent === window) return;
+  // WebKit 的內層捲軸會改變換行寬度，避免兩種高度交替。
+  document.documentElement.style.overflowY = 'hidden';
+  function fit() {
+    const height = Math.ceil(document.body.getBoundingClientRect().height);
+    if (height > 0 && Math.abs(innerHeight - height) > 1) {
+      parent.postMessage({type:'streamlit:iframe:setSize', width:innerWidth, height}, '*');
+    }
+  }
+  const measure = ()=>requestAnimationFrame(fit);
+  new ResizeObserver(measure).observe(document.body);
+  addEventListener('resize', measure);
+  setTimeout(fit, 300);
+}, {once:true});
+</script>
+<!-- views --><body>
 <div class="bar"><button id="play">▶ 播放</button><button id="zero">從頭</button><span class="seg" id="spd" role="group" aria-label="速度"></span><span class="seg" id="tf" role="group" aria-label="K 線週期"></span><span class="now" id="now" aria-live="off"></span></div>
 <div class="bar"><input id="pos" type="range" aria-label="時間軸"><span id="emas" class="bar" style="margin:0"></span></div>
 <div class="grid" id="grid"></div>
-<div class="two"><div class="box"><b>每日盈虧</b> <span class="sub">元，含未平倉</span><div class="scr"><table id="daily"></table></div></div>
-<div class="box"><b>最近成交</b> <span class="sub">模擬，非真實委託</span><div class="scr"><table id="log"></table></div></div></div>
+<div class="two"><div class="box"><b>每日盈虧</b> <span class="sub">元，含未平倉</span><div class="sub" hidden>左右滑動查看更多</div><div class="scr" tabindex="0" role="region" aria-label="每日盈虧"><table id="daily"></table></div></div>
+<div class="box"><b>最近成交</b> <span class="sub">模擬，非真實委託</span><div class="sub" hidden>左右滑動查看更多</div><div class="scr" tabindex="0" role="region" aria-label="最近成交"><table id="log"></table></div></div></div>
 <script>
 const D=__DATA__;const $=s=>document.querySelector(s);if(D.dark)document.body.classList.add('dark');
 const css=n=>getComputedStyle(document.body).getPropertyValue(n).trim(),B=54,N=D.days.length*B,S=D.start*B;
@@ -53,7 +80,7 @@ E.forEach((_,m)=>{if(!show[m])return;g.strokeStyle=EC[m];g.lineWidth=1.4;g.begin
 if(s.ps[t]){const a=s.av[t],y=Math.max(10,Math.min(T-4,Y(a)));g.setLineDash([4,3]);g.strokeStyle=css('--ac');g.lineWidth=1;g.beginPath();g.moveTo(0,y);g.lineTo(R,y);g.stroke();g.setLineDash([]);g.fillStyle=css('--ac');g.fillRect(R,y-8,50,16);g.fillStyle=css('--on');g.textAlign='left';g.fillText('均'+Math.round(a),R+3,y+4)}
 g.textAlign='center';g.font='700 11px system-ui';const used={};s.f.forEach(f=>{if(f[0]>t||f[0]<q[b][0])return;const i=q.findIndex(x=>x[1]>=f[0]);if(i<b||i>e)return;const c=cs[i-b];if(!c)return;const buy=f[2]>0,key=i+(buy?'b':'s'),k=used[key]=(used[key]||0)+1,y=Math.max(9,Math.min(T-2,buy?Y(c[2])+12*k+1:Y(c[1])-12*k+8));g.fillStyle=buy?U:css('--ink');g.fillText((buy?'▲':'▼')+({'碰到停損':'停','單日虧損上限':'限','緊急停止':'急'}[f[6]]||f[6].slice(0,1)),X(i),y)});}
 const cards=D.st.map((s,k)=>{const d=document.createElement('section');d.className='card';d.style.setProperty('--c',s.c);d.innerHTML=`<div class="top"><div><b>${s.n}</b><span class="tag"></span><div class="sub"></div></div><div class="r"></div></div><canvas role="img"></canvas>`;$('#grid').append(d);return d});
-function paint(){const d0=Math.max(S,(t/B|0)*B);$('#now').textContent=`${md(t)} ${tm(t)}　指數 ${f0(px[t])}`;$('#pos').value=t;
+function paint(){const d0=Math.max(S,(t/B|0)*B);$('#now').textContent=`${md(t)} ${tm(t)}　指數 ${f0(px[t])}`;$('#pos').value=t;$('#pos').setAttribute('aria-valuetext',$('#now').textContent);
 D.st.forEach((s,k)=>{const c=cards[k],e=s.eq[t],p=s.ps[t],base=d0>S?s.eq[d0-1]:0,day=e-base;c.querySelector('.tag').textContent=p?`多 ${p} 口`:'空手';c.querySelector('.tag').classList.toggle('on',!!p);
 const un=p?(px[t]-s.av[t])*p*10:0,n=s.f.filter(f=>f[0]<=t).length;c.querySelector('.r').innerHTML=`<big class="${cl(e)}">${(e/D.cap*100>0?'+':'')+(e/D.cap*100).toFixed(2)}%</big><small class="${cl(e)}">${sg(e)} 元</small>`;
 c.querySelector('.sub').innerHTML=`${s.tf} 分・做多・成交 ${n}<br>今日 <span class="${cl(day)}">${sg(day)}</span>　未平倉 ${p?`<span class="${cl(un)}">${sg(un)}</span>`:'—'}`;const cv=c.querySelector('canvas');cv.setAttribute('aria-label',`${s.n} K 線，${p?`持有 ${p} 口`:'空手'}，累計 ${sg(e)} 元`);draw(s,cv)});
@@ -65,4 +92,245 @@ E.forEach((n,m)=>{const l=document.createElement('label');l.innerHTML=`<input ty
 const P=$('#pos');P.min=S;P.max=N-1;P.oninput=()=>{t=+P.value;stop();paint()};let id=0;const btn=$('#play');function stop(){run=0;clearInterval(id);btn.textContent='▶ 播放'}
 btn.onclick=()=>{if(run)return stop();if(t>=N-1)t=S;run=1;btn.textContent='⏸ 暫停';id=setInterval(()=>{t=Math.min(N-1,t+spd);paint();if(t>=N-1)stop()},120)};$('#zero').onclick=()=>{t=S;stop();paint()};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});let rz=0;addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(paint,80)});paint();
+const overflow = new ResizeObserver(entries => requestAnimationFrame(() => {
+  for (const {target} of entries) {
+    const box = target.closest('.scr');
+    box.previousElementSibling.hidden = box.scrollWidth <= box.clientWidth;
+  }
+}));
+document.querySelectorAll('.scr, .scr table').forEach(el => overflow.observe(el));
 </script></body></html>
+<!-- validation -->
+<body>
+<style>
+body{--up:#b62038;--dn:#086847;background:transparent;font-variant-numeric:tabular-nums}
+body.dark{--up:#ff8293;--dn:#55dcaf;color-scheme:dark}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+section{min-width:0;background:var(--sf);border:1px solid var(--line);border-radius:14px;padding:18px}
+h1{font-size:19px;line-height:1.4;display:flex;gap:10px;align-items:center;margin:0}
+h1 svg{width:24px;height:24px;color:var(--ac)}
+p{color:var(--ink2);margin:7px 0 12px}
+h2{margin:12px 0 4px;font-size:15px}
+.switch{display:flex;background:var(--sub);padding:4px;border-radius:11px;gap:3px}
+.switch button{flex:1;border:0;background:transparent;padding:4px;transition:background-color .14s}
+.switch [aria-pressed=true]{background:var(--ac);color:var(--on)}
+#panels{display:none;margin-bottom:10px}
+button:focus-visible,summary:focus-visible,select:focus-visible,.scroll:focus-visible{outline:3px solid var(--ac);outline-offset:1px}
+.guide{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:13px;color:var(--ink2);margin:10px 0}
+.row{display:grid;width:100%;align-items:center;gap:8px;grid-template-columns:4.5em minmax(36px,1fr) 7em;
+  padding:4px 6px;border-color:transparent;text-align:left;font-size:14px}
+.row[aria-pressed=true]{background:var(--acs);color:var(--ink);border-color:var(--ac)}
+.row b{text-align:right}
+.row small{font-size:13px;grid-column:1/-1;font-weight:500;color:var(--ac);padding-bottom:3px}
+.track{display:block;height:10px;border-radius:3px;background:var(--sub);position:relative}
+.track:after{content:"";position:absolute;left:50%;top:-4px;height:18px;border-left:1px solid var(--ink2)}
+.track i{position:absolute;top:0;bottom:0;background:currentColor;border-radius:2px}
+.up{color:var(--up)} .dn{color:var(--dn)} .missing{color:var(--ink2)}
+.group{border-top:1px solid var(--line);padding-bottom:6px}
+summary{cursor:pointer;color:var(--ac);font-weight:700;line-height:1.6;padding:12px 0}
+.scroll{overflow:auto;border-radius:8px;border:1px solid var(--line);max-height:410px}
+.scroll th:first-child,.scroll td:first-child{position:sticky;left:0;background:var(--sf)}
+.scroll thead th{z-index:1}.scroll thead th:first-child{z-index:2}
+#heat{border-collapse:separate;border-spacing:4px;table-layout:fixed}
+#heat th,#heat td{position:static;white-space:normal;padding:0;text-align:center;border:none;font-size:13px}
+#heat th:first-child{width:21%;text-align:left}
+#heat button{padding:3px 1px;width:100%;min-height:52px;font-size:13px;font-weight:650;border:2px solid transparent;
+  background:var(--sub);background:color-mix(in srgb, currentColor var(--mix),var(--sf))}
+#heat button[aria-pressed=true]{color:var(--ink);border-color:var(--ac);background:var(--acs)}
+@media(hover:hover){.row:hover,#heat button:hover{border-color:var(--ac)}}
+.pick{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:20px 0 12px;border-top:1px solid var(--line);padding-top:16px}
+.pick label{font-size:15px;color:var(--ink);font-weight:600}
+select{font:inherit;font-size:16px;min-height:44px;max-width:100%;flex:1;background:var(--sf);color:var(--ink);border:1px solid var(--line);padding:6px;border-radius:8px}
+#periodInfo{background:var(--acs);padding:12px 14px;border-radius:9px;margin:12px 0}
+#periodInfo b{font-size:22px;line-height:1.4}
+#periodInfo div{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;font-weight:650;gap:5px}
+#periodInfo span{color:var(--ink2);font-size:13px}
+#periodRows .row{grid-template-columns:3em minmax(36px,1fr) 6em;min-height:52px}
+#periodRows .track{height:15px}#periodRows .track:after{height:23px}
+.hint{font-size:13px;color:var(--ink2);margin:6px 0}
+#stress[data-metric=mdd] .up{color:var(--warn)}
+@media(max-width:1020px){
+  #panels{display:flex}
+  main{display:block}section{padding:14px}
+  main[data-show=stress] #walk,main[data-show=walk] #stress{display:none}
+}
+@media(max-width:505px){
+  section{padding:12px}
+  #heat,.heat-guide{display:none}
+  .pick{border-top:0;padding-top:0;margin:8px 0}
+  .row{font-size:13px;padding:4px;gap:5px}
+}
+@media(max-width:276px){
+  .row,#periodRows .row{grid-template-columns:1fr 1.6fr}
+  .track{grid-row:2;grid-column:1/-1;margin:4px}
+  .switch{flex-wrap:wrap}.switch button{flex-basis:5em}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media(forced-colors:active){.track i{background:ButtonText}button[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-4px}}
+</style>
+<nav id="panels" class="switch" aria-label="回測比較">
+  <button aria-controls="stress" aria-pressed="true">壓力測試</button>
+  <button aria-controls="walk" aria-pressed="false">分段表現</button>
+</nav>
+<main data-show="stress">
+<section id="stress" aria-labelledby="s-title">
+  <h1 id="s-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+    <path d="M12 2v20M12 6h9M4 12h8M12 18h6" stroke-linecap="round"/></svg>壓力測試</h1>
+  <p>同一段行情，把手續費、稅與滑價加倍，或讓策略委託晚一根 5 分 K 成交。停損與緊停照常執行。</p>
+  <div id="metrics" role="group" class="switch" aria-label="比較指標">
+    <button value="ret" aria-pressed="true">報酬</button>
+    <button value="pnl" aria-pressed="false">損益</button>
+    <button value="mdd" aria-pressed="false">最大回撤</button>
+  </div>
+  <div class="guide"><span id="scale"></span><span>點選看差額與完成筆數</span></div>
+  <div id="groups"></div>
+  <details id="numbers">
+    <summary>完整數值表</summary>
+    <p class="hint" hidden>左右滑動查看更多</p>
+    <div class="scroll" tabindex="0" role="region" aria-label="完整壓力測試數值">
+      <table><thead><tr><th>策略</th><th>情境</th><th>報酬 (%)</th><th>損益 (元)</th><th>最大回撤 (%)</th><th>完成筆數</th><th>勝率 (%)</th><th>賺賠比</th><th>平均損益 (元)</th></tr></thead><tbody></tbody></table>
+    </div>
+    <p class="hint">「—」代表無成交或比率無法計算。最大回撤是從高點跌落的幅度，越大表示損失越深。</p>
+  </details>
+</section>
+<section id="walk" aria-labelledby="w-title">
+  <h1 id="w-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+    <path d="M3 6h18M3 12h18M3 18h18" stroke-width="4" stroke-dasharray="4 3"/></svg>分段表現</h1>
+  <p>按交易日等分五段，每段重新從空手開始。逐段看報酬是否穩定，五段報酬不能直接相加。</p>
+  <div class="guide"><span><b class="up">＋獲利</b>　<b class="dn">−虧損</b>　單位 %</span><span class="heat-guide">顏色越深，幅度越大</span></div>
+  <table id="heat" aria-label="五策略各段報酬百分比"></table>
+  <div class="pick"><label for="strategy">逐段比較</label><select id="strategy"></select></div>
+  <div id="periodInfo" role="status" aria-atomic="true"></div>
+  <div class="guide"><span>← 虧損</span><span>中線為 0%</span><span>獲利 →</span></div>
+  <div id="periodRows"></div>
+  <p class="hint">點選各段查看起迄日期和交易日數。可切換策略，對照同一時段。</p>
+</section>
+</main>
+<script>
+const D=__DATA__;
+const $ = selector => document.querySelector(selector);
+document.body.classList.toggle('dark', D.dark);
+const missing = '★待核對';
+const names = ['原始','成本加倍','延後一根'];
+const valid = Number.isFinite;
+const tone = v => !valid(v) ? 'missing' : v > 0 ? 'up' : v < 0 ? 'dn' : '';
+function fmt(v, digits=3, sign=true) {
+  if (!valid(v)) return missing;
+  return v.toLocaleString('en-US', {minimumFractionDigits:digits, maximumFractionDigits:digits,
+    signDisplay:sign ? 'exceptZero' : 'never'});
+}
+function value(v, key) {
+  if (!valid(v)) return missing;
+  return key === 'pnl' ? fmt(v,0)+' 元' : fmt(v,3,key!=='mdd')+'%';
+}
+function track(v, max) {
+  if (!valid(v)) return '<span></span>';
+  const w = max ? 50*Math.abs(v)/max : 0;
+  return `<span class="track ${tone(v)}" aria-hidden="true"><i style="left:${v<0?50-w:50}%;width:${w}%"></i></span>`;
+}
+function extent(values) {
+  return Math.max(0,...values.filter(valid).map(Math.abs));
+}
+function pressed(container, active) {
+  container.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b===active)));
+}
+$('#panels').onclick = e => {
+  if(!e.target.matches('button')) return;
+  pressed(e.currentTarget, e.target);
+  $('main').dataset.show = e.target.getAttribute('aria-controls');
+};
+
+// 指標切換只更新比較列。列內顯示精確差值，行動裝置不依賴滑鼠懸停。
+let metric = 'ret', active = 1;
+const all = D.rows.flatMap(r=>r.cases);
+function describe(i) {
+  const stats = all[i], origin = all[i-i%3][metric], x = stats[metric];
+  const delta = !valid(origin)||!valid(x) ? missing :
+    metric==='pnl' ? fmt(x-origin,0)+' 元' : fmt(x-origin)+' 個百分點';
+  return '比原始 '+delta+' · 完成 '+(stats.n ?? missing)+' 筆';
+}
+function selectCase(i) {
+  active = i;
+  const group = $('#groups'), b = group.querySelectorAll('button')[i];
+  pressed(group,b);
+  group.querySelector('small')?.remove();
+  const detail = document.createElement('small');
+  detail.setAttribute('role','status');
+  detail.textContent = describe(i);
+  b.append(detail);
+}
+function stress() {
+  $('#stress').dataset.metric = metric;
+  const max = extent(all.map(s=>s[metric]));
+  const unit = metric==='pnl'?'元':'%';
+  $('#scale').textContent = metric==='mdd' ? '中線 0% · 向右越長，從高點回落越深' :
+    '← 虧損　中線 0'+unit+'　獲利 →';
+  $('#groups').innerHTML = D.rows.map((r,k)=>{
+    const group = r.cases.map((s,j)=>{
+      const x = s[metric], v = value(x,metric);
+      return `<button class="row" aria-label="${r.name} ${names[j]} ${v}，${describe(k*3+j)}">
+        <span>${names[j]}</span>${track(x,max)}<b class="${tone(x)}">${v}</b></button>`;
+    });
+    return `<div class="group"><h2>${r.name}</h2>${group.join('')}</div>`;
+  }).join('');
+  $('#groups').querySelectorAll('button').forEach((b,i)=>b.onclick=()=>selectCase(i));
+  selectCase(active);
+}
+$('#metrics').onclick = e=>{
+  if(!e.target.matches('button')||metric===e.target.value) return;
+  metric=e.target.value;
+  pressed(e.currentTarget,e.target);
+  stress();
+};
+const optional = (x,digits) => valid(x)?fmt(x,digits):'—';
+$('#numbers tbody').innerHTML = D.rows.map(r=>r.cases.map((s,i)=>
+  `<tr><td>${r.name}</td><td>${names[i]}</td><td class="${tone(s.ret)}">${fmt(s.ret)}</td>
+   <td class="${tone(s.pnl)}">${fmt(s.pnl,0)}</td><td>${fmt(s.mdd,3,false)}</td>
+   <td>${s.n ?? missing}</td><td>${valid(s.win)?fmt(s.win,2,false):'—'}</td>
+   <td>${valid(s.pf)?fmt(s.pf,3,false):'—'}</td><td>${optional(s.avg,2)}</td></tr>`).join('')).join('');
+const box = $('.scroll');
+const resize = new ResizeObserver(()=>requestAnimationFrame(()=>{
+  box.previousElementSibling.hidden = box.scrollWidth <= box.clientWidth;
+}));
+resize.observe(box);
+resize.observe($('#numbers table'));
+stress();
+
+// 同一個選取狀態驅動熱圖、分段摘要與單一策略的五條橫條。
+const pick = $('#strategy'), periods = D.periods;
+const maxRet = extent(periods.flatMap(p=>p.values));
+const segment = i => '第'+(i+1)+'段';
+pick.innerHTML = D.rows.map(r=>`<option>${r.name}</option>`).join('');
+$('#heat').innerHTML = '<thead><tr><th>策略</th>'+periods.map((p,i)=>`<th>${segment(i)}</th>`).join('')+'</tr></thead>'+
+  '<tbody>'+D.rows.map((r,k)=>{
+    const cells = periods.map((p,i)=>{
+      const x = p.values[k], mix = valid(x)&&maxRet ? 3+13*Math.abs(x)/maxRet : 0;
+      return `<td><button class="${tone(x)}" style="--mix:${mix}%"
+        aria-label="${r.name} ${segment(i)} ${value(x,'ret')}">${valid(x)?fmt(x,2):'待核對'}</button></td>`;
+    });
+    return `<tr><th scope="row">${r.name}</th>${cells.join('')}</tr>`;
+  }).join('')+'</tbody>';
+let period = 0;
+function choose(i) {
+  const k = pick.selectedIndex, p = periods[i], x = p.values[k];
+  period = i;
+  const heat = $('#heat');
+  pressed(heat,heat.querySelectorAll('button')[k*5+i]);
+  const range = p.days ? `${p.start} ～ ${p.end} · ${p.days} 個交易日` : missing+' · 缺少完整日期或交易日數';
+  $('#periodInfo').innerHTML = `<div>${D.rows[k].name} · ${segment(i)}<b class="${tone(x)}">${value(x,'ret')}</b></div><span>${range}</span>`;
+  pressed($('#periodRows'),$('#periodRows').children[i]);
+}
+function selectStrategy(k,i) {
+  pick.selectedIndex = k;
+  $('#periodRows').innerHTML = periods.map((p,j)=>{
+    const x = p.values[k];
+    return `<button class="row"><span>${segment(j)}</span>${track(x,maxRet)}<b class="${tone(x)}">${value(x,'ret')}</b></button>`;
+  }).join('');
+  $('#periodRows').querySelectorAll('button').forEach((b,j)=>b.onclick=()=>choose(j));
+  choose(i);
+}
+$('#heat').querySelectorAll('button').forEach((b,z)=>b.onclick=()=>selectStrategy(Math.floor(z/5),z%5));
+pick.onchange = ()=>selectStrategy(pick.selectedIndex,period);
+selectStrategy(0,0);
+</script>
+</body></html>
