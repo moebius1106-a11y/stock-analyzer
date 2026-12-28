@@ -12,7 +12,7 @@ import pandas as pd
 
 from . import classic
 
-REFRESH_REVISION = "11120-r176"
+REFRESH_REVISION = "11120-r177"
 
 # kind：順勢＝等漲勢成形才跟；逆勢＝等跌多了賭反彈
 GUIDE = {

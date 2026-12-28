@@ -14,7 +14,7 @@ import pandas as pd
 
 from backtest import compute_mark_to_market_mdd, evaluate_trade_sample_adequacy
 
-REFRESH_REVISION = "11120-r176"
+REFRESH_REVISION = "11120-r177"
 
 FEE, SLIP, TAX, TAX_ETF = 0.001425, 0.001, 0.003, 0.001
 CAPITAL = 1_000_000.0
@@ -371,7 +371,7 @@ def simulate(frames: dict, key: str, *, start, end=None, meta: dict | None = Non
         week_hit = not week_block and equity / week_base - 1 <= lim["week"]
         month_hit = not month_block and equity / month_base - 1 <= lim["month"]
         week_block, month_block = week_block or week_hit, month_block or month_hit
-        pause_day = day_hit or week_block or month_block
+        pause_day = bool(day_hit or week_block or month_block)      # 比較結果是 numpy 真假值，不轉換就寫不進 JSON
         if not halted:
             halts += [dict(day=d, label=label) for hit, label in (
                 (day_hit, "單日回撤達 2%：隔日不進場"), (week_hit, "單週回撤達 5%：本週不再進場"),
