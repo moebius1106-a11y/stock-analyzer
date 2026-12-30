@@ -13,7 +13,7 @@ from datetime import date
 
 from . import chips, chips_plus, news_hub, policy
 
-REFRESH_REVISION = "11120-r177"
+REFRESH_REVISION = "11120-r180"
 NA = "★待核對"
 APP = "mqd-team"
 MAX_SKILLS, MAX_TRACK, MAX_TEXT = 10, 30, 200

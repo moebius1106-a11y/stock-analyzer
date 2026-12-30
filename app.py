@@ -40,10 +40,10 @@ def _align_release():
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
                      "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel",
                      "desk_ui.classic", "desk_ui.classic_job", "desk_ui.classic_guide", "desk_ui.classic_page",
-                     "desk_ui.warroom_ai", "desk_ui.paper", "desk_ui.paper_job", "desk_ui.paper_page", "desk_ui.chips_plus", "desk_ui.team", "desk_ui.team_page",
+                     "desk_ui.warroom_ai", "desk_ui.paper", "desk_ui.paper_job", "desk_ui.paper_page", "desk_ui.touch_page", "desk_ui.chips_plus", "desk_ui.team", "desk_ui.team_page",
                      "desk_ui.chips", "desk_ui.chips_job", "desk_ui.chips_page", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r177":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r180":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -5014,6 +5014,7 @@ _NAV_GROUPS = {
         ("💎 體質雷達", "market"),
         ("🧪 經典策略", "classic_strategies"),
         ("🤖 微台模擬", "paper_futures"),
+        ("📏 均線盯盤", "ma_touch"),
     ],
     "🛡️ 風控": [
         ("🧭 交易員風控", "tradermonty_suite"),
@@ -6438,6 +6439,11 @@ with _primary_workspace:
     elif st.session_state.main_mode == "paper_futures":
         from desk_ui.paper_page import render as _render_paper
         _render_paper()
+
+    # ================= 模式 24：📏 R18.0 均線盯盤（只觀察、不下單，不接自動模擬） =================
+    elif st.session_state.main_mode == "ma_touch":
+        from desk_ui.touch_page import render as _render_touch
+        _render_touch()
 
     # ================= 模式 20：🧪 R14.0 六種經典策略（讀取每日排程結果；只模擬、不下單） =================
     elif st.session_state.main_mode == "classic_strategies":

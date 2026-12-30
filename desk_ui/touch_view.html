@@ -1,0 +1,64 @@
+<!-- views --><body>
+<div id="app"></div>
+<style>
+.hd{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;justify-content:space-between}.hd big{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+.st{border-left:4px solid var(--ac);background:var(--acs);border-radius:8px;padding:9px 12px;margin:10px 0;font-size:15px}.st b{display:block;font-size:16px}.st.w{border-color:var(--warn);background:var(--sub)}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:8px;margin:10px 0}.kv div{background:var(--sf);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-width:0}
+.kv span{display:block;color:var(--ink2);font-size:12.5px}.kv b{font-size:16px;font-variant-numeric:tabular-nums}
+svg{display:block;width:100%;height:auto;background:var(--sf);border:1px solid var(--line);border-radius:10px;touch-action:pan-y}svg text{font:12px system-ui,sans-serif;fill:var(--ink2)}
+.lg{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 2px;color:var(--ink2);font-size:13px}.lg i{display:inline-block;width:16px;height:3px;border-radius:2px;margin:0 5px 3px 0;vertical-align:middle}
+.ev{margin:0;padding:0;list-style:none}.ev li{padding:7px 0;border-bottom:1px solid var(--line)}.ev li:last-child{border:0}.ev time{color:var(--ink2);font-variant-numeric:tabular-nums;margin-right:8px}
+</style>
+<script>__RULES__</script>
+<script>
+const D=__DATA__;if(D.dark)document.documentElement.classList.add('dark');
+const N=266,B=D.bars.map(b=>({t:b[0]*1000,o:b[1],h:b[2],l:b[3],c:b[4]})),$=x=>String(x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const f=x=>x==null||!isFinite(x)?'★待核對':Number(x).toLocaleString('en-US',{minimumFractionDigits:D.dp,maximumFractionDigits:D.dp});
+const pad=x=>String(x).padStart(2,'0'),tw=t=>{const d=new Date(t+288e5);return `${pad(d.getUTCMonth()+1)}/${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`};
+// 走過每一根：每根依 開→低高→收 四點，跟取樣盯盤一樣逐點判斷；同一份資料一定得到同樣結果，不需要資料庫。
+function walk(){
+ const s=[],C=B.map(b=>b.c),T=B.map(b=>new Date(b.t).toISOString()),H=B.map(b=>b.h),L=B.map(b=>b.l),st=freshState(),ev=[],dif=[];let sum=0;
+ for(let i=0;i<B.length;i++){sum+=C[i];if(i>=N)sum-=C[i-N];
+  if(i<N-1){s.push(null);continue}
+  const b=B[i],m=sum/N,base=sum-C[i];s.push(m);dif[i]=C[i]-m;if(i<N||!D.judge)continue;
+  const from=Math.max(0,i-N-3),cb=completedBarsFrom(C.slice(from,i+1),T.slice(from,i+1),H.slice(from,i+1),L.slice(from,i+1)),done=[dif[i-2],dif[i-1]].filter(x=>x!==undefined);
+  (b.c>=b.o?[b.o,b.l,b.h,b.c]:[b.o,b.h,b.l,b.c]).forEach((p,q)=>{const r=evaluate(st,new Date(b.t+q*70000),p,(base+p)/N,done,{direction:'long',params:D.params,unit:D.unit},cb);
+   if(r.event!=='none')ev.push({i,t:b.t,e:r.event,p,stop:r.stopRef})});}
+ return {s,st,ev,C,T,H,L};
+}
+const SAY={touch_warning:['接近均線','只是接近，先觀察有沒有守住'],long_signal:['碰線後守住','條件成立。這是觀察，不是買點'],stop_near:['接近型態低點','離型態低點很近'],stop_broken:['跌破型態低點','這輪結束，等價格重新離開均線'],signal_runaway:['離均線已遠','不要追'],invalidated:['跌破均線失效','不進場，守防守價']};
+function state(w,px,ma){const p=w.st.phase,g=strategyGuidance(w.st,new Date(B.at(-1).t),px,ma,{direction:'long',params:D.params,unit:D.unit}),d=x=>f(Math.abs(x-px));
+ if(p==='waiting')return ['等待接近均線',`回到 ${f(ma+D.params.touch)} 附近才開始觀察，還差 ${d(ma+D.params.touch)}${D.unit}。`];
+ if(p==='touch')return ['碰線中，看守不守得住',`回升到 ${f(g.signalTarget)} 算守住；跌破 ${f(ma-D.params.invalidate)} 算失效。`];
+ if(p==='signal')return ['碰線後守住（觀察）',`型態低點 ${f(w.st.stopRef)}，跌破就結束這一輪。${px-ma>=D.params.runaway?'價格離均線已遠，不要追。':''}`];
+ if(p==='cooldown')return ['上一輪已結束',`要先回到 ${f(ma+D.params.reset)} 以上，才會重新觀察。`,1];
+ if(px>ma&&w.st.reclaimStage)return ['跌破後站回，等回測',`回測均線 ${f(ma)} 而收盤守住，才算假跌破。`,1];
+ return ['均線之下或剛失效，不進場',`站回均線 ${f(ma)} 之前，以防守價為準。`,1];}
+function chart(w,lines){const n=Math.min(D.show,B.length),a=B.length-n,V=B.slice(a),W=Math.max(320,Math.min(innerWidth||360,1100)),h=W<600?270:330,R=62,P=8,x=i=>P+(i+.5)*(W-R-P)/n;
+ const vals=V.flatMap(b=>[b.h,b.l]).concat(w.s.slice(a).filter(v=>v!=null));let lo=Math.min(...vals),hi=Math.max(...vals);lines=lines.filter(l=>l.v>=lo-(hi-lo)*.25&&l.v<=hi+(hi-lo)*.25);lines.forEach(l=>{lo=Math.min(lo,l.v);hi=Math.max(hi,l.v)});const m=(hi-lo)*.06||1;lo-=m;hi+=m;const y=v=>14+(hi-v)/(hi-lo)*(h-40);let o='';
+ for(let k=0;k<4;k++){const v=lo+(hi-lo)*(k+.5)/4;o+=`<line x1="${P}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${W-R+5}" y="${y(v)+4}">${f(v)}</text>`}
+ let last='',lx=-99;V.forEach((b,i)=>{const d=tw(b.t).slice(0,5);if(d!==last){last=d;if(x(i)-lx>52&&x(i)<W-R-30){lx=x(i);o+=`<line x1="${x(i)}" x2="${x(i)}" y1="10" y2="${h-22}" stroke="var(--line)" stroke-dasharray="2 4"/><text x="${x(i)+3}" y="${h-7}">${d}</text>`}}});
+ const bw=(W-R-P)/n;V.forEach((b,i)=>{const c=b.c>=b.o?'var(--up)':'var(--dn)';o+=`<path d="M${x(i).toFixed(1)} ${y(b.h).toFixed(1)}V${y(b.l).toFixed(1)}" stroke="${c}"/>`;if(bw>2.4)o+=`<rect x="${(x(i)-bw*.36).toFixed(1)}" y="${y(Math.max(b.o,b.c)).toFixed(1)}" width="${(bw*.72).toFixed(1)}" height="${Math.max(1,Math.abs(y(b.o)-y(b.c))).toFixed(1)}" fill="${c}"/>`});
+ let pth='';w.s.slice(a).forEach((v,i)=>{if(v!=null)pth+=(pth?'L':'M')+x(i).toFixed(1)+' '+y(v).toFixed(1)});o+=`<path d="${pth}" fill="none" stroke="var(--ac)" stroke-width="2.5"/>`;
+ lines.forEach(l=>{o+=`<line x1="${P}" x2="${W-R}" y1="${y(l.v)}" y2="${y(l.v)}" stroke="${l.c}" stroke-width="1.5" stroke-dasharray="6 4"/><text x="${P+4}" y="${y(l.v)-4}" style="fill:${l.c};font-weight:700">${l.n}</text>`});
+ w.ev.filter(e=>e.i>=a&&['long_signal','invalidated','stop_broken'].includes(e.e)).forEach(e=>{const i=e.i-a,g=e.e==='long_signal',yy=g?y(B[e.i].l)+13:y(B[e.i].h)-13;o+=`<path d="M${x(i)-6} ${yy+(g?5:-5)}h12l-6 ${g?-10:10}z" fill="${g?'var(--up)':'var(--ink2)'}"/>`});
+ return `<svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${$(D.name)} 5 分 K 與長均線">${o}</svg>`}
+function render(){
+ const el=document.getElementById('app');
+ if(B.length<N+2){el.innerHTML=`<div class="st w"><b>★待核對：5 分 K 不足</b>需要 ${N} 根以上，目前 ${B.length} 根，先不判斷。</div>`;return}
+ const w=walk(),px=B.at(-1).c,ma=w.s.at(-1),df=px-ma,lines=[];let H=`<div class="hd"><div><b>${$(D.name)}</b><div class="sub">${tw(B.at(-1).t)} 起的 5 分 K${D.note?'・'+$(D.note):''}</div></div><div><big>${f(px)}</big> <span class="${df>=0?'up':'dn'}">${df>=0?'高於':'低於'}均線 ${f(Math.abs(df))}${D.unit}（${(100*df/ma).toFixed(2)}%）</span></div></div>`;
+ if(D.stale)H+=`<div class="st w"><b>★待核對：行情沒有更新</b>最後一根是 ${tw(B.at(-1).t)}，下面是當時的狀態，不是現在。</div>`;
+ if(D.judge){const [a,b,c]=state(w,px,ma);H+=`<div class="st${c?' w':''}"><b>${a}</b>${b}</div>`;}
+ if(D.alert){const day=tw(B.at(-1).t).slice(0,5),v=B.filter(b=>tw(b.t).slice(0,5)===day),hit=Math.min(...v.map(b=>b.l))<=D.alert&&Math.max(...v.map(b=>b.h))>=D.alert;H+=`<div class="st${hit?'':' w'}" role="status"><b>${hit?'🔔 今天碰到你設定的價位 ':'到價提醒：尚未碰到 '}${f(D.alert)}</b>${hit?'':'還差 '+f(Math.abs(D.alert-px))+D.unit}</div>`;lines.push({v:D.alert,n:'到價提醒',c:'var(--warn)'})}
+ let kv=[['5 分 K 266 根均線',f(ma)]],extra='';
+ if(D.judge){const o={highs:w.H,lows:w.L,opens:B.map(b=>b.o),price:px},bd=boundaryLevels(w.C,w.T,o),pv=D.index?pivotExpansion(w.C,w.T,8,15):null,fl=flipAdams(w.C,w.T,{...o,long:true});
+  kv.push(['上方邊界',bd.resistance?f(bd.resistance.price):'附近沒有']);kv.push(['下方邊界',bd.support?f(bd.support.price):'附近沒有']);
+  if(w.st.phase==='signal'&&w.st.stopRef)lines.push({v:w.st.stopRef,n:'型態低點',c:'var(--dn)'});
+  if(bd.resistance)lines.push({v:bd.resistance.price,n:'上方邊界',c:'var(--ink2)'});if(bd.support)lines.push({v:bd.support.price,n:'下方邊界',c:'var(--ink2)'});
+  if(pv)extra+=`<div class="box"><b>今日通道</b><div>${f(pv.today.s1)}～${f(pv.today.r1)}</div><div class="sub">${pv.expands?'比前兩天都窄。過去這種日子有 97% 會碰到其中一邊，但上緣 57%、下緣 53%，看不出方向。':'沒有收縮。過去平常日也有 87% 會碰到其中一邊。'}</div></div>`;
+  extra+=`<div class="box"><b>翻亞當滿足目標</b>${fl.length?fl.map(z=>`<div>${z.label}：${f(z.target)}<span class="sub">　從 ${f(z.boundary)} 起算，已走 ${Math.round(z.progress)}%</span></div>`).join(''):'<div class="sub">目前沒有站上整理區的型態。</div>'}<div class="sub">${D.index?D.flipnote:'★待核對：個股沒有回測過，只供參考。'}</div></div>`;}
+ H+=`<div class="kv">${kv.map(k=>`<div><span>${k[0]}</span><b>${k[1]}</b></div>`).join('')}</div>`+chart(w,lines)+`<div class="lg"><span><i style="background:var(--ac)"></i>266 根均線</span>${D.judge?'<span>▲ 碰線後守住</span><span>▼ 失效或跌破</span>':''}</div>`;
+ if(D.judge){const e=w.ev.filter(z=>SAY[z.e]).slice(-6).reverse();H+=`<div class="two">${extra}<div class="box"><b>最近紀錄</b>${e.length?'<ul class="ev">'+e.map(z=>`<li><time>${tw(z.t)}</time><b>${SAY[z.e][0]}</b> ${f(z.p)}<div class="sub">${SAY[z.e][1]}</div></li>`).join('')+'</ul>':'<div class="sub">這段期間沒有碰線。</div>'}</div></div>`}
+ el.innerHTML=H}
+render();let rw=innerWidth;addEventListener('resize',()=>{if(Math.abs(innerWidth-rw)>8){rw=innerWidth;render()}});
+</script></body></html>
