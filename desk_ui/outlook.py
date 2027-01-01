@@ -18,7 +18,7 @@ import pandas as pd
 
 from .outlook_params import BUCKETS, OPEN, PARAMS, VALID
 
-REFRESH_REVISION = "11120-r182"
+REFRESH_REVISION = "11120-r183"
 TPE = timezone(timedelta(hours=8))
 US_SYMS = ("TSM", "SOXX", "^NDX", "^GSPC", "EWT", "^VIX", "^TNX")
 FINMIND = "https://api.finmindtrade.com/api/v4/data?dataset=TaiwanFuturesDaily&data_id=TX&start_date={s}"
@@ -169,7 +169,7 @@ def build(tw, t1, us, night, target: date, now: datetime, quote=None) -> dict | 
         mu = float(_mu(x, mode))
         o = OPEN[mode]
         return {"mode": mode, "target": target, "prev": prev, "base": float(tw.iloc[-1]), "mu": mu, "sigma": s,
-                "p_up": up_prob(mode, mu, s), "p_open": _sig(o["b"] + o["w"] * max(-3, min(3, mu * 100))),
+                "p_up": up_prob(mode, mu, s), "p_open": min(.98, max(.02, _sig(o["b"] + o["w"] * max(-3, min(3, mu * 100))))),
                 "c68": band(mode, mu, s, .16, .84), "c90": band(mode, mu, s, .05, .95),
                 "final": bool(night_done and later_us_done(target, prev, now) if mode == "night" else us_done),
                 "x": {k: (float(v) if np.isfinite(v) else None) for k, v in x.items() if k != "y"} if have_us else

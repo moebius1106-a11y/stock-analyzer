@@ -155,3 +155,9 @@ def test_finished_day_is_dropped(monkeypatch):
     now = D("2026-12-31T13:31:00")
     monkeypatch.setattr(ol, "_STORE", {"at": now, "tried": now, "ctx": ctx})
     assert ol.current(now) is None and ol.current(now - timedelta(hours=3)) is ctx
+
+
+def test_open_probability_never_shows_zero_or_hundred():
+    a, b = make(quote=quote(-.05)), make(quote=quote(.05))
+    assert (a["p_open"], b["p_open"]) == (.02, .98) and (round(a["p_open"] * 100), round(b["p_open"] * 100)) == (2, 98)
+    assert .3 < make(quote=quote(0))["p_open"] < .8                       # 中間的數值不受影響

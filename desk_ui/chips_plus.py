@@ -20,7 +20,7 @@ from typing import Any
 
 from . import chips
 
-REFRESH_REVISION = "11120-r182"
+REFRESH_REVISION = "11120-r183"
 
 TDCC_TIERS: tuple[tuple[int, str, str], ...] = (
     (1, "1～999 股（零股）", "散戶"),

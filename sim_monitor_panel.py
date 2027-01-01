@@ -33,7 +33,7 @@ except ImportError:  # pragma: no cover
     st = None  # type: ignore[assignment]
 
 BASE_DIR = Path(__file__).resolve().parent
-REFRESH_REVISION = "11120-r182"
+REFRESH_REVISION = "11120-r183"
 TAIPEI_TZ = timezone(timedelta(hours=8))
 HEARTBEAT_STALE_SECONDS = 60
 
