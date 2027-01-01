@@ -18,7 +18,7 @@ import pandas as pd
 
 from desk_ui import classic, policy
 
-REFRESH_REVISION = "11120-r180"
+REFRESH_REVISION = "11120-r181"
 SCHEMA = 1
 TAIPEI = timezone(timedelta(hours=8))
 LIVE_START = "2026-12-28"      # 每日模擬帳戶的起算日；固定不動，之後只往前累積
@@ -37,7 +37,7 @@ def fetch(sym: str):
     import yfinance as yf
     for _ in range(3):
         try:
-            df = classic.prepare(yf.Ticker(sym).history(period="3y", interval="1d", auto_adjust=True))
+            df = classic.prepare(classic.adjusted(yf.Ticker(sym).history(period="3y", interval="1d", auto_adjust=False)))
             if df is not None:
                 return df
         except Exception:

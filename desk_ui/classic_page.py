@@ -13,7 +13,7 @@ import streamlit as st
 
 from . import classic, policy
 
-REFRESH_REVISION = "11120-r180"
+REFRESH_REVISION = "11120-r181"
 BASE = "https://raw.githubusercontent.com/moebius1106-a11y/stock-analyzer/strategy-data/"
 ACTIONS = "https://github.com/moebius1106-a11y/stock-analyzer/actions/workflows/classic_strategies.yml"
 MAX_BYTES = 3_000_000
@@ -296,7 +296,7 @@ def _tab_backtest(d, dark):
 @st.cache_data(ttl=3600, max_entries=40, show_spinner=False)
 def _history(sym: str):
     import yfinance as yf
-    df = yf.Ticker(sym).history(period="3y", interval="1d", auto_adjust=True)
+    df = classic.adjusted(yf.Ticker(sym).history(period="3y", interval="1d", auto_adjust=False))
     if classic.prepare(df) is None:
         raise ValueError("no data")
     return df

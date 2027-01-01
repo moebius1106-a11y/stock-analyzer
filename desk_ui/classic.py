@@ -14,7 +14,7 @@ import pandas as pd
 
 from backtest import compute_mark_to_market_mdd, evaluate_trade_sample_adequacy
 
-REFRESH_REVISION = "11120-r180"
+REFRESH_REVISION = "11120-r181"
 
 FEE, SLIP, TAX, TAX_ETF = 0.001425, 0.001, 0.003, 0.001
 CAPITAL = 1_000_000.0
@@ -45,6 +45,28 @@ STRATEGIES = {
     "gap": dict(name="缺口回補", icon="🕳️", entry="開盤向下跳空 2% 以上、當日未回補，且收紅（收盤高於開盤）",
                 exit="回補到缺口上緣（前一日最低價），或持有滿 10 個交易日", stop="跳空當日最低價"),
 }
+
+
+def adjusted(df):
+    """還原權息，但同一段除權息期間只用同一個還原係數。
+
+    行情源的還原收盤有極小的位數誤差，逐日相除會讓原本相同的價格變成差 0.00001%，
+    「同價」因此被誤判成「突破」或「跳空」，同一段行情每次重算結果都不同。
+    真正的除權息至少差 0.01%，遠大於這裡合併的 0.0002%。"""
+    if df is None or not len(df) or "Adj Close" not in df.columns:
+        return df
+    out = df.copy()
+    raw = pd.to_numeric(out["Close"], errors="coerce")
+    k = (pd.to_numeric(out["Adj Close"], errors="coerce") / raw.where(raw > 0)).to_numpy(dtype=float, copy=True)
+    nxt = float("nan")
+    for i in range(len(k) - 1, -1, -1):
+        if math.isfinite(k[i]) and math.isfinite(nxt) and abs(k[i] / nxt - 1) < 2e-6:
+            k[i] = nxt
+        elif math.isfinite(k[i]):
+            nxt = k[i]
+    for x in ("Open", "High", "Low", "Close"):
+        out[x] = pd.to_numeric(out[x], errors="coerce") * k
+    return out.drop(columns="Adj Close")
 
 
 def prepare(df) -> pd.DataFrame | None:
@@ -83,7 +105,8 @@ def signals(df: pd.DataFrame, key: str) -> dict:
     if key == "bollinger":
         mid, sd = c.rolling(20).mean(), c.rolling(20).std(ddof=0)
         low = mid - 2 * sd
-        out.update(entry=(c.shift(1) < low.shift(1)) & (c >= low) & (c < mid), exit=c >= mid)
+        back = c >= mid * (1 - 1e-9)        # 剛好等於中軌也算回到中軌；平均值的浮點誤差不能決定進出場
+        out.update(entry=(c.shift(1) < low.shift(1)) & (c >= low) & ~back, exit=back)
     elif key == "donchian":
         out.update(entry=c > h.rolling(20).max().shift(1), exit=c < l.rolling(10).min().shift(1))
     elif key == "ema":
