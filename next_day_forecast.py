@@ -36,7 +36,7 @@ NY_TZ = pytz.timezone('America/New_York')
 EDGE_R2 = 0.02            # 樣本外 R² 至少 2% 才稱為有解釋力
 EDGE_MIN_COUNT = 100
 FEATURES = ("tsm_ret", "soxx_ret", "nq_ret", "tnx_bp")
-REFRESH_REVISION = "11120-r181"
+REFRESH_REVISION = "11120-r182"
 # R12.3 重驗（2017～2026，標準先寫定、最後 20% 只看一次）
 VALIDATION_NOTE = ("歷史重驗（2025/6～2026/12，369 日）：樣本外 R² 0.28、方向命中 71%；"
                    "其中多數漲跌在開盤跳空時就已反映，開盤後的 R² 只剩約 0.09。")
@@ -531,6 +531,22 @@ def next_day_forecast_fragment(us_data: list[dict] | None = None, tw_base_index:
         _fetch_session_features.clear()
         _fetch_and_train_ridge_model.clear()
         st.session_state["forecast_manual_tick"] = st.session_state.get("forecast_manual_tick", 0) + 1
+
+        from desk_ui import outlook as _ol0
+        _ol0._STORE.update(at=None, tried=None)
+
+    # R18.2：先用台指夜盤＋美股的新模型；資料不齊才退回原本四項美股的舊模型
+    try:
+        from desk_ui import outlook as _ol
+        ctx = _ol.current(wait=12)
+    except Exception as exc:
+        logging.warning(f"outlook: {exc}")
+        ctx = None
+    if ctx:
+        st.markdown(_ol.html(ctx, dark="深空曜石" in str((st.session_state.get("user_data") or {}).get("ui_theme", ""))),
+                    unsafe_allow_html=True)
+        st.caption(f"更新：{ctx['at']:%m/%d %H:%M}（每 10 分鐘更新）")
+        return
 
     bucket = int(time.time() // 600) + int(st.session_state.get("forecast_manual_tick", 0))
 

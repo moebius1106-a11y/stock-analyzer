@@ -23,7 +23,7 @@ import math
 from datetime import date, datetime, time, timedelta
 from html import escape
 
-REFRESH_REVISION = "11120-r181"
+REFRESH_REVISION = "11120-r182"
 
 import numpy as np
 import pandas as pd
@@ -251,6 +251,11 @@ def compute(frame, *, now: datetime | None = None, live_price: float | None = No
         "recent": hist.tail(recent).iloc[::-1].to_dict("records") if recent else [],
         "today": None,
     }
+    out["model_in"] = None
+    from desk_ui import outlook as _ol
+    inp = _ol.level_inputs(h, l, c)
+    if inp:
+        out["model_in"] = inp | {"dates": done["date"].tolist()[-250:], "close": c[-250:]}
     # 前一日最高＝最低（多為整天鎖漲跌停）：公式只會得到同一個價位，不能當上下檔
     out["flat"] = bool(bh <= bl)
     out["day"] = None
@@ -276,6 +281,21 @@ def compute(frame, *, now: datetime | None = None, live_price: float | None = No
                         "deep": p80 is not None and pull > p80}
         out["day"] = _outcome(levels, last, base_day, float(bc), hi, lo, px, p80, False, out["flat"])
     return out
+
+
+def with_probs(res: dict | None, ctx: dict | None) -> dict | None:
+    """R18.2：碰到機率改用台指夜盤／美股、價位距離與波動估算；算不出來就保留過去命中率。"""
+    if not res:
+        return res
+    from desk_ui import outlook as _ol
+    try:
+        return _ol.attach(res, ctx, None if res["target_day"] == "今日" else next_session(res["base_day"]))
+    except Exception:
+        return res
+
+
+def _rate_word(res) -> str:
+    return "估計機率" if res.get("prob_mode") else "過去命中"
 
 
 def _f(v, nd=2):
@@ -318,7 +338,9 @@ def strip_html(res: dict | None, *, dark: bool = False) -> str:
     if use["flat"]:
         out += f'<div style="font-size:12.5px;color:{sub};margin-top:4px">{FLAT_NOTE}</div>'
     else:
-        out += _cells(use, res["rates"], dark)
+        out += _cells(use, res["rates"], dark, _rate_word(res))
+        if res.get("prob_mode"):
+            out += f'<div style="font-size:12.5px;margin-top:4px"><b>{_up_text(res)}</b><span style="color:{sub}">{_prob_note(res)}。</span></div>'
     if d and d["price"]:
         med = res["pull_close"]["median"]
         out += (f'<div style="font-size:13px;margin-top:6px">{escape(day_text(d))}'
@@ -356,6 +378,15 @@ def lean_text(rates: dict) -> str:
             f"跌到回檔支撐的機率（{s:.0f}%）高於碰到上檔目標（{u:.0f}%）")
 
 
+def _prob_note(res) -> str:
+    from desk_ui import outlook as _ol
+    return _ol.note(res)
+
+
+def _up_text(res) -> str:
+    return "" if res.get("up") is None else f'收漲機率 {res["up"]:.0f}%、收跌 {100 - res["up"]:.0f}%。'
+
+
 def mini_html(res: dict | None, idx: dict | None = None, *, dark: bool = False) -> str:
     """各頁頁首的大盤目標價精簡列；完整說明在首頁與「大盤分時」。"""
     ink, sub, card, line = (("#EEF6FF", "#B8C7D9", "#0D1626", "#2B3C55") if dark
@@ -380,7 +411,7 @@ def mini_html(res: dict | None, idx: dict | None = None, *, dark: bool = False) 
             + f'<span style="color:{up}">上檔目標 <b>{lv["R1"]:,.0f}</b>（{r["R1"]:.0f}%）{seen("R1")}</span>'
             + f'<span style="color:{dn}">回檔支撐 <b>{lv["S1"]:,.0f}</b>（{r["S1"]:.0f}%）{seen("S1")}</span>'
             + f'<span style="color:{am}">{pull}</span>'
-            + f'<span style="color:{sub};font-size:12px">括號為過去 {res["samples"]} 個交易日碰到的比例，不是保證</span></div></section>')
+            + f'<span style="color:{sub};font-size:12px">{_up_text(res)}{_prob_note(res) or "括號為過去 " + str(res["samples"]) + " 個交易日碰到的比例，不是保證"}</span></div></section>')
 
 
 def hero_html(res: dict | None, idx: dict | None = None, *, dark: bool = False, loading: bool = False) -> str:
@@ -446,13 +477,13 @@ def hero_html(res: dict | None, idx: dict | None = None, *, dark: bool = False, 
         f'<div style="height:6px;border-radius:99px;background:{am}26;overflow:hidden;margin:6px 0">'
         f'<i class="cl-meter-fill" style="display:block;height:100%;width:{pull_pct:.1f}%;background:{am};border-radius:99px"></i></div>'
         f'<div style="font-size:12px;color:{sub};{mono}">{pull_note}</div></div>')
-    lean = "" if res["flat"] else f'<div style="font-size:13.5px;margin-top:10px;color:{ink}"><b>重點：</b>{lean_text(r)}。</div>'
+    lean = "" if res["flat"] else f'<div style="font-size:13.5px;margin-top:10px;color:{ink}"><b>重點：</b>{_up_text(res)}{lean_text(r)}。</div>'
+    foot = _prob_note(res) or f'機率＝過去 {res["samples"]} 個交易日用同一算法實際發生的比例，是歷史統計，不是保證'
     return (box + head + pair + pull_band + lean
-            + f'<div style="font-size:11.5px;color:{sub};margin-top:6px">機率＝過去 {res["samples"]} 個交易日用同一算法實際發生的比例，'
-              '是歷史統計，不是保證，也沒有判斷當天消息面；不是買賣建議。</div></section>')
+            + f'<div style="font-size:11.5px;color:{sub};margin-top:6px">{foot}，也沒有判斷突發消息；不是買賣建議。</div></section>')
 
 
-def _cells(d: dict, rates: dict | None, dark: bool) -> str:
+def _cells(d: dict, rates: dict | None, dark: bool, word: str = "過去命中") -> str:
     """四個價位格（手機兩欄、寬螢幕四欄）。已碰到的加粗框並寫出文字，不只靠顏色。"""
     up, dn = ("#FF7C83", "#42DCA0") if dark else ("#C8233F", "#037D58")
     sub = "#B8C7D9" if dark else "#3E5571"
@@ -461,7 +492,7 @@ def _cells(d: dict, rates: dict | None, dark: bool) -> str:
         color = up if k[0] == "R" else dn
         hit = d.get("price") and d.get("hit_" + k)
         note = "✓ 今日已觸及" if hit else "今日未觸及" if d.get("price") else ""
-        rate = f"過去命中 {_f(rates[k], 0)}%" if rates else ""
+        rate = f"{word} {_f(rates[k], 0)}%" if rates else ""
         cells += (f'<div style="border:{2 if hit else 1}px solid {color}{"" if hit else "66"};border-radius:8px;padding:5px 8px">'
                   f'<div style="font-size:12px;color:{sub}">{name}（{k}）</div>'
                   f'<div style="font-size:17px;font-weight:700;color:{color};font-variant-numeric:tabular-nums">{d["levels"][k]:,.2f}</div>'
@@ -480,7 +511,8 @@ def summary_lines(res: dict, main_stop: float | None = None) -> list[str]:
         f"{res['target_day']}參考價位（依 {res['base_day']} 收盤 {res['prev_close']:,.2f} 推算）："
         + ("上下檔不適用。" if res.get("flat") else
            f"上檔 R1 {lv['R1']:,.2f}／R2 {lv['R2']:,.2f}，下檔 S1 {lv['S1']:,.2f}／S2 {lv['S2']:,.2f}。"),
-        f"過去 {res['samples']} 個交易日：最高價碰到 R1 的比例 {_f(r['R1'],0)}%、R2 {_f(r['R2'],0)}%；"
+        (f"{_up_text(res)}{_prob_note(res)}：" if res.get("prob_mode") else f"過去 {res['samples']} 個交易日：")
+        + f"最高價碰到 R1 的{'機率' if res.get('prob_mode') else '比例'} {_f(r['R1'],0)}%、R2 {_f(r['R2'],0)}%；"
         f"最低價碰到 S1 {_f(r['S1'],0)}%、S2 {_f(r['S2'],0)}%。",
         f"常見回檔：收盤距當日高點中位數 {_f(res['pull_close']['median'])}%（80% 的日子在 {_f(res['pull_close']['p80'])}% 以內）；"
         f"開盤後下探中位數 {_f(res['dip_open']['median'])}%。",
@@ -526,7 +558,7 @@ def html(res: dict, *, dark: bool = False, main_stop: float | None = None) -> st
     head = (f'<div style="font-weight:700;margin-bottom:4px">{who}{escape(res["target_day"])}參考{"點位" if who else "價位"}'
             f'<span style="color:{mute};font-weight:400;font-size:12px">　依 {escape(str(res["base_day"]))} 收盤 '
             f'{res["prev_close"]:,.2f} 推算・樞紐點 P {lv["P"]:,.2f}</span></div>')
-    grid = "" if res["flat"] else _cells(d if d and not d["final"] else {"levels": lv}, r, dark)
+    grid = "" if res["flat"] else _cells(d if d and not d["final"] else {"levels": lv}, r, dark, _rate_word(res))
     body = "".join(f"<li>{escape(x)}</li>" for x in summary_lines(res, main_stop)[1:] if not x.startswith("今日（"))
     rec = res.get("recent") or []
     trs = "".join(
@@ -539,7 +571,7 @@ def html(res: dict, *, dark: bool = False, main_stop: float | None = None) -> st
              '<th scope="col">S1</th><th scope="col">最低</th><th scope="col">碰 S1</th><th scope="col">收盤距高點</th></tr>'
              + trs + '</table></div>') if trs else ""
     foot = (f'<div style="color:{mute};font-size:12px;margin-top:6px">樞紐點是用前一日高低收推算的參考線，'
-            '「過去命中」只是歷史統計，不保證會到；'
+            '機率與歷史比例都不保證會到；'
             + ('大盤價位只用來判斷盤勢，個股進出場以各自的主結論與主防守價為準。' if res.get("index") else '進出場以主結論與主防守價為準。')
             + '條件檢核，不是買賣建議；不做空、不當沖、不使用槓桿。</div>')
     return (f'<div style="border:1px solid {mute}55;border-radius:10px;padding:10px 12px">{past}{head}{grid}'
@@ -682,7 +714,7 @@ def table(rows: list[dict], results: dict) -> pd.DataFrame:
             gap = lambda v: None if v is None or not px else (v / px - 1) * 100
             item |= {"今日R1": d["levels"]["R1"] if fin and not d["flat"] else None,
                      "今日S1": d["levels"]["S1"] if fin and not d["flat"] else None,
-                     "今日最高": d.get("high"), "今日最低": d.get("low"), "R1": lv["R1"], "距R1%": gap(lv["R1"]), "碰R1%": r["R1"], "R2": lv["R2"], "碰R2%": r["R2"],
+                     "今日最高": d.get("high"), "今日最低": d.get("low"), "R1": lv["R1"], "收漲%": res.get("up"), "距R1%": gap(lv["R1"]), "碰R1%": r["R1"], "R2": lv["R2"], "碰R2%": r["R2"],
                      "S1": lv["S1"], "距S1%": gap(lv["S1"]), "碰S1%": r["S1"], "S2": lv["S2"], "碰S2%": r["S2"],
                      "當日回檔中位%": res["pull_close"]["median"], "回檔80%位": res["pull_close"]["p80"],
                      "今日回落%": d.get("pull"), "距20日高%": res["swing"]["current"],
@@ -690,7 +722,7 @@ def table(rows: list[dict], results: dict) -> pd.DataFrame:
         else:
             item |= {"狀態": "★待核對"}
         out.append(item)
-    cols = ["代號", "名稱", "現價", "狀態", "今日最高", "今日最低", "今日回落%", "今日R1", "今日S1", "R1", "距R1%", "碰R1%", "R2", "碰R2%", "S1", "距S1%", "碰S1%", "S2", "碰S2%",
+    cols = ["代號", "名稱", "現價", "狀態", "今日最高", "今日最低", "今日回落%", "今日R1", "今日S1", "收漲%", "R1", "距R1%", "碰R1%", "R2", "碰R2%", "S1", "距S1%", "碰S1%", "S2", "碰S2%",
             "當日回檔中位%", "回檔80%位", "距20日高%", "適用"]
     df = pd.DataFrame(out, columns=cols)
     num = [c for c in cols if c not in ("代號", "名稱", "適用", "狀態")]

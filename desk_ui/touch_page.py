@@ -16,7 +16,7 @@ from . import paper as P, policy
 from .classic_page import CSS, NA, table
 from .paper_page import TAIPEI
 
-REFRESH_REVISION = "11120-r181"
+REFRESH_REVISION = "11120-r182"
 
 NEED = 266
 TABS = ["台指", "個股", "海外影響", "回測與規則"]

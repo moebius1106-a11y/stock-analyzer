@@ -673,7 +673,7 @@ def _init_mobile_state(default_code: str, initial_watchlist: list[dict]) -> None
         st.session_state["mc_prev_lots"] = {}
 
 
-REFRESH_REVISION = "11120-r181"
+REFRESH_REVISION = "11120-r182"
 
 
 def _refresh_ticks_if_due(
@@ -3381,6 +3381,8 @@ def render_mobile_chip_hub_mode(
             _dl_res = _dl.compute(frame, now=datetime.now(TAIPEI_TZ), live_price=cur.get("price"),
                                   is_etf=str(sel_code).startswith("00"), limit=_policy.price_limit(sel_code),
                                   prev_ref=_dl.reference_price(twse_live, datetime.now(TAIPEI_TZ)))
+            from desk_ui import outlook as _ol
+            _dl_res = _dl.with_probs(_dl_res, _ol.current())
         except Exception:
             _dl_res = None
         if not restricted:

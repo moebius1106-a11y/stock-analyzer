@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 import streamlit as st
 
-REFRESH_REVISION = "11120-r181"
+REFRESH_REVISION = "11120-r182"
 TAIPEI = timezone(timedelta(hours=8))
 NA = "★待核對"
 QUOTES = (("SPX", "標普500"), ("IXIC", "那斯達克"), ("DJI", "道瓊"), ("SOX", "費半"), ("NQ", "那指期"), ("TSM", "台積電ADR"), ("NVDA", "輝達"), ("MU", "美光"),
@@ -73,7 +73,7 @@ def facts(bundle: dict, built: dict, dash: dict | None = None) -> dict:
         "大盤均線": {n: round(float(pack[k]), 2) for n, k in (("20日", "ma20"), ("60日", "ma60")) if isinstance(pack.get(k), (int, float))} or NA,
         "美元兌台幣": {"價格": round(fx["price"], 3), "資料日": fx["day"], "狀態": fx["status"]} if fx else NA,
         "跨市報價": quotes,
-        "規則估算（未經回測）": {"跨市動能%": bundle.get("lead_bias_pct"), "開盤收紅%": built.get("open_up_prob"), "收盤收紅%": built.get("close_up_prob")} if ready else NA,
+        ("規則估算（未經回測）" if built.get("prob_src", "規則估算").startswith("規則") else f"漲跌機率（{built['prob_src']}）"): {"跨市動能%": bundle.get("lead_bias_pct"), "開盤收紅%": built.get("open_up_prob"), "收盤收紅%": built.get("close_up_prob")} if ready else NA,
         "自選清單": {"有資料檔數": len(rows), "上漲": sum(r["chg_pct"] > 0 for r in rows), "下跌": sum(r["chg_pct"] < 0 for r in rows), "站上月線": sum(map(bool, above)), "跌破月線": len(above) - sum(map(bool, above))},
         "漲幅前五": [brief(r) for r in order[:5]],
         "跌幅前五": [brief(r) for r in order[::-1][:5]],

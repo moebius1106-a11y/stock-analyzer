@@ -35,7 +35,7 @@ def _align_release():
     """A running Cloud process can retain imports across a source update."""
     import importlib
     with _release_lock():
-        for name in ("desk_ui.external_score", "desk_ui.daily_levels", "desk_ui.verdict", "desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report",
+        for name in ("desk_ui.external_score", "desk_ui.outlook_params", "desk_ui.outlook", "desk_ui.daily_levels", "desk_ui.verdict", "desk_ui.motion", "desk_ui.guide", "desk_ui.pulse", "desk_ui.entry", "desk_ui.policy", "desk_ui.muse", "desk_ui.mylist", "desk_ui.kbar", "market_live", "mobile_chip_hub", "daily_warroom_report",
                      "gemini_client", "taiex_19modules", "ai_research_agents", "tradermonty_suite",
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
                      "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel",
@@ -43,7 +43,7 @@ def _align_release():
                      "desk_ui.warroom_ai", "desk_ui.paper", "desk_ui.paper_job", "desk_ui.paper_page", "desk_ui.touch_page", "desk_ui.chips_plus", "desk_ui.team", "desk_ui.team_page",
                      "desk_ui.chips", "desk_ui.chips_job", "desk_ui.chips_page", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r181":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r182":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -64,6 +64,7 @@ from quant_enhancer import (
 )
 from research_desk import render_research_desk_hub_mode
 from desk_ui.daily_levels import excess_text as _excess_text
+from desk_ui import outlook as _outlook
 from tradermonty_suite import render_tradermonty_suite_hub_mode
 
 _MOBILE_CHIP_IMPORT_ERR = ""
@@ -3934,6 +3935,7 @@ def render_analysis_view(res, df_asset, mode_type="tw", custom_spec=None, fallba
                                       is_etf=(mode_type == "etf" or _code.startswith("00")),
                                       limit=_policy.price_limit(_code),
                                       prev_ref=_dl.reference_price(fetch_twse_realtime(ticker_raw), _now))
+                _dl_res = _dl.with_probs(_dl_res, _outlook.current())
                 st.markdown(_dl.strip_html(_dl_res, dark=_dark), unsafe_allow_html=True)
                 with st.expander("📏 每日目標價與回檔數據（命中率與近 10 日）", expanded=False):
                     st.markdown(_dl.html(_dl_res, dark=_dark, main_stop=(main_v or {}).get("stop")),
@@ -4964,6 +4966,7 @@ def _index_levels():
     _idx = market98.classify(_idx, datetime.now(TAIPEI_TZ)) if _idx else None
     try:
         _res = _dl.index_result(_df, _idx, datetime.now(TAIPEI_TZ), market98._ready(_off)) if _df is not None else None
+        _res = _dl.with_probs(_res, _outlook.current())
     except Exception:
         _res = None
     return _dl, _res, _idx, _res is None and not (_job.done() and _off.done())
@@ -5468,6 +5471,7 @@ with _primary_workspace:
             try:
                 _res = _dl.index_result(_df, market98.snapshot(st.session_state)["index"], datetime.now(TAIPEI_TZ),
                                         market98._ready(_off))
+                _res = _dl.with_probs(_res, _outlook.current())
             except Exception:
                 _res = None
             st.markdown(_dl.html(_res, dark="深空曜石" in curr_ui_theme), unsafe_allow_html=True)

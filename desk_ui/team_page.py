@@ -14,7 +14,7 @@ import streamlit as st
 from . import chips, policy, team, warroom_ai
 from . import chips_page as cp
 
-REFRESH_REVISION = "11120-r181"
+REFRESH_REVISION = "11120-r182"
 NA = "★待核對"
 KEY = "mqd_team"
 STEPS = ("一句話選股", "團隊研究", "技能與追蹤")

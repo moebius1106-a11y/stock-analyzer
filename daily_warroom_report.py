@@ -546,6 +546,17 @@ def _fetch_taifex_quote(now: datetime | None = None) -> dict[str, Any]:
     return {"ok": False, "symbol": "TXF"}
 
 
+def fetch_taifex_night() -> dict[str, Any]:
+    """R18.2：最近一場台指夜盤（15:00～隔日 05:00）；日盤時段也能查到已收盤的那一場。"""
+    import requests
+    r = requests.post("https://mis.taifex.com.tw/futures/api/getQuoteList", timeout=(2.0, 5.0),
+                      json={"MarketType": "1", "SymbolType": "F", "KindID": "1", "CID": "TXF", "ExpireMonth": "",
+                            "RowSize": "全部", "PageNo": "", "SortColumn": "", "AscDesc": "A"},
+                      headers={"User-Agent": "Mozilla/5.0", "Referer": "https://mis.taifex.com.tw/futures/",
+                               "Origin": "https://mis.taifex.com.tw"})
+    return parse_taifex(r.json(), "1")
+
+
 def _build_wave_df_from_hist(hist: pd.DataFrame | None) -> pd.DataFrame | None:
     if hist is None or hist.empty or len(hist) < 20:
         return None
@@ -1394,7 +1405,7 @@ def split_line_memo_parts(
         ftr = (
             f"\n{DIVIDER}\n⬇️ 請接續複製【第 {idx + 1} 篇／共 {total_parts} 篇】"
             if idx < total_parts
-            else (f"\n{DIVIDER}\n✅ V11.12.0 R18.1 一鍵戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
+            else (f"\n{DIVIDER}\n✅ V11.12.0 R18.2 一鍵戰報結束（嚴守 09:00–10:00 不追高、ROD 限價分批與防禦現金紀律）"
                   f"\n{DISCLAIMER_LINE}")
         )
         part_txt = hdr + "\n" + "\n".join(ch_lines) + ftr
@@ -1434,12 +1445,19 @@ def build_warroom_report_parts(
         dl_index = _dl.index_result(pd.DataFrame(tw_pack["dl_bars"]), index, now_tw, _ml.index_daily()) if tw_pack.get("dl_bars") else None
     except Exception:
         dl_index = None
+    from desk_ui import outlook as _ol
+    ctx = _ol.current(wait=8) if direct else None
+    dl_index = _dl.with_probs(dl_index, ctx)
     dl_rows: dict[str, Any] = {}
     for _r in wl67:
         try:
-            dl_rows[_r["code"]] = _dl.row_result(_r, now_tw)
+            dl_rows[_r["code"]] = _dl.with_probs(_dl.row_result(_r, now_tw), ctx)
         except Exception:
             dl_rows[_r["code"]] = None
+
+    if ctx:       # 個股漲機率同樣改用模型；複製一份，不改到快取
+        wl67 = [dict(r, up_prob=int(round(dl_rows[r["code"]]["up"]))) if (dl_rows.get(r["code"]) or {}).get("up") is not None else r
+                for r in wl67]
 
     tw_base = 0.0
     tw_base_pct = 0.0
@@ -1492,6 +1510,10 @@ def build_warroom_report_parts(
     why_light = light_reason(vix_px, spx_px, jpy_px)
     open_up_prob = max(25, min(95, int(round(56 + lead_bias * 18))))
     close_up_prob = max(28, min(85, int(round(52 + lead_bias * 13))))
+    prob_src = "規則估算，未經回測"
+    if ctx:       # R18.2：有驗證過的模型時，機率改用模型；四大劇本與 54 格仍是規則估算
+        open_up_prob, close_up_prob = int(round(ctx["p_open"] * 100)), int(round(ctx["p_up"] * 100))
+        prob_src = f"依{_ol.LABEL[ctx['mode']]}，沒看過的資料收盤方向命中 {_ol.VALID[ctx['mode']]['hit']}%" + ("" if ctx["final"] else "，暫定")
     close_dn_prob = 100 - close_up_prob
 
     if lead_bias >= 1.2:
@@ -1577,13 +1599,13 @@ def build_warroom_report_parts(
 
         o_mid = max(-1.8, min(2.2, lead_bias * 0.85))
         sec3 = "\n".join([
-            f"🔮【三、{target_wd_str} 台股開盤／收盤漲跌機率與四大劇本（規則式情境估算，未經回測校準｜基準 {tw_base:,.2f} / {tw_base_pct:+.2f}%{base_note}）】",
+            f"🔮【三、{target_wd_str} 台股開盤／收盤漲跌機率與四大劇本（{"劇本為" if ctx else ""}規則式情境估算，未經回測校準｜基準 {tw_base:,.2f} / {tw_base_pct:+.2f}%{base_note}）】",
             f"- 大盤 60 日波浪費波防線（區間 {lo60:,.1f}～{hi60:,.1f}｜月線 20MA {ma20_tw:,.1f}）：",
             f"  - 上檔反壓：0.236 {f236:,.0f} ➔ 0.382 {f382:,.0f} ➔ 0.500 中軸 {f500:,.0f}",
             f"  - 下檔防守：{lo60:,.0f}（60日低點鐵底）➔ 2.0×ATR 防插針 {tw_base - 2*tw_pack['atr14']:,.0f}",
             *_dl.index_lines(dl_index),
             *index_kbar_lines(tw_pack),
-            f"- ⚖️ 總機率定調：開盤收紅 {open_up_prob}%｜終場收紅 {close_up_prob}.0% vs. 收黑 {close_dn_prob}.0%",
+            f"- ⚖️ 總機率定調：開盤收紅 {open_up_prob}%｜終場收紅 {close_up_prob}.0% vs. 收黑 {close_dn_prob}.0%（{prob_src}）",
             "- 四版本條件機率矩陣：",
             f"  - 【版本一・順應美股跳空後消化賣壓守穩收紅（機率 {p_v1}%）】開估 {_rng(o_mid-0.3, o_mid+0.3)}｜收估 {_rng(o_mid-0.5, o_mid+0.4)}",
             f"  - 【版本二・外資回補＋量能放大逾 5 日均量直攻反壓（機率 {p_v2}%）】開估 {_rng(o_mid+0.1, o_mid+0.7)}｜收估 {_rng(o_mid+0.5, o_mid+1.3)}",
@@ -1654,8 +1676,9 @@ def build_warroom_report_parts(
         else f"📌【五之二、{target_wd_str} 全 {len(wl67)} 檔自選股短線買賣點總表】"
     )
     sections.append(wl_header_title + "\n格式：代號 名稱（現/收 價 / 漲跌%）燈號 漲機率｜買點（ROD）｜停利｜防守價｜位階"
-                    "\n（漲機率是「跨市動能＋是否站上月線」的規則估算，未經回測；條件相同的股票數字會一樣"
-                    + ("" if model_ready else "；目前跨市資料不足，只反映月線位置") + "）")
+                    + ("\n（漲機率＝收盤高於前收的機率，依台指夜盤或美股、個股對大盤的連動與波動估算；大半在開盤跳空就反映，不是追價訊號" if ctx else
+                       "\n（漲機率是「跨市動能＋是否站上月線」的規則估算，未經回測；條件相同的股票數字會一樣"
+                       + ("" if model_ready else "；目前跨市資料不足，只反映月線位置")) + "）")
 
     shown = 0
     for grp_key, grp_title in target_groups:
@@ -1711,7 +1734,7 @@ def build_warroom_report_parts(
                  f"｜台指期：{wtx_str}｜台股紅漲綠跌")
     if direct:
         meta_line = (f"{context98}｜個股查詢 {live_at}｜背景資料 {bundle['generated_at']}｜台股紅漲綠跌")
-    report_title = f"V11.12.0 R18.1 一鍵戰報｜燈號 ✕ 總經 ✕ 54時段 ✕ Top8 ✕ 全{len(wl67)}檔買賣點（{target_wd_str}）"
+    report_title = f"V11.12.0 R18.2 一鍵戰報｜燈號 ✕ 總經 ✕ 54時段 ✕ Top8 ✕ 全{len(wl67)}檔買賣點（{target_wd_str}）"
 
     parts = split_line_memo_parts(
         report_title=report_title,
@@ -1736,6 +1759,7 @@ def build_warroom_report_parts(
         "vix_px": vix_px,
         "tw_base": tw_base,
         "tw_base_pct": tw_base_pct,
+        "prob_src": prob_src,
         "open_up_prob": open_up_prob,
         "model_ready": model_ready,
         "close_up_prob": close_up_prob,
@@ -1844,7 +1868,7 @@ def render_daily_warroom_report_mode(
         _finish_report()
 
 
-REFRESH_REVISION = "11120-r181"
+REFRESH_REVISION = "11120-r182"
 FILL_TRIES = 3
 FILL_EVERY = 4
 
@@ -1994,7 +2018,7 @@ def _render_daily_levels(built, rows) -> None:
     if tbl.empty:
         return
     with st.expander(f"📏 全 {len(tbl)} 檔每日目標價與回檔總表（{day}）", expanded=False):
-        st.caption("點欄位標題可排序。R1、R2 是上檔參考，S1、S2 是下檔參考；「碰R1%」是過去 60 個交易日碰到的比例。"
+        st.caption("點欄位標題可排序。R1、R2 是上檔參考，S1、S2 是下檔參考；「碰R1%」是依台指夜盤或美股、價位距離與波動估算的機率；「收漲%」是收盤高於前收的機率。"
                    "只是歷史統計，不是買賣建議；進出場以主結論與主防守價為準。")
         pct = [c for c in tbl.columns if "%" in c]
         st.dataframe(tbl, hide_index=True, use_container_width=True, key="wr_daily_levels",
@@ -2120,6 +2144,7 @@ def _render_report_data(extra, specs, n_total, compact_opt, fetch_live_batch_fn,
         open_prob=built.get("open_up_prob"), close_prob=built.get("close_up_prob"),
         target=str(built["target_wd_str"]).split("(")[0].split("（")[0], momentum=momentum,
         ready=bool(built["model_ready"]), dark=_is_dark_mode())
+    st.caption(f"開盤與終場機率：{built.get('prob_src', '規則估算，未經回測')}。")
     st.markdown(live_motion.done_chip(
         st.session_state, "wr_done", (bundle.get("generated_at"), bundle.get("live_at")),
         f"戰報已更新 · {bundle.get('generated_at') or '★待核對'}",

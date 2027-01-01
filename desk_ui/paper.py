@@ -12,7 +12,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-REFRESH_REVISION = "11120-r181"
+REFRESH_REVISION = "11120-r182"
 LIVE_ENABLED = False                 # 固定關閉；本專案沒有任何券商連線可以打開
 POINT = 10                           # 微型臺指每點 10 元
 FEE, TAX, SLIP = 20, 0.00002, 1      # 每口單邊手續費（假設值）、期交稅率、滑價點數
