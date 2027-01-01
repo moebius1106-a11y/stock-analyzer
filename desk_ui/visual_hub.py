@@ -19,7 +19,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-REFRESH_REVISION = "11120-r183"
+REFRESH_REVISION = "11120-r190"
 
 
 def _pal(dark: bool) -> dict[str, str]:

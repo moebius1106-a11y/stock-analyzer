@@ -40,10 +40,10 @@ def _align_release():
                      "next_day_forecast", "chip_views", "stock_analysis_v117", "market_screener_v1110", "desk_ui",
                      "desk_ui.us_market", "desk_ui.screens28", "quant_enhancer", "sim_monitor_panel",
                      "desk_ui.classic", "desk_ui.classic_job", "desk_ui.classic_guide", "desk_ui.classic_page",
-                     "desk_ui.warroom_ai", "desk_ui.paper", "desk_ui.paper_job", "desk_ui.paper_page", "desk_ui.touch_page", "desk_ui.chips_plus", "desk_ui.team", "desk_ui.team_page",
+                     "desk_ui.warroom_ai", "desk_ui.paper", "desk_ui.paper_job", "desk_ui.paper_page", "desk_ui.touch_page", "desk_ui.minute_k", "desk_ui.chips_plus", "desk_ui.team", "desk_ui.team_page",
                      "desk_ui.chips", "desk_ui.chips_job", "desk_ui.chips_page", "desk_ui.news"):
             mod = sys.modules.get(name)
-            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r183":
+            if mod is not None and getattr(mod, "REFRESH_REVISION", None) != "11120-r190":
                 importlib.invalidate_caches()
                 importlib.reload(mod)
 
@@ -4993,6 +4993,7 @@ _NAV_GROUPS = {
     "📡 即時": [
         ("📱 行動籌碼室", "mobile_chip_live"),
         ("📺 大盤分時", "live_watch"),
+        ("⏱️ 個股1分K", "minute_k"),
         ("📢 外電法說", "events"),
     ],
     "⚡ 一鍵戰報": [
@@ -5406,8 +5407,8 @@ with st.expander("系統設定　主題、備份與風控", expanded=False):
         ### 📝 V11 更新日誌（2026/12/12 單檔扁平架構 × 艾略特波浪三維度）
         - 單檔扁平化 `mobile_chip_hub.py` 根除雲端部署缺檔錯誤，整合 **艾略特波浪三大鐵律 × 費波那契與修正波測距 × 均線／量能／MACD 三維度共振**。
 
-        ### 🌟 系統定位與 V11.12.0 核心架構（18 大主導覽介面・模組編號至 47）
-        - **📡 即時域**：`📱 行動籌碼室`（預設首頁・含季線標籤與持股 ETF 配息行事曆）、`📺 大盤分時`、`📢 外電法說`
+        ### 🌟 系統定位與 V11.12.0 核心架構（19 大主導覽介面・模組編號至 47）
+        - **📡 即時域**：`📱 行動籌碼室`（預設首頁・含季線標籤與持股 ETF 配息行事曆）、`📺 大盤分時`、`⏱️ 個股1分K`、`📢 外電法說`
         - **⚡ 置頂直達**：`⚡ 一鍵戰報`（緊鄰即時置頂，1 鍵產出華爾街終盤＋54 時段 5 分鐘表＋2330/★8039 波浪三維度＋全自選股季線統計＋LINE 自動切篇）
         - **🔍 診斷域**：`🔬 十大指標×葛蘭碧`、`🇹🇼 台股診斷`、`🇺🇸 美股診斷`、`📊 ETF 專區`（含模組 46 配息行事曆）、`⚡ 台灣期貨`、`📈 美股期貨`
         - **🧠 量化域**：`⚡ 67檔DCF`（V11.1 強化）、`🔎 全市場選股`（V11.10 模組 47｜TWSE `BWIBBU_d`＋`T86`）、`🏛️ 跨市研究台`（V11.4 升級 10 頁含全球週報雷達）、`🧠 AI研究總部`、`💎 體質雷達`
@@ -6448,6 +6449,11 @@ with _primary_workspace:
     elif st.session_state.main_mode == "ma_touch":
         from desk_ui.touch_page import render as _render_touch
         _render_touch()
+
+    # ================= 模式 25：⏱️ R19.0 個股1分K（Yahoo 1 分 K＋證交所即時報價；只呈現行情） =================
+    elif st.session_state.main_mode == "minute_k":
+        from desk_ui.minute_k import render as _render_minute
+        _render_minute(fetch_twse_realtime, resolve_tw_ticker, GLOBAL_STOCK_NAMES)
 
     # ================= 模式 20：🧪 R14.0 六種經典策略（讀取每日排程結果；只模擬、不下單） =================
     elif st.session_state.main_mode == "classic_strategies":

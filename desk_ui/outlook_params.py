@@ -2,7 +2,7 @@
 
 由回測產生，不手動修改。BUCKETS＝各指標不同漲跌幅時的（次數, 大盤收跌%, 大盤平均漲跌%），hit＝只看漲跌方向的命中率。
 """
-REFRESH_REVISION = "11120-r183"
+REFRESH_REVISION = "11120-r190"
 
 PARAMS = {'night': {'b': 9.5955e-05,
            'w': {'night': 0.88931, 'p_sox': 0.440495},

@@ -18,7 +18,7 @@ import pandas as pd
 
 from .outlook_params import BUCKETS, OPEN, PARAMS, VALID
 
-REFRESH_REVISION = "11120-r183"
+REFRESH_REVISION = "11120-r190"
 TPE = timezone(timedelta(hours=8))
 US_SYMS = ("TSM", "SOXX", "^NDX", "^GSPC", "EWT", "^VIX", "^TNX")
 FINMIND = "https://api.finmindtrade.com/api/v4/data?dataset=TaiwanFuturesDaily&data_id=TX&start_date={s}"
